@@ -26,12 +26,13 @@ const nextConfig: NextConfig = {
     ];
   },
   async rewrites() {
-    return [
-      {
+    return {
+      // The Reaction ZIP route streams its body without the rewrite's clone limit.
+      fallback: [{
         source: '/api/:path*',
         destination: process.env.API_URL ? `${process.env.API_URL}/:path*` : 'http://localhost:8080/:path*',
-      },
-    ];
+      }],
+    };
   },
   async redirects() {
     return [

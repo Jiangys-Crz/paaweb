@@ -286,7 +286,9 @@ public class FileAccessPolicy {
     }
 
     private boolean hasContentReference(FileSystem file) {
-        return safe(sysIntroMapper.selectList(new QueryWrapper<SysIntro>().select("content").notIn("category", "smtp_config", "object_storage_config"))).stream().anyMatch(x -> contains(x.getContent(), file))
+        return safe(sysIntroMapper.selectList(new QueryWrapper<SysIntro>().select("content")
+                .notIn("category", SystemConfigService.SMTP_CATEGORY, SystemConfigService.STORAGE_CATEGORY,
+                        SystemConfigService.IDENTITY_REVIEW_CATEGORY))).stream().anyMatch(x -> contains(x.getContent(), file))
                 || safe(noticeMapper.selectList(new QueryWrapper<Notice>().select("content"))).stream().anyMatch(x -> contains(x.getContent(), file))
                 || safe(eventMapper.selectList(new QueryWrapper<Event>().select("description"))).stream().anyMatch(x -> contains(x.getDescription(), file))
                 || safe(trainingMapper.selectList(new QueryWrapper<Training>().select("description"))).stream().anyMatch(x -> contains(x.getDescription(), file))

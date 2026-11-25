@@ -1,0 +1,65 @@
+@media (width < 48rem) {
+  .external-board-centered .rank-container .main-content-box {
+    padding: 8px; background: #fff; color: #212529;
+    font-family: Arial, "Microsoft YaHei", sans-serif;
+  }
+  .external-board-centered .rank-page-header {
+    margin: 0; padding: 8px 12px; border: 1px solid #d6d8db;
+    border-radius: 6px; background: #f8f8f8; box-shadow: none;
+  }
+  .external-board-centered .rank-page-back { margin: 0 0 2px; }
+  .rank-page-back .ant-btn-link { height: 28px; padding-inline: 0; font-size: 12px; }
+  .external-board-centered .rank-page-title { text-align: left; }
+  .external-board-centered .rank-page-title h3 {
+    margin: 0 !important; font: 700 16px/1.5 Arial, "Microsoft YaHei", sans-serif;
+    white-space: normal; overflow-wrap: anywhere;
+  }
+  .rank-mobile-status { color: #626970; font-size: 13px; }
+  .external-board-centered .rank-page-timeline { margin-top: 2px; }
+  .external-board-centered .rank-page-times, .external-board-centered .rank-page-progress-caption { display: none; }
+  .external-board-centered .rank-page-progress { margin: 0 4px; }
+  .external-board-centered .rank-page-progress .contest-slider :is(.ant-slider-rail, .ant-slider-track) { top: 8px; height: 4px; border: 0; }
+  .external-board-centered .rank-page-progress .contest-slider .ant-slider-handle { inset-block-start: 4px; width: 12px; height: 12px; }
+  .external-board-centered .rank-page-progress .contest-slider .ant-slider-handle::after { width: 12px; height: 12px; }
+  .external-board-centered .freeze-mark { top: 7px; height: 6px; }
+  .external-board-centered .rank-page-timeline-bottom { flex-wrap: wrap; gap: 6px; margin: 0; }
+  .external-board-centered .rank-page-time-progress:empty { display: none; }
+  .external-board-centered .rank-page-legend { flex-wrap: wrap; justify-content: flex-start; gap: 4px; }
+  .external-board-centered .rank-page-content { margin: 6px 0 0; padding: 0; border: 0; box-shadow: none; }
+  .external-board-centered .rank-page-content .ant-tabs-nav { margin-bottom: 6px; }
+  .external-board-centered .rank-page-content .ant-tabs-tab { padding-block: 8px; }
+  .rank-mobile-toolbar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .rank-mobile-toolbar > .ant-btn:last-child { margin-left: auto; }
+  .rank-mobile-toolbar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .rank-mobile-toolbar .ant-btn { height: 34px; border-radius: 4px; }
+  .external-board-centered .rank-page-filters, .external-board-centered .board-submission-filters {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center;
+    gap: 7px; padding-block: 8px;
+  }
+  .external-board-centered .rank-page-filters[hidden] { display: none; }
+  .external-board-centered :is(.rank-page-filters, .board-submission-filters) > :is(.ant-select, .ant-input-affix-wrapper) {
+    width: 100% !important; min-width: 0;
+  }
+  .external-board-centered .rank-page-filters > :is(.ant-select-multiple, .ant-radio-group) { grid-column: 1 / -1; }
+  .external-board-centered .board-submissions-table .ant-table { font: 13px/1.4 Arial, "Microsoft YaHei", sans-serif; }
+  .external-board-centered .board-submissions-table table { width: 100%; table-layout: fixed; }
+  .external-board-centered .board-submissions-table .ant-table-thead > tr > th { padding: 6px; font: inherit; font-weight: 700; }
+  .external-board-centered .board-submissions-table .ant-table-tbody > tr > td {
+    padding: 6px; white-space: normal; overflow-wrap: anywhere;
+  }
+  .board-mobile-submission { display: grid; gap: 2px; }
+  .board-mobile-submission strong { color: #25374c; }
+  .external-board-centered .board-result-code-trigger { width: 100%; min-height: 44px; justify-content: flex-start; }
+  .board-mobile-submission small { color: #606875; }
+  .external-board-centered .board-submission-verdict { white-space: normal; font-size: 12px; }
+  .external-board-centered .board-statistics .ant-card-body { padding: 12px; }
+  .external-board-centered .board-countdown-unit { min-width: 0; flex: 0 1 92px; padding-inline: 8px; }
+  .external-board-centered .board-countdown-unit strong { font-size: 32px; }
+  .board-mobile-code-modal .ant-descriptions table { width: 100%; table-layout: fixed; }
+  .board-code-context { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; overflow-wrap: anywhere; }
+  .board-code-metadata { margin-block: 4px 10px; }
+  .board-code-metadata summary { width: fit-content; padding-block: 4px; color: #49576c; cursor: pointer; }
+  .board-mobile-code-modal .ant-descriptions :is(.ant-descriptions-item-content, .ant-descriptions-item-label) { white-space: normal; overflow-wrap: anywhere; }
+  .board-mobile-code-modal .board-submission-code-header { flex-wrap: wrap; }
+  .board-mobile-code-modal .board-submission-code-content { min-height: 5em; max-height: 45dvh; }
+}

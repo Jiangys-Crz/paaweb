@@ -1,6 +1,7 @@
 package com.cwnupaa.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.cwnupaa.backend.dto.ExternalBoardConfigDTO.ProblemConfig;
 import com.cwnupaa.backend.entity.*;
 import com.cwnupaa.backend.mapper.*;
 import com.cwnupaa.backend.vo.RankItemVO;
@@ -43,6 +44,8 @@ class ExternalBoardSubmissionOrderingTests {
         ReflectionTestUtils.setField(service, "signupTeamMapper", teams);
         ReflectionTestUtils.setField(service, "signupTeamDetailMapper", details);
         ReflectionTestUtils.setField(service, "userMapper", users);
+        ReflectionTestUtils.setField(service, "externalBoardRosterService", mock(ExternalBoardRosterService.class));
+        ReflectionTestUtils.setField(service, "externalBoardAwardGroupService", mock(ExternalBoardAwardGroupService.class));
         var event = new Event();
         event.setEventId(1L);
         event.setType(type);
@@ -60,10 +63,10 @@ class ExternalBoardSubmissionOrderingTests {
             board.setMedalConfig("{}");
             return board;
         });
-        var problem = new EventProblem();
+        var problem = new ProblemConfig();
         problem.setDisplayId("A");
         problem.setScore(100);
-        when(problems.selectList(any())).thenReturn(List.of(problem));
+        when(problems.selectActiveBoardProblems(anyLong())).thenReturn(List.of(problem));
         var individuals = new ArrayList<SignupPersonal>();
         var teamSignups = new ArrayList<SignupTeam>();
         var members = new ArrayList<SignupTeamDetail>();
@@ -146,7 +149,10 @@ class ExternalBoardSubmissionOrderingTests {
             assertThat(rows.get(0).getTotalScore()).isEqualTo(100);
             assertThat(rows.get(1).getTotalScore()).isEqualTo(80);
         }
-        assertThat(new ObjectMapper().writeValueAsString(rows.get(0))).doesNotContain("hasSubmission");
+        var json = new ObjectMapper();
+        assertThat(json.writeValueAsString(compileError)).contains("\"submitted\":true").doesNotContain("hasSubmission");
+        assertThat(json.writeValueAsString(frozen)).contains("\"submitted\":true");
+        assertThat(json.writeValueAsString(rows.get(5))).contains("\"submitted\":false");
 
         if ("LANQIAO".equals(type)) {
             // Later lower scores and CE must replace the old AC, not fall back.
@@ -171,6 +177,7 @@ class ExternalBoardSubmissionOrderingTests {
         List<RankItemVO> replayRows = service.getBoardDetail(7L, replay, scope, null, null).getRows();
         assertThat(replayRows.get(0).getItemId()).isEqualTo(offset + 2);
         assertThat(replayRows).filteredOn(RankItemVO::getHasSubmission).hasSize(1);
+        assertThat(replayRows).filteredOn(RankItemVO::isSubmitted).extracting(RankItemVO::getItemId).containsExactly(offset + 2);
         assertThat(service.getBoardDetail(8L, null, scope, null, null).getRows())
                 .noneMatch(RankItemVO::getHasSubmission);
     }
@@ -182,7 +189,7 @@ class ExternalBoardSubmissionOrderingTests {
         record.setProblemId("A");
         record.setSubmitTime(start.plusMinutes(minute));
         record.setResult(verdict);
-        record.setScore(score);
+        record.setScore(java.math.BigDecimal.valueOf(score));
         return record;
     }
 }

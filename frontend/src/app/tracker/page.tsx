@@ -535,7 +535,7 @@ export default function TrackerPage() {
           <Title level={5} style={{ margin: 0 }}>近期比赛</Title>
           <CalendarOutlined style={{ color: '#888' }} />
         </div>
-        <div style={{ maxHeight: 'calc(100vh - 400px)', overflowY: 'auto' }}>
+        <div>
           {upcoming.length === 0 ? <div style={{ color: '#999', fontSize: 12, textAlign: 'center', padding: 20 }}>暂无比赛</div> : (
             <List
               size="small"

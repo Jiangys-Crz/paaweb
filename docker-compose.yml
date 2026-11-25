@@ -39,6 +39,10 @@ services:
       SPRING_MAIL_PROTOCOL: ${SPRING_MAIL_PROTOCOL:-smtp}
       SPRING_MAIL_SSL_ENABLED: ${SPRING_MAIL_SSL_ENABLED:-false}
       SPRING_MAIL_STARTTLS_ENABLED: ${SPRING_MAIL_STARTTLS_ENABLED:-true}
+      # 外部证书预览/下载令牌签名密钥（生产建议设置，至少 32 个随机字符；多实例必须一致）
+      CERTIFICATE_EXTERNAL_TOKEN_SECRET: ${CERTIFICATE_EXTERNAL_TOKEN_SECRET:-}
+      # 对外 API 根地址（含 /api）；留空时按请求 Host/协议自动生成
+      CERTIFICATE_EXTERNAL_PUBLIC_BASE_URL: ${CERTIFICATE_EXTERNAL_PUBLIC_BASE_URL:-}
       JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xms128m -Xmx768m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError}
       TZ: ${TZ:-Asia/Shanghai}
     volumes:

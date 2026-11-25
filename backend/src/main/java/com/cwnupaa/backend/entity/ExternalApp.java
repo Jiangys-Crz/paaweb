@@ -14,6 +14,8 @@ public class ExternalApp {
     private Integer status;
     private Boolean externalLoginEnabled;
     private Boolean externalBoardEnabled;
+    private Boolean cpTrackerReadEnabled;
+    private Boolean certificateReadEnabled;
     private LocalDateTime createTime;
 
     public Boolean getExternalLoginEnabled() {
@@ -30,6 +32,22 @@ public class ExternalApp {
 
     public void setExternalBoardEnabled(Boolean externalBoardEnabled) {
         this.externalBoardEnabled = externalBoardEnabled;
+    }
+
+    public Boolean getCpTrackerReadEnabled() {
+        return cpTrackerReadEnabled;
+    }
+
+    public void setCpTrackerReadEnabled(Boolean cpTrackerReadEnabled) {
+        this.cpTrackerReadEnabled = cpTrackerReadEnabled;
+    }
+
+    public Boolean getCertificateReadEnabled() {
+        return certificateReadEnabled;
+    }
+
+    public void setCertificateReadEnabled(Boolean certificateReadEnabled) {
+        this.certificateReadEnabled = certificateReadEnabled;
     }
 
     public Long getAppId() {

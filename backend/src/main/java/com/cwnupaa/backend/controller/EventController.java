@@ -188,6 +188,14 @@ public class EventController {
 
         Event event = eventMapper.selectForSignupUpdate(dto.getEventId());
         if (event == null) return Result.error("赛事不存在");
+        boolean teamBefore = Integer.valueOf(1).equals(event.getIsTeam());
+        boolean teamAfter = Integer.valueOf(1).equals(dto.getIsTeam());
+        boolean gpltBefore = "GPLT".equals(event.getType());
+        boolean gpltAfter = dto.getType() == null ? gpltBefore : "GPLT".equals(dto.getType());
+        if ((teamBefore != teamAfter || teamBefore && gpltBefore != gpltAfter)
+                && eventMapper.hasExternalBoardRoster(event.getEventId())) {
+            return Result.error("赛事已有外榜导入名单，不能更改个人或团队赛模式，也不能切换天梯赛队员计分模式");
+        }
         if (dto.getMaxSignup() != null && dto.getMaxSignup() < signupPolicy.approvedCount(event)) {
             return Result.error("报名上限不能小于已审核通过数量");
         }
@@ -228,6 +236,7 @@ public class EventController {
 
         fileRelationMapper.delete(new QueryWrapper<FileRelation>().eq("biz_type", "event").eq("business_id", eventId));
 
+        externalBoards.cleanUpEventReactionsAfterCommit(eventId);
         eventMapper.deleteById(eventId);
         return Result.success("删除成功");
     }

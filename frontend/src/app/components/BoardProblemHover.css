@@ -9,7 +9,7 @@
 .board-problem-details dt { color:#64748b; font-weight:600; }
 .board-problem-details dd { min-width:0; margin:0; overflow-wrap:anywhere; }
 .board-problem-submissions { max-height:230px; overflow:auto; }
-.board-problem-submission { display:grid; grid-template-columns:27px 128px minmax(0,1fr) 40px 40px; align-items:center; gap:6px; padding:8px 0; border-bottom:1px solid #e8edf4; font-size:11px; white-space:nowrap; }
+.board-problem-submission { display:grid; grid-template-columns:27px 128px minmax(0,1fr) minmax(24px,40px) auto; align-items:center; gap:6px; padding:8px 0; border-bottom:1px solid #e8edf4; font-size:11px; white-space:nowrap; }
 .board-problem-submission>span:first-child { color:#64748b; }
 .board-problem-submission time { font-variant-numeric:tabular-nums; font-size:10.5px; }
 .board-problem-verdict { min-width:0; white-space:normal; }
@@ -18,3 +18,17 @@
 .board-problem-loading,.board-problem-empty { display:flex; justify-content:center; align-items:center; gap:8px; margin:0; min-height:48px; color:#64748b; }
 
 .board-problem-page-info { display:flex; justify-content:center; align-items:center; gap:6px; padding-top:8px; color:#64748b; font-size:10px; }
+
+.board-problem-actions { display:flex; justify-content:flex-end; align-items:center; }
+
+.board-problem-dialog .board-problem-details { width: 100%; max-width: none; }
+.board-problem-dialog .board-problem-details header { flex-wrap: wrap; gap: 6px 10px; }
+.board-problem-dialog .board-problem-time { margin: 4px 0; color: #475569; }
+.board-problem-dialog .board-problem-submissions { max-height: 42dvh; overscroll-behavior: contain; }
+.board-problem-dialog .board-problem-submission {
+  grid-template-columns: max-content minmax(0, 1fr) auto; gap: 2px 6px; white-space: normal;
+}
+.board-problem-dialog .board-problem-submission time { grid-row: 2; grid-column: 1 / 3; }
+.board-problem-dialog .board-problem-language { grid-row: 2; grid-column: 3; }
+.board-problem-dialog .board-problem-submission > :is(.board-problem-verdict, .board-result-code-trigger) { grid-row: 1; grid-column: 2; min-height: 40px; }
+.board-problem-dialog .board-problem-actions { grid-row: 1; grid-column: 3; }

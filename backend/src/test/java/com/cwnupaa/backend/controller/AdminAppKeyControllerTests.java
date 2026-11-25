@@ -33,33 +33,38 @@ class AdminAppKeyControllerTests {
         verify(mapper).insert(app.capture());
         assertThat(app.getValue().getExternalLoginEnabled()).isFalse();
         assertThat(app.getValue().getExternalBoardEnabled()).isFalse();
+        assertThat(app.getValue().getCpTrackerReadEnabled()).isFalse();
+        assertThat(app.getValue().getCertificateReadEnabled()).isFalse();
     }
 
     @Test void generationSavesSelectedPermissions() {
-        controller.generate("  Example  ", true, false);
+        controller.generate("  Example  ", true, false, true, true);
         var app = ArgumentCaptor.forClass(ExternalApp.class);
         verify(mapper).insert(app.capture());
         assertThat(app.getValue().getAppName()).isEqualTo("Example");
         assertThat(app.getValue().getAppKey()).startsWith("ak_");
         assertThat(app.getValue().getExternalLoginEnabled()).isTrue();
         assertThat(app.getValue().getExternalBoardEnabled()).isFalse();
+        assertThat(app.getValue().getCpTrackerReadEnabled()).isTrue();
+        assertThat(app.getValue().getCertificateReadEnabled()).isTrue();
     }
 
     @Test void rejectsInvalidNameAndStatusWithoutWriting() {
-        assertThat(controller.generate(" ", true, true).getCode()).isNotEqualTo(200);
-        assertThat(controller.generate("a".repeat(51), true, true).getCode()).isNotEqualTo(200);
+        assertThat(controller.generate(" ", true, true, true, true).getCode()).isNotEqualTo(200);
+        assertThat(controller.generate("a".repeat(51), true, true, true, true).getCode()).isNotEqualTo(200);
         assertThat(controller.toggleStatus(2L, 7).getCode()).isNotEqualTo(200);
         verifyNoInteractions(mapper);
     }
 
-    @Test void permissionSaveCanRevokeBothPermissionsWithoutChangingStatus() throws Exception {
+    @Test void permissionSaveCanRevokeAllPermissionsWithoutChangingStatus() throws Exception {
         when(mapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
         mvc.perform(post("/admin/app-key/permissions").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"appId\":2,\"externalLoginEnabled\":false,\"externalBoardEnabled\":false}"))
+                .content("{\"appId\":2,\"externalLoginEnabled\":false,\"externalBoardEnabled\":false,\"cpTrackerReadEnabled\":false,\"certificateReadEnabled\":false}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
         var update = ArgumentCaptor.forClass(UpdateWrapper.class);
         verify(mapper).update(isNull(), update.capture());
-        assertThat(update.getValue().getSqlSet()).contains("external_login_enabled", "external_board_enabled").doesNotContain("status");
+        assertThat(update.getValue().getSqlSet()).contains("external_login_enabled", "external_board_enabled",
+                "cp_tracker_read_enabled", "certificate_read_enabled").doesNotContain("status");
         assertThat(update.getValue().getParamNameValuePairs()).containsValue(false).doesNotContainValue(true);
     }
 
@@ -89,6 +94,6 @@ class AdminAppKeyControllerTests {
         assertThat(controller.toggleStatus(3L, 0).getCode()).isEqualTo(200);
         var update = ArgumentCaptor.forClass(UpdateWrapper.class);
         verify(mapper).update(isNull(), update.capture());
-        assertThat(update.getValue().getSqlSet()).contains("status").doesNotContain("external_login_enabled", "external_board_enabled");
+        assertThat(update.getValue().getSqlSet()).contains("status").doesNotContain("external_login_enabled", "external_board_enabled", "cp_tracker_read_enabled", "certificate_read_enabled");
     }
 }

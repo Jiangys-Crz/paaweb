@@ -10,23 +10,27 @@ import com.cwnupaa.backend.mapper.FileSystemMapper;
 import com.cwnupaa.backend.mapper.UniversityMapper;
 import com.cwnupaa.backend.mapper.UserMapper;
 import com.cwnupaa.backend.service.AuthStateChangeService;
-import com.cwnupaa.backend.utils.StudentNumberValidator;
-import com.cwnupaa.backend.vo.AssociationMemberVO;
-import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.beans.factory.annotation.Autowired;
 import com.cwnupaa.backend.service.FileAccessPolicy;
 import com.cwnupaa.backend.utils.SecurityUtils;
+import com.cwnupaa.backend.utils.StudentNumberValidator;
+import com.cwnupaa.backend.vo.AssociationMemberVO;
+import com.cwnupaa.backend.vo.UserProfileVO;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
 import java.util.*;
-import java.util.stream.Collectors;
+import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/association-member")
 public class AssociationMemberController {
+
+    private static final int LABEL_MAX_LENGTH = 50;
+    private static final Pattern EDGE_SPACES = Pattern.compile("(?U)^[\\s\\uFEFF]+|[\\s\\uFEFF]+$");
 
     @Autowired
     private FileAccessPolicy fileAccessPolicy;
@@ -60,11 +64,11 @@ public class AssociationMemberController {
             AssociationMemberVO vo = new AssociationMemberVO();
             vo.setMemberId(member.getMemberId());
             vo.setTerm(member.getTerm());
-            vo.setDepartment(member.getDepartment());
+            vo.setDepartment(normalizeLabel(member.getDepartment()));
             vo.setUserId(member.getUserId());
             vo.setSchoolName(member.getSchoolName());
             vo.setNumberId(member.getNumberId());
-            vo.setPosition(member.getPosition());
+            vo.setPosition(normalizeLabel(member.getPosition()));
             vo.setSortOrder(member.getSortOrder());
 
             String realName = member.getRealName();
@@ -111,43 +115,32 @@ public class AssociationMemberController {
                 .map(AssociationMember::getTerm)
                 .filter(StringUtils::hasText)
                 .distinct()
-                .collect(Collectors.toList());
+                .toList();
         return Result.success(terms);
     }
 
     @PostMapping("/add")
     @Transactional(rollbackFor = Exception.class)
     public Result<String> add(@RequestBody AssociationMember member, HttpServletRequest request) {
-        com.cwnupaa.backend.vo.UserProfileVO user = SecurityUtils.currentUser(request);
+        UserProfileVO user = SecurityUtils.currentUser(request);
         if (!fileAccessPolicy.hasPermission(user, "manage_sys")) {
             return Result.error("无权限操作系统管理");
         }
         if (member == null) {
             return Result.error("请求参数不能为空");
         }
-        if (!StringUtils.hasText(member.getTerm())) {
-            return Result.error("学年不能为空");
-        }
-        if (!StringUtils.hasText(member.getDepartment())) {
-            return Result.error("部门不能为空");
-        }
-        if (!StringUtils.hasText(member.getPosition())) {
-            return Result.error("职位不能为空");
-        }
-        String fileError = fileAccessPolicy.validatePublicFile(member.getAvatarFileId(), user, true);
-        if (fileError == null) fileError = fileAccessPolicy.validatePublicContent(member.getIntroduction(), user);
-        if (fileError != null) return Result.error(fileError);
-        if (member.getSortOrder() == null) {
-            member.setSortOrder(0);
-        }
+        String error = prepareMember(member, user);
+        if (error != null) return Result.error(error);
+
         member.setCreateTime(LocalDateTime.now());
         associationMemberMapper.insert(member);
         return Result.success("添加成功");
     }
 
     @PostMapping("/batch-import")
+    @Transactional(rollbackFor = Exception.class)
     public Result<Map<String, Object>> batchImport(@RequestBody Map<String, Object> payload, HttpServletRequest request) {
-        com.cwnupaa.backend.vo.UserProfileVO user = SecurityUtils.currentUser(request);
+        UserProfileVO user = SecurityUtils.currentUser(request);
         if (!fileAccessPolicy.hasPermission(user, "manage_sys")) {
             return Result.error("无权限操作系统管理");
         }
@@ -156,6 +149,7 @@ public class AssociationMemberController {
         String content = payload == null || payload.get("content") == null ? null : payload.get("content").toString();
         boolean preview = payload != null && Boolean.parseBoolean(String.valueOf(payload.getOrDefault("preview", false)));
         if (!StringUtils.hasText(term)) return Result.error("请选择导入学年");
+        if (tooLong(term, LABEL_MAX_LENGTH)) return Result.error("学年不能超过 50 个字符");
         if (!StringUtils.hasText(content)) return Result.error("导入内容不能为空");
 
         String[] lines = content.split("\\r?\\n");
@@ -166,43 +160,52 @@ public class AssociationMemberController {
         List<Map<String, String>> failedList = new ArrayList<>();
         List<Map<String, String>> successList = new ArrayList<>();
 
-        Map<String, Integer> nextSortByDept = new HashMap<>();
+        Map<String, Integer> maxSortByDept = new HashMap<>();
+        List<AssociationMember> termMembers = associationMemberMapper.selectList(new QueryWrapper<AssociationMember>()
+                .select("department", "sort_order").eq("term", term));
+        for (AssociationMember member : termMembers) {
+            maxSortByDept.merge(normalizeLabel(member.getDepartment()), member.getSortOrder(), Math::max);
+        }
 
         for (int i = 0; i < lines.length; i++) {
-            String rawLine = lines[i] == null ? "" : lines[i].trim();
-            if (!StringUtils.hasText(rawLine)) continue;
+            String rawLine = lines[i];
+            if (normalizeLabel(rawLine).isEmpty()) continue;
 
-            String[] parts = rawLine.split("\\t+");
-            if (parts.length < 5) {
-                parts = rawLine.split("\\s+");
-            }
-            if (parts.length < 5) {
-                String reason = "第 " + (i + 1) + " 行格式错误，应为：部门、职位、姓名、学校、学号";
-                errors.add(reason);
-                failedList.add(Map.of("content", rawLine, "reason", reason));
+            String[] parts = rawLine.contains("\t") ? rawLine.split("\\t", -1) : normalizeLabel(rawLine).split("(?U)\\s+");
+            if (parts.length < 5 || parts.length > 6) {
+                recordImportError(errors, failedList, i, rawLine, "格式错误，应为：部门、职位、姓名、学校、学号、排序号（可空）");
                 continue;
             }
 
-            String department = parts[0].trim();
-            String position = parts[1].trim();
-            String realName = parts[2].trim();
-            String schoolName = parts[3].trim();
-            String numberId = parts[4].trim();
-            if (!StringUtils.hasText(department) || !StringUtils.hasText(position)
-                    || !StringUtils.hasText(realName) || !StringUtils.hasText(schoolName)
-                    || !StringUtils.hasText(numberId)) {
-                String reason = "第 " + (i + 1) + " 行存在空字段";
-                errors.add(reason);
-                failedList.add(Map.of("content", rawLine, "reason", reason));
+            String department = normalizeLabel(parts[0]);
+            String position = normalizeLabel(parts[1]);
+            String realName = normalizeLabel(parts[2]);
+            String schoolName = normalizeLabel(parts[3]);
+            String numberId = normalizeLabel(parts[4]);
+            if (department.isEmpty() || position.isEmpty() || realName.isEmpty() || schoolName.isEmpty() || numberId.isEmpty()) {
+                recordImportError(errors, failedList, i, rawLine, "存在空字段");
                 continue;
+            }
+            if (tooLong(department, LABEL_MAX_LENGTH) || tooLong(position, LABEL_MAX_LENGTH)
+                    || tooLong(realName, 50) || tooLong(schoolName, 100) || tooLong(numberId, 50)) {
+                recordImportError(errors, failedList, i, rawLine, "字段长度超限，学校最多 100 个字符，其余文本字段最多 50 个字符");
+                continue;
+            }
+            String sortText = parts.length == 6 ? normalizeLabel(parts[5]) : "";
+            Integer sortOrder = null;
+            if (!sortText.isEmpty()) {
+                try {
+                    sortOrder = Integer.valueOf(sortText);
+                } catch (NumberFormatException e) {
+                    recordImportError(errors, failedList, i, rawLine, "排序号须为 -2147483648 到 2147483647 之间的整数");
+                    continue;
+                }
             }
 
             Users matchedUser = StudentNumberValidator.findByUniversityNameAndNumber(
                     userMapper, universityMapper, schoolName, numberId);
             if (matchedUser != null && !realName.equals(matchedUser.getRealName())) {
-                String reason = "第 " + (i + 1) + " 行姓名与学校、学号对应的站内用户不一致";
-                errors.add(reason);
-                failedList.add(Map.of("content", rawLine, "reason", reason));
+                recordImportError(errors, failedList, i, rawLine, "姓名与学校、学号对应的站内用户不一致");
                 continue;
             }
             if (matchedUser == null) {
@@ -229,14 +232,15 @@ public class AssociationMemberController {
             if (isNew) {
                 member = new AssociationMember();
                 member.setCreateTime(LocalDateTime.now());
-                member.setSortOrder(nextSortByDept.computeIfAbsent(department, dept -> {
-                    QueryWrapper<AssociationMember> maxQuery = new QueryWrapper<>();
-                    maxQuery.eq("term", term).eq("department", dept).orderByDesc("sort_order").last("limit 1");
-                    AssociationMember maxMember = associationMemberMapper.selectOne(maxQuery);
-                    return maxMember == null || maxMember.getSortOrder() == null ? 0 : maxMember.getSortOrder() + 1;
-                }));
-                nextSortByDept.put(department, member.getSortOrder() + 1);
             }
+
+            if (sortOrder != null) {
+                member.setSortOrder(sortOrder);
+            } else if (isNew) {
+                int maxSort = maxSortByDept.getOrDefault(department, -1);
+                member.setSortOrder(maxSort == Integer.MAX_VALUE ? maxSort : maxSort + 1);
+            }
+            maxSortByDept.merge(department, member.getSortOrder(), Math::max);
 
             member.setTerm(term);
             member.setDepartment(department);
@@ -254,7 +258,7 @@ public class AssociationMemberController {
                 updated++;
             }
             successList.add(Map.of(
-                    "content", department + " / " + position + " / " + realName + " / " + schoolName + " / " + numberId,
+                    "content", String.join(" / ", department, position, realName, schoolName, numberId, member.getSortOrder().toString()),
                     "reason", isNew ? "将新增干部" : "将更新干部"));
         }
 
@@ -273,35 +277,23 @@ public class AssociationMemberController {
     @PostMapping("/update")
     @Transactional(rollbackFor = Exception.class)
     public Result<String> update(@RequestBody AssociationMember member, HttpServletRequest request) {
-        com.cwnupaa.backend.vo.UserProfileVO user = SecurityUtils.currentUser(request);
+        UserProfileVO user = SecurityUtils.currentUser(request);
         if (!fileAccessPolicy.hasPermission(user, "manage_sys")) {
             return Result.error("无权限操作系统管理");
         }
         if (member == null || member.getMemberId() == null) {
             return Result.error("成员ID不能为空");
         }
-        if (!StringUtils.hasText(member.getTerm())) {
-            return Result.error("学年不能为空");
-        }
-        if (!StringUtils.hasText(member.getDepartment())) {
-            return Result.error("部门不能为空");
-        }
-        if (!StringUtils.hasText(member.getPosition())) {
-            return Result.error("职位不能为空");
-        }
-        String fileError = fileAccessPolicy.validatePublicFile(member.getAvatarFileId(), user, true);
-        if (fileError == null) fileError = fileAccessPolicy.validatePublicContent(member.getIntroduction(), user);
-        if (fileError != null) return Result.error(fileError);
-        if (member.getSortOrder() == null) {
-            member.setSortOrder(0);
-        }
+        String error = prepareMember(member, user);
+        if (error != null) return Result.error(error);
+
         associationMemberMapper.updateById(member);
         return Result.success("修改成功");
     }
 
     @PostMapping("/delete/{id}")
     public Result<String> delete(@PathVariable Long id, HttpServletRequest request) {
-        com.cwnupaa.backend.vo.UserProfileVO user = SecurityUtils.currentUser(request);
+        UserProfileVO user = SecurityUtils.currentUser(request);
         if (!fileAccessPolicy.hasPermission(user, "manage_sys")) {
             return Result.error("无权限操作系统管理");
         }
@@ -310,8 +302,9 @@ public class AssociationMemberController {
     }
 
     @PostMapping("/swap/{id1}/{id2}")
+    @Transactional(rollbackFor = Exception.class)
     public Result<String> swap(@PathVariable Long id1, @PathVariable Long id2, HttpServletRequest request) {
-        com.cwnupaa.backend.vo.UserProfileVO user = SecurityUtils.currentUser(request);
+        UserProfileVO user = SecurityUtils.currentUser(request);
         if (!fileAccessPolicy.hasPermission(user, "manage_sys")) {
             return Result.error("无权限操作系统管理");
         }
@@ -320,17 +313,17 @@ public class AssociationMemberController {
         if (m1 == null || m2 == null) {
             return Result.error("成员不存在");
         }
-        if (!m1.getTerm().equals(m2.getTerm()) || !m1.getDepartment().equals(m2.getDepartment())) {
+        String department = normalizeLabel(m1.getDepartment());
+        if (!m1.getTerm().equals(m2.getTerm()) || !department.equals(normalizeLabel(m2.getDepartment()))) {
             return Result.error("不能跨学年或跨部门进行排序交换");
         }
 
-        // 查询该学年该部门的所有成员，并按当前物理顺序排列
-        QueryWrapper<AssociationMember> qw = new QueryWrapper<>();
-        qw.eq("term", m1.getTerm())
-          .eq("department", m1.getDepartment())
-          .orderByAsc("sort_order")
-          .orderByAsc("member_id");
-        List<AssociationMember> allMembers = associationMemberMapper.selectList(qw);
+        List<AssociationMember> allMembers = new ArrayList<>(associationMemberMapper
+                .selectList(new QueryWrapper<AssociationMember>().eq("term", m1.getTerm())
+                        .orderByAsc("sort_order", "member_id"))
+                .stream()
+                .filter(member -> department.equals(normalizeLabel(member.getDepartment())))
+                .toList());
 
         int index1 = -1;
         int index2 = -1;
@@ -347,18 +340,62 @@ public class AssociationMemberController {
             return Result.error("成员在当前部门下未找到");
         }
 
-        // 交换位置
-        AssociationMember temp = allMembers.get(index1);
-        allMembers.set(index1, allMembers.get(index2));
-        allMembers.set(index2, temp);
+        List<Integer> originalSlots = allMembers.stream().map(AssociationMember::getSortOrder).toList();
+        Collections.swap(allMembers, index1, index2);
+        // 排序号相同时按成员 ID 升序显示。为 ID 倒序的位置留出一个排序号，避免超过整数上界。
+        int[] maxSortAtIndex = new int[allMembers.size()];
+        int maxSort = Integer.MAX_VALUE;
+        for (int i = allMembers.size() - 1; i >= 0; i--) {
+            maxSortAtIndex[i] = maxSort;
+            if (i > 0 && allMembers.get(i - 1).getMemberId() > allMembers.get(i).getMemberId()) maxSort--;
+        }
 
-        // 重新赋予递增的 sort_order 并更新数据库
+        int previousSort = Integer.MIN_VALUE;
+        long previousId = Long.MIN_VALUE;
         for (int i = 0; i < allMembers.size(); i++) {
-            AssociationMember m = allMembers.get(i);
-            m.setSortOrder(i);
-            associationMemberMapper.updateById(m);
+            AssociationMember member = allMembers.get(i);
+            int minSort = previousSort + (previousId > member.getMemberId() ? 1 : 0);
+            int sort = Math.clamp(originalSlots.get(i), minSort, maxSortAtIndex[i]);
+            previousSort = sort;
+            previousId = member.getMemberId();
+            if (member.getSortOrder() == sort) continue;
+            AssociationMember change = new AssociationMember();
+            change.setMemberId(member.getMemberId());
+            change.setSortOrder(sort);
+            associationMemberMapper.updateById(change);
         }
 
         return Result.success("排序更新成功");
+    }
+
+    private String prepareMember(AssociationMember member, UserProfileVO user) {
+        member.setDepartment(normalizeLabel(member.getDepartment()));
+        member.setPosition(normalizeLabel(member.getPosition()));
+        if (!StringUtils.hasText(member.getTerm())) return "学年不能为空";
+        if (member.getDepartment().isEmpty()) return "部门不能为空";
+        if (member.getPosition().isEmpty()) return "职位不能为空";
+        if (tooLong(member.getTerm(), LABEL_MAX_LENGTH)) return "学年不能超过 50 个字符";
+        if (tooLong(member.getDepartment(), LABEL_MAX_LENGTH)) return "部门不能超过 50 个字符";
+        if (tooLong(member.getPosition(), LABEL_MAX_LENGTH)) return "职位不能超过 50 个字符";
+
+        String error = fileAccessPolicy.validatePublicFile(member.getAvatarFileId(), user, true);
+        if (error == null) error = fileAccessPolicy.validatePublicContent(member.getIntroduction(), user);
+        if (error == null && member.getSortOrder() == null) member.setSortOrder(0);
+        return error;
+    }
+
+    private static String normalizeLabel(String value) {
+        return value == null ? "" : EDGE_SPACES.matcher(value).replaceAll("");
+    }
+
+    private static boolean tooLong(String value, int maxLength) {
+        return value.codePointCount(0, value.length()) > maxLength;
+    }
+
+    private static void recordImportError(List<String> errors, List<Map<String, String>> failedList, int line,
+                                          String content, String message) {
+        String reason = "第 " + (line + 1) + " 行" + message;
+        errors.add(reason);
+        failedList.add(Map.of("content", content, "reason", reason));
     }
 }

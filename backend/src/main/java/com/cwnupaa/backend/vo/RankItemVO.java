@@ -186,6 +186,11 @@ public class RankItemVO {
         this.hasSubmission = hasSubmission;
     }
 
+    /** Submission activity is independent of the visible score or verdict. */
+    public boolean isSubmitted() {
+        return hasSubmission;
+    }
+
     public Map<String, ProblemStatus> getProblemStatus() {
         return problemStatus;
     }

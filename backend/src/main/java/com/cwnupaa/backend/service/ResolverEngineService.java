@@ -116,8 +116,129 @@ public class ResolverEngineService {
             }
             // Display-only messages and engine snapshots never leave the server.
         }
+        appendGroupAwards(result, finalBoard, submissions, settings.getAwards());
         result.add(event("complete"));
         return result;
+    }
+
+    private record GroupPrize(String citation, String type, List<Long> winners, String medal, String mode) {}
+
+    /** Present group winners after the overall board has finished resolving. */
+    private static void appendGroupAwards(List<Map<String, Object>> steps, BoardVO finalBoard,
+                                          List<Map<String, Object>> submissions, ResolverSettingsDTO.Awards awards) {
+        if (finalBoard.getAwardGroups().isEmpty()) return;
+        Map<Long, RankItemVO> rows = new HashMap<>();
+        finalBoard.getRows().forEach(row -> rows.put(row.getItemId(), row));
+        Map<String, Set<Long>> solveOrder = finalBoard.getAwardGroups().stream().anyMatch(group -> group.options().firstToSolve())
+                ? acceptedTeamsByProblem(submissions) : Map.of();
+        boolean started = false;
+        for (var group : finalBoard.getAwardGroups()) {
+            for (GroupPrize prize : groupPrizes(group, finalBoard, rows, solveOrder, awards)) {
+                if (prize.winners().isEmpty()) continue;
+                if (!started) {
+                    steps.add(Map.of("type", "screen", "screen", "SCOREBOARD"));
+                    steps.add(event("pause"));
+                    started = true;
+                }
+                if ("detail".equals(prize.mode())) {
+                    for (Long id : prize.winners()) {
+                        steps.add(Map.of("type", "award", "participantId", id, "awardGroupId", group.id(),
+                                "awards", List.of(Map.of("type", prize.type(), "citation", prize.citation()))));
+                        steps.add(Map.of("type", "screen", "screen", "TEAM_AWARD"));
+                        steps.add(event("pause"));
+                    }
+                    continue;
+                }
+                var listStep = event("listAward");
+                listStep.put("participantIds", prize.winners());
+                listStep.put("awardGroupId", group.id());
+                listStep.put("awardType", prize.type());
+                listStep.put("citation", prize.citation());
+                listStep.put("medal", prize.medal());
+                listStep.put("photos", "photos".equals(prize.mode()));
+                steps.add(listStep);
+                steps.add(Map.of("type", "scrollTeamList", "top", true));
+                steps.add(Map.of("type", "screen", "screen", "photos".equals(prize.mode()) ? "TEAM_LIST_PHOTO" : "TEAM_LIST"));
+                steps.add(event("pause"));
+                if (!"photos".equals(prize.mode()) && prize.winners().size() > 10) {
+                    steps.add(Map.of("type", "scrollTeamList", "top", false));
+                    steps.add(event("pause"));
+                }
+            }
+        }
+        if (started) steps.add(Map.of("type", "screen", "screen", "SCOREBOARD"));
+    }
+
+    private static List<GroupPrize> groupPrizes(BoardVO.AwardGroup group, BoardVO finalBoard, Map<Long, RankItemVO> rows,
+                                                Map<String, Set<Long>> solveOrder, ResolverSettingsDTO.Awards labels) {
+        List<GroupPrize> prizes = new ArrayList<>();
+        var official = group.standings().stream().filter(row -> row.rank() > 0).toList();
+        for (String medal : List.of("Bronze", "Silver", "Gold")) {
+            String label = switch (medal) {
+                case "Gold" -> labels.getGoldLabel();
+                case "Silver" -> labels.getSilverLabel();
+                default -> labels.getBronzeLabel();
+            };
+            prizes.add(new GroupPrize(label, "Medal", official.stream().filter(row -> medal.equals(row.medal()))
+                    .map(BoardVO.AwardStanding::itemId).toList(), medal, "list"));
+        }
+        var options = group.options();
+        if (options.podium()) {
+            List<String> titles = List.of(labels.getChampionLabel(), labels.getRunnerUpLabel(), labels.getSecondRunnerUpLabel());
+            List<String> types = List.of("Champion", "Runner-up", "Second Runner-up");
+            for (int i = 2; i >= 0; i--) {
+                int rank = i + 1;
+                prizes.add(new GroupPrize(titles.get(i), types.get(i), official.stream().filter(row -> row.rank() == rank)
+                        .map(BoardVO.AwardStanding::itemId).toList(), null, "detail"));
+            }
+        }
+        if (options.bestFemale()) {
+            var female = official.stream().filter(row -> Boolean.TRUE.equals(rows.get(row.itemId()).getIsGirl())).toList();
+            if (!female.isEmpty()) {
+                int best = female.get(0).rank();
+                prizes.add(new GroupPrize(labels.getBestFemaleLabel(), "Best Female Team",
+                        female.stream().filter(row -> row.rank() == best).map(BoardVO.AwardStanding::itemId).toList(), null, "detail"));
+            }
+        }
+        if (options.firstToSolve()) {
+            Set<Long> eligibleIds = new HashSet<>();
+            official.forEach(row -> eligibleIds.add(row.itemId()));
+            for (var problem : finalBoard.getProblems()) {
+                solveOrder.getOrDefault(problem.getId(), Set.of()).stream().filter(eligibleIds::contains).findFirst().ifPresent(winner ->
+                        prizes.add(new GroupPrize("First Solve " + problem.getId(), "First to Solve", List.of(winner), null, "list")));
+            }
+        }
+        if (options.solvedCount()) {
+            Map<Integer, List<Long>> solved = new TreeMap<>();
+            for (var row : official) {
+                Integer count = rows.get(row.itemId()).getSolved();
+                if (count != null && count > 0) solved.computeIfAbsent(count, ignored -> new ArrayList<>()).add(row.itemId());
+            }
+            solved.forEach((count, ids) -> prizes.add(new GroupPrize("Solved " + count + (count == 1 ? " problem" : " problems"),
+                    "Solved", ids, null, "list")));
+        }
+        if (options.customAwards()) {
+            for (var custom : labels.getCustomAwards()) {
+                var configuredIds = new HashSet<>(custom.getParticipantIds());
+                prizes.add(new GroupPrize(custom.getCitation(), "Other", official.stream()
+                        .map(BoardVO.AwardStanding::itemId).filter(configuredIds::contains).toList(), null, custom.getDisplayMode()));
+            }
+        }
+        return prizes;
+    }
+
+    private static Map<String, Set<Long>> acceptedTeamsByProblem(List<Map<String, Object>> submissions) {
+        Map<String, Set<Long>> accepted = new HashMap<>();
+        // A stable sort preserves the original submission order for runs within the same millisecond.
+        submissions.stream().filter(record -> isAccepted((String) record.get("result")))
+                .sorted(Comparator.comparingLong(record -> ((Number) record.get("timeMillis")).longValue()))
+                .forEach(record -> accepted.computeIfAbsent((String) record.get("problemId"), ignored -> new LinkedHashSet<>())
+                        .add(((Number) record.get("participantId")).longValue()));
+        return accepted;
+    }
+
+    private static boolean isAccepted(String verdict) {
+        return "Accepted".equalsIgnoreCase(verdict) || "AC".equalsIgnoreCase(verdict) || "Correct".equalsIgnoreCase(verdict);
     }
 
     Contest createContest(BoardVO finalBoard, List<Map<String, Object>> submissions) {
@@ -173,7 +294,7 @@ public class ResolverEngineService {
             sub.add("contest_time", RelativeTime.format(engineTime));
             contest.add(sub);
             String verdict = (String) record.get("result");
-            String type = verdict != null && (verdict.equalsIgnoreCase("Accepted") || verdict.equalsIgnoreCase("AC") || verdict.equalsIgnoreCase("Correct")) ? AC
+            String type = isAccepted(verdict) ? AC
                     : "Compile Error".equals(verdict) || "CE".equals(verdict) ? COMPILE : WRONG;
             contest.add(new Judgement(id, sub, type));
         }
@@ -219,10 +340,12 @@ public class ResolverEngineService {
         }
         int awardIndex = 0;
         for (ResolverSettingsDTO.CustomAward custom : awards.getCustomAwards()) {
-            for (Long id : custom.getParticipantIds()) if (contest.getTeamById(String.valueOf(id)) == null)
-                throw new IllegalArgumentException("自定义奖项包含不属于当前外榜的参赛者");
+            // A previously approved recipient may no longer be on the board when the resolver runs.
+            String[] winners = custom.getParticipantIds().stream().map(String::valueOf)
+                    .filter(id -> contest.getTeamById(id) != null).toArray(String[]::new);
+            if (winners.length == 0) continue;
             IAward.DisplayMode mode = switch (custom.getDisplayMode()) { case "list" -> IAward.DisplayMode.LIST; case "photos" -> IAward.DisplayMode.PHOTOS; default -> IAward.DisplayMode.DETAIL; };
-            contest.add(new Award(IAward.OTHER, "custom-" + awardIndex++, custom.getParticipantIds().stream().map(String::valueOf).toArray(String[]::new), custom.getCitation(), mode));
+            contest.add(new Award(IAward.OTHER, "custom-" + awardIndex++, winners, custom.getCitation(), mode));
         }
         return contest;
     }

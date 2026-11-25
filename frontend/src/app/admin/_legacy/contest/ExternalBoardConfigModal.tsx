@@ -1,12 +1,16 @@
 "use client";
 
 import React, { useEffect, useState } from 'react';
-import { Modal, Form, Switch, DatePicker, Table, Input, message, Divider, Space, Alert, Radio } from 'antd';
+import { Modal, Form, Switch, DatePicker, Table, Input, message, Divider, Space, Alert, Radio, Button, Collapse } from 'antd';
 import { getBoardConfig, updateBoardConfig } from '@/services/leaderboard.service';
 import dayjs from 'dayjs';
 import ResolverSettingsPanel, { defaultResolverSettings } from './ResolverSettingsPanel';
 import type { BoardProblemConfig } from '@/types/leaderboard';
 import axios from 'axios';
+import ReactionUpload from './ReactionUpload';
+import ExternalBoardRosterPanel from './ExternalBoardRosterPanel';
+import ExternalBoardAwardGroupsPanel from './ExternalBoardAwardGroupsPanel';
+import { boundedTableStyles } from '@/utils/tableLayout';
 
 interface Props {
     open: boolean;
@@ -37,6 +41,7 @@ const ExternalBoardConfigModal: React.FC<Props> = ({ open, boardId, eventId, eve
             const data = res.data.data;
             form.setFieldsValue({
                 name: data.name,
+                overallGroupName: data.overallGroupName || '',
                 isExternalOpen: !!data.isExternalOpen,
                 isUnfrozen: !!data.isUnfrozen,
                 organizationDisplay: data.organizationDisplay || 'school',
@@ -80,6 +85,7 @@ const ExternalBoardConfigModal: React.FC<Props> = ({ open, boardId, eventId, eve
             } : {
                 ...identity,
                 name: values.name,
+                overallGroupName: values.overallGroupName?.trim() || '',
                 isExternalOpen: values.isExternalOpen,
                 isUnfrozen: eventType === 'XCPC' ? values.isUnfrozen : true,
                 organizationDisplay: values.organizationDisplay,
@@ -126,10 +132,13 @@ const ExternalBoardConfigModal: React.FC<Props> = ({ open, boardId, eventId, eve
             destroyOnHidden
         >
             {mode === 'board' && <Alert type="info" showIcon title={`外榜 ID：${boardId}`} description={<div>推送题目：<code>/external/board/{boardId}/problems</code><br />推送提交：<code>/external/board/{boardId}/submissions</code></div>} style={{ marginBottom: 16 }} />}
-            <Form form={form} layout="vertical">
+            <Form form={form} layout="vertical" disabled={loading || loadError}>
                 {mode === 'board' ? <>
                 <Form.Item name="name" label="外榜场次" rules={[{ required: true, whitespace: true, message: '请输入外榜场次' }, { max: 200 }]}>
                     <Input maxLength={200} placeholder="例如：正式赛、热身赛或其他场次" />
+                </Form.Item>
+                <Form.Item name="overallGroupName" label="总榜组别名称" extra="用于外榜筛选和滚榜颁奖，留空显示为“总榜”。" rules={[{ max: 100 }]}>
+                    <Input maxLength={100} placeholder="总榜" />
                 </Form.Item>
                 <Form.Item name="organizationDisplay" label="榜单组织显示" extra="学院未设置 LOGO 时使用所属学校 LOGO。">
                     <Radio.Group options={[{ label: '学院', value: 'school' }, { label: '学校', value: 'university' }]} optionType="button" />
@@ -164,16 +173,28 @@ const ExternalBoardConfigModal: React.FC<Props> = ({ open, boardId, eventId, eve
                     )}
                 </div>
 
-                <Divider titlePlacement="left">题目信息</Divider>
-                <Table 
-                    dataSource={problems} columns={columns} rowKey="displayId" 
-                    pagination={false} size="small" scroll={{y: 300}}
-                />
                 </> : <>
                     <Form.Item name="isUnfrozen" hidden valuePropName="checked"><Switch /></Form.Item>
                     {eventType === 'XCPC' && <ResolverSettingsPanel boardId={boardId} passwordSet={resolverPasswordSet} />}
                 </>}
             </Form>
+            {mode === 'board' && <>
+                <Collapse items={[
+                    { key: 'roster', label: '外榜名单导入', children: <ExternalBoardRosterPanel key={boardId} boardId={boardId} eventType={eventType} /> },
+                    { key: 'award-groups', label: '评奖分组', children: <ExternalBoardAwardGroupsPanel key={boardId} boardId={boardId} /> },
+                ]} />
+
+                <Divider titlePlacement="left">Reaction 录像上传</Divider>
+                <ReactionUpload boardId={boardId} />
+                <Divider titlePlacement="left">气球分发</Divider>
+                <Button href={`/admin/contest/boards/${boardId}/balloons`}>气球分发</Button>
+
+                <Divider titlePlacement="left">题目信息</Divider>
+                <Table
+                    dataSource={problems} columns={columns} rowKey="displayId"
+                    pagination={false} size="small" styles={boundedTableStyles(340)}
+                />
+            </>}
         </Modal>
     );
 };

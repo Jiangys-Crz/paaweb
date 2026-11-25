@@ -3,6 +3,7 @@ import React, { useMemo, useState } from 'react';
 import { Alert, Button, Input, Modal, Space, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { mergeVisibleAwardSelection } from './awardTeamSelection';
+import { boundedTableStyles } from '@/utils/tableLayout';
 
 export type AwardParticipant = { itemId: number; name: string; organization?: string | null; rank?: number | null; isStar?: boolean; isGirl?: boolean; solved?: number | null; penalty?: number | null };
 export type AwardParticipants = { rankUnavailable: boolean; participants: AwardParticipant[] };
@@ -28,7 +29,7 @@ export default function AwardTeamSelector({ value = [], onChange, data, loading 
     <Modal title="选择获奖队伍 / 参赛者" open={open} onCancel={() => setOpen(false)} onOk={() => { onChange?.(draft); setOpen(false); }} okText="确认选择" cancelText="取消" width={1000} destroyOnHidden>
       <Alert type={data.rankUnavailable ? 'warning' : 'info'} showIcon title={data.rankUnavailable ? '比赛尚未结束：当前为报名名单，尚非最终排名，可提前选择。' : '按当前外榜最终排名排序；可搜索并跨页选择。'} style={{ marginBottom: 12 }} />
       <Space style={{ marginBottom: 12 }} wrap><Input.Search aria-label="搜索队伍或组织" placeholder="搜索队名、姓名或组织" value={search} onChange={event => setSearch(event.target.value)} allowClear style={{ width: 300 }} /><span>已选择 {draft.length} 队 / 人</span></Space>
-      <Table<AwardParticipant> rowKey="itemId" columns={columns} dataSource={filtered} loading={loading} size="small" scroll={{ x: 760, y: 420 }} pagination={{ pageSize: 10, showSizeChanger: false, showTotal: total => `共 ${total} 条` }}
+      <Table<AwardParticipant> rowKey="itemId" columns={columns} dataSource={filtered} loading={loading} size="small" styles={boundedTableStyles(460)} pagination={{ pageSize: 10, showSizeChanger: false, showTotal: total => `共 ${total} 条` }}
         rowSelection={{ selectedRowKeys: draft, preserveSelectedRowKeys: true, onChange: keys => setDraft(previous => mergeVisibleAwardSelection(previous, filtered.map(item => item.itemId), keys.map(Number))) }} />
     </Modal>
   </>;

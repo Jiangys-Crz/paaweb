@@ -1,12 +1,17 @@
 package com.cwnupaa.backend.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
+import java.util.regex.Pattern;
+
 @TableName("event_problem")
 public class EventProblem {
+    public static final Pattern BALLOON_COLOR = Pattern.compile("#[0-9a-fA-F]{6}");
+
     @TableId(value = "relation_id", type = IdType.AUTO)
     private Long relationId;
 
@@ -21,6 +26,22 @@ public class EventProblem {
 
     @TableField("display_id")
     private String displayId;
+
+    private String sourceProblemId;
+
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String sourceColor;
+
+    private Boolean active;
+
+    public String getSourceProblemId() { return sourceProblemId; }
+    public void setSourceProblemId(String sourceProblemId) { this.sourceProblemId = sourceProblemId; }
+
+    public String getSourceColor() { return sourceColor; }
+    public void setSourceColor(String sourceColor) { this.sourceColor = sourceColor; }
+
+    public Boolean getActive() { return active; }
+    public void setActive(Boolean active) { this.active = active; }
 
     @TableField("problem")
     private String problem;

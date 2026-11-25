@@ -133,29 +133,40 @@ const RankPageClient = () => {
     {
       title: '排名',
       dataIndex: 'rank',
-      width: 86,
+      width: 'clamp(44px, 8vw, 86px)',
       align: 'center',
       render: (rank: number) => renderRank(rank)
     },
     {
       title: '用户',
-      width: 280,
+      width: 'var(--rank-user-width, 27%)',
       render: (_, record) => (
-        <button className="rank-user" type="button" onClick={() => router.push(`/profile/${record.userId}`)}>
-          <Avatar src={normalizeAvatar(record.avatar)} icon={<UserOutlined />} size={42} />
-          <span>
-            <strong>
-              {record.nickname || '未命名用户'}
-              {record.rank <= 3 && <FireOutlined />}
-            </strong>
-            <em>{record.realName || '未实名'} {renderRole(record.role)}</em>
+        <>
+          <button className="rank-user" type="button" onClick={() => router.push(`/profile/${record.userId}`)}>
+            <Avatar src={normalizeAvatar(record.avatar)} icon={<UserOutlined />} />
+            <span>
+              <strong>
+                {record.nickname || '未命名用户'}
+                {record.rank <= 3 && <FireOutlined />}
+              </strong>
+              <em>{record.realName || '未实名'} {renderRole(record.role)}</em>
+            </span>
+          </button>
+          <span className="rank-compact-details">
+            <span className="rank-score-breakdown">
+              <span>比赛 {record.ratingContest || '-'}</span>
+              <span>认证 {record.ratingCertificate || '-'}</span>
+              <span>刷题 {record.ratingPractice || '-'}</span>
+            </span>
+            {record.bio && <span>{record.bio}</span>}
           </span>
-        </button>
+        </>
       )
     },
     {
       title: <Tooltip title="总分 = 比赛分 + 证书分 + 刷题分">总排位分</Tooltip>,
       dataIndex: 'ratingAll',
+      width: 'var(--rank-score-width, clamp(108px, 11vw, 140px))',
       align: 'center',
       sorter: (a, b) => a.ratingAll - b.ratingAll,
       defaultSortOrder: 'descend',
@@ -164,24 +175,28 @@ const RankPageClient = () => {
     {
       title: '比赛',
       dataIndex: 'ratingContest',
+      responsive: ['md'],
       align: 'center',
       render: (value: number) => value || '-'
     },
     {
       title: '认证',
       dataIndex: 'ratingCertificate',
+      responsive: ['md'],
       align: 'center',
       render: (value: number) => value || '-'
     },
     {
       title: '刷题',
       dataIndex: 'ratingPractice',
+      responsive: ['md'],
       align: 'center',
       render: (value: number) => value || '-'
     },
     {
       title: '简介',
       dataIndex: 'bio',
+      responsive: ['md'],
       ellipsis: true,
       render: (value?: string) => value || <Text type="secondary">-</Text>
     }
@@ -241,7 +256,7 @@ const RankPageClient = () => {
               dataSource={data}
               rowKey="userId"
               pagination={{ pageSize: 50, showSizeChanger: false }}
-              scroll={{ x: 900 }}
+              tableLayout="fixed"
               rowClassName={record => Number(record.userId) === Number(currentUserId) ? 'is-my-rank' : ''}
             />
           </Skeleton>

@@ -38,6 +38,7 @@ import { md5 } from 'js-md5';
 import { useEffect, useState } from 'react';
 import { refreshAuth } from '@/utils/auth';
 import { describeRequestError } from '@/utils/errorMessage';
+import { IDENTITY_PROOF_AI_NOTICE, IDENTITY_PROOF_GUIDANCE, useIdentityReview } from '@/hooks/useIdentityReview';
 
 interface UserData {
   userId: string | number;
@@ -109,6 +110,7 @@ const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileMo
   const [schools, setSchools] = useState<DictionaryItem[]>([]);
   const [majors, setMajors] = useState<DictionaryItem[]>([]);
   const [eduBg, setEduBg] = useState(userData.eduBg || '');
+  const { review, markSubmitted } = useIdentityReview(open);
 
   useEffect(() => {
     axios.get<{ code: number; data?: DictionaryItem[] }>('/api/common/universities').then(res => {
@@ -163,7 +165,10 @@ const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileMo
     }
   }, [form, open, userData]);
 
-  const isIdentityLocked = ['normal', 'pending', 'banned'].includes(userData.accountStatus || '');
+  const isVerified = userData.accountStatus === 'normal' || review?.status === 'approved';
+  const isUnderReview = review ? review.status === 'pending' : userData.accountStatus === 'pending';
+  const isIdentityLocked = isVerified || isUnderReview || userData.accountStatus === 'banned';
+  const canSubmitAuth = !isIdentityLocked && ['restricted', 'register', 'pending'].includes(userData.accountStatus || '');
   const isCollegeStudent = ['undergraduate', 'postgraduate'].includes(eduBg);
   const isAllBound = Boolean(userData.newcoderId && userData.luoguId && userData.codeforcesId && userData.atcoderId && userData.cwnuojId);
 
@@ -296,7 +301,15 @@ const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileMo
   const submitAuth = async () => {
     if (authUploading || authLoading) return;
     if (!authFileId) {
-      message.warning('请先上传证件照片');
+      message.warning(IDENTITY_PROOF_GUIDANCE);
+      return;
+    }
+    const hasUnsavedIdentity = ['realName', 'numberId'].some(field => {
+      const savedValue = field === 'realName' ? userData.realName : userData.numberId;
+      return String(form.getFieldValue(field) ?? '').trim() !== (savedValue ?? '').trim();
+    });
+    if (hasUnsavedIdentity) {
+      message.warning('请先保存修改后的姓名和学号，再提交认证申请');
       return;
     }
     setAuthLoading(true);
@@ -306,10 +319,9 @@ const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileMo
         timeout: 15000
       });
       if (res.data.code === 200) {
-        message.success('认证申请已提交');
-        // 账号状态（register/restricted -> pending）已变化，立即同步本地身份快照。
-        void refreshAuth();
-        onSuccess();
+        setAuthFileId(null);
+        setAuthFileReady(false);
+        markSubmitted();
       } else {
         message.error(res.data.msg || '提交失败');
       }
@@ -521,15 +533,21 @@ const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileMo
 
                   <Divider>
                     身份认证信息
-                    {userData.accountStatus === 'normal' && <span className="status-ok"><CheckCircleFilled /> 已认证</span>}
-                  {userData.accountStatus === 'pending' && <span className="status-info"><InfoCircleOutlined /> 审核中</span>}
-                    {['restricted', 'register'].includes(userData.accountStatus || '') && <span className="status-warn"><ExclamationCircleOutlined /> 未认证</span>}
+                    {isVerified && <span className="status-ok"><CheckCircleFilled /> 已认证</span>}
+                    {isUnderReview && <span className="status-info"><InfoCircleOutlined /> 审核中</span>}
+                    {canSubmitAuth && <span className="status-warn"><ExclamationCircleOutlined /> 未认证</span>}
                   </Divider>
 
-                  {['restricted', 'register'].includes(userData.accountStatus || '') && (
-                    <Alert type="warning" showIcon message="请完善身份信息并上传学生证首页/第二页或朝阳卡照片，认证通过后身份信息将锁定。" />
+                  {canSubmitAuth && (
+                    <Alert
+                      type={review?.status === 'rejected' ? 'error' : 'warning'}
+                      showIcon
+                      title={review?.status === 'rejected' ? '身份认证未通过' : '请上传认证材料'}
+                      description={review?.reason || IDENTITY_PROOF_GUIDANCE}
+                      style={{ marginBottom: 16 }}
+                    />
                   )}
-                  {userData.accountStatus === 'pending' && (
+                  {isUnderReview && (
                     <Alert
                       type="info"
                       showIcon
@@ -539,7 +557,7 @@ const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileMo
                       style={{ marginBottom: 16 }}
                     />
                   )}
-                  {userData.accountStatus === 'normal' && (
+                  {isVerified && (
                     <Alert
                       type="success"
                       showIcon
@@ -567,8 +585,9 @@ const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileMo
                     )}
                     <Col xs={24} md={8}><Form.Item label="是否示例大学在校生" name="isEnrolledStu"><Select className="bits-select" disabled={isIdentityLocked} options={[{ value: 1, label: '是（在读）' }, { value: 0, label: '否（毕业/其他学校）' }]} /></Form.Item></Col>
                   </Row>
-                  {['restricted', 'register'].includes(userData.accountStatus || '') && (
+                  {canSubmitAuth && (
                     <div className="auth-upload-panel">
+                      <span style={{ flexBasis: '100%' }}>{IDENTITY_PROOF_AI_NOTICE}</span>
                       <strong><IdcardOutlined /> 身份认证申请</strong>
                       <Upload beforeUpload={handleUploadAuth} showUploadList={false} maxCount={1} disabled={authUploading || authLoading} accept="image/png,image/jpeg">
                         <Button className="bits-ghost-button" icon={<UploadOutlined />} loading={authUploading} disabled={authLoading}>上传认证照片</Button>

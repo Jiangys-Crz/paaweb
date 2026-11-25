@@ -1,4 +1,17 @@
+import type { BoardAwardGroup, RankItem } from '@/types/leaderboard';
+
 export type BoardParticipantFilter = 'all' | 'official' | 'star' | 'girl';
+
+export function withAwardGroupStanding<T extends RankItem>(row: T, standing: BoardAwardGroup['standings'][number]): T {
+  const isStar = standing.rank < 0;
+  return {
+    ...row,
+    rank: standing.rank,
+    medal: standing.medal ?? undefined,
+    isStar,
+    group: !isStar && row.group === 'star' ? row.isGirl ? 'girl' : 'official' : row.group,
+  };
+}
 
 export const getBoardParticipantKind = (row: { isStar?: boolean; isGirl?: boolean; group?: string; rank?: number }) =>
   row.isStar || row.group === 'star' || row.rank === -1 ? 'star' : row.isGirl || row.group === 'girl' ? 'girl' : 'official';
@@ -27,6 +40,19 @@ export const matchesBoardParticipantSearch = (
   const fields = [participant.name, participant.organization || ''].map(value => value.normalize('NFKC').toLowerCase());
   return terms.every(term => fields.some(field => field.includes(term)));
 };
+
+export const boardParticipantsAtInstitutions = <T extends { itemId: number; organization?: string }>(
+  rows: readonly T[], institutions: readonly string[]
+) => {
+  const selected = new Set(institutions);
+  return rows.filter(row => row.organization && selected.has(row.organization)).map(row => row.itemId);
+};
+
+export function formatBoardSubmissionActivity(row: { submitted?: boolean; problemStatus: Record<string, { status: string }> }) {
+  if (row.submitted === true) return '有提交';
+  if (row.submitted === false) return '未提交';
+  return Object.values(row.problemStatus).some(problem => problem.status !== 'NONE') ? '有提交' : '未知';
+}
 
 export interface BoardDisplayRowMeta {
   boardRowKey: string;

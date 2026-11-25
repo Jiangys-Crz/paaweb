@@ -4,12 +4,17 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 
 export function useViewportSize() {
-  const [size, setSize] = useState({ width: 1280, height: 900 });
+  const [size, setSize] = useState({ width: 1280, height: 900, mobile: false });
   useLayoutEffect(() => {
-    const update = () => setSize({ width: window.innerWidth, height: window.innerHeight });
+    const breakpoint = window.matchMedia('(width < 48rem)');
+    const update = () => setSize({ width: window.innerWidth, height: window.innerHeight, mobile: breakpoint.matches });
     update();
     window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
+    breakpoint.addEventListener('change', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      breakpoint.removeEventListener('change', update);
+    };
   }, []);
   return size;
 }
@@ -23,7 +28,7 @@ export function desktopModalStyle(width: number, viewport: { width: number; heig
   } as CSSProperties;
 }
 
-export function useBoardDesktopLayout(contentKey: string) {
+export function useBoardDesktopLayout(contentKey: string, enabled: boolean) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [fit, setFit] = useState<{ width: number; scale: number; height?: number }>({ width: 1280, scale: 1 });
@@ -31,7 +36,7 @@ export function useBoardDesktopLayout(contentKey: string) {
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     const content = contentRef.current;
-    if (!viewport || !content) return;
+    if (!enabled || !viewport || !content) return;
     let active = true;
     let frame = 0;
     const update = () => {
@@ -77,6 +82,6 @@ export function useBoardDesktopLayout(contentKey: string) {
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [contentKey]);
+  }, [contentKey, enabled]);
   return { viewportRef, contentRef, fit };
 }

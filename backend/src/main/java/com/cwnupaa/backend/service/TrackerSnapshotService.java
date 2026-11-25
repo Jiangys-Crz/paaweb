@@ -10,7 +10,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.*;
 
 /** Stores only complete, validated external-OJ snapshots. School OJ uses its original path. */
@@ -50,7 +49,7 @@ public class TrackerSnapshotService {
             record.setSourceId(sourceId);
             record.setProblemId(id);
             record.setProblemName(Objects.toString(sub.get("title"), id));
-            record.setAcTime(LocalDateTime.ofInstant(Instant.ofEpochSecond(((Number) time).longValue()), ZoneId.of("Asia/Shanghai")));
+            record.setAcTime(LocalDateTime.ofInstant(Instant.ofEpochSecond(((Number) time).longValue()), TrackerService.TRACKER_ZONE));
             record.setProblemDifficulty(sub.get("difficulty") instanceof Number n && n.doubleValue() > 0
                     ? Long.toString(Math.round(n.doubleValue())) : "N/A");
             record.setProblemTag(sub.get("tags") instanceof List<?> tags

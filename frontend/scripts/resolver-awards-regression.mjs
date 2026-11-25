@@ -1,28 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import ts from 'typescript';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { loadResolverAwards } from './load-resolver-awards.mjs';
 
-const source = readFileSync(new URL('../src/app/components/ResolverAwards.tsx', import.meta.url), 'utf8');
-const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
-const api = {}, originalRequire = createRequire(import.meta.url);
-const appDependencies = new Map();
-for (const [name, file] of [
-  ['@/app/utils/boardParticipants', '../src/app/utils/boardParticipants.ts'],
-  ['@/utils/advisorNames', '../src/utils/advisorNames.ts'],
-]) {
-  const dependency = {};
-  const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS },
-  }).outputText;
-  new Function('exports', code)(dependency);
-  appDependencies.set(name, dependency);
-}
-new Function('require', 'exports', compiled)(name => name.endsWith('.css') ? {} : appDependencies.get(name) || originalRequire(name), api);
+const api = loadResolverAwards();
 const row = { itemId: 7, rank: 1, name: '⭐ 👧 星河队', organization: '测试大学', members: '甲、乙、丙', coach: '李老师', solved: 8, problemStatus: {}, photo: '/default.jpg', hasTeamPhoto: false, firstSolveIds: ['A', 'B', 'K'] };
-const render = (override = {}, medal = 'Gold') => renderToStaticMarkup(React.createElement(api.ResolverAwardView, { row: { ...row, ...override }, medal, awards: [{ citation: `${medal} Medal`, type: 'Medal' }, { citation: 'First Solve A, B and K', type: 'First to Solve' }] }));
+const render = (override = {}, medal = 'Gold', groupName) => renderToStaticMarkup(React.createElement(api.ResolverAwardView, { row: { ...row, ...override }, medal, groupName, awards: [{ citation: `${medal} Medal`, type: 'Medal' }, { citation: 'First Solve A, B and K', type: 'First to Solve' }] }));
 const missing = render();
 assert.ok(missing.includes('<svg class="resolver-medal-illustration"'));
 assert.ok(!missing.includes('/default.jpg'), 'Default photo must never replace a missing team photo.');
@@ -40,4 +23,11 @@ const missingCoach = render({ coach: '', advisor: '' });
 assert.ok(missingCoach.includes('指导老师') && missingCoach.includes('无'));
 const silver = render({}, 'Silver');
 assert.ok(silver.includes('银奖') && silver.includes('Silver'));
-console.log('Resolver ceremony photo gating, medal fallback, team fields, and combined first solves passed.');
+const grouped = render({}, 'Gold', '测试组别奖项');
+const plaqueStart = grouped.indexOf('class="resolver-award-plaque');
+const groupNameIndex = grouped.indexOf('resolver-award-group-name');
+const plaqueTextIndex = grouped.indexOf('resolver-award-plaque-text');
+assert.ok(plaqueStart >= 0 && groupNameIndex > plaqueStart && plaqueTextIndex > groupNameIndex,
+  'Group award name must be inside the award plaque, before the citation.');
+assert.ok(grouped.includes('测试组别奖项'));
+console.log('Resolver ceremony photo gating, medal fallback, team fields, group award placement, and combined first solves passed.');

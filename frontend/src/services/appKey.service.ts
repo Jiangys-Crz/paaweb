@@ -7,10 +7,12 @@ export interface ExternalApp {
     status: number;
     externalLoginEnabled: boolean;
     externalBoardEnabled: boolean;
+    cpTrackerReadEnabled: boolean;
+    certificateReadEnabled: boolean;
     createTime: string;
 }
 
-export type AppKeyPermissions = Pick<ExternalApp, 'externalLoginEnabled' | 'externalBoardEnabled'>;
+export type AppKeyPermissions = Pick<ExternalApp, 'externalLoginEnabled' | 'externalBoardEnabled' | 'cpTrackerReadEnabled' | 'certificateReadEnabled'>;
 
 const API_PREFIX = '/api/admin/app-key';
 

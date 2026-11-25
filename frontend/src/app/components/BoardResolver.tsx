@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ConfigProvider, Input, Modal, message, theme as antdTheme } from 'antd';
+import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import type { BoardVO, RankItem, ProblemStatus } from '@/types/leaderboard';
 import { installResolverInput, type ResolverAction } from '@/app/utils/resolverInput';
@@ -13,13 +14,14 @@ import ResolverSplash from './ResolverSplash';
 import { decorateResolverTeamName, formatResolverName, resolverProblemLabel } from '@/app/utils/resolverDisplay';
 import './BoardResolver.css';
 import { BOARD_RESULT_STYLE } from '@/app/utils/boardResultColors';
+import { withAwardGroupStanding } from '@/app/utils/boardParticipants';
 
 type ResolverSubmission = { submissionId: number; participantId: number; problemId: string; timeMillis: number; result: string; frozen: boolean };
 type ResolverStep = {
   type: 'screen' | 'scrollTeamList' | 'selectTeam' | 'selectProblem' | 'selectSubmission' | 'judge' | 'award' | 'listAward' | 'pause' | 'scroll' | 'delay' | 'toJudge' | 'complete';
   participantId?: number | null; participantIds?: number[]; problemId?: string | null; submissionId?: number | null;
   medal?: string | null; citation?: string; citations?: string[]; photos?: boolean; row?: number; kind?: string; durationMs?: number; number?: number;
-  screen?: string; top?: boolean; awards?: ResolverAward[]; selectionType?: string; selections?: Record<string, string>; awardType?: string;
+  screen?: string; top?: boolean; awards?: ResolverAward[]; selectionType?: string; selections?: Record<string, string>; awardType?: string; awardGroupId?: number;
 };
 type ResolverSettings = {
   awards?: { showMedals?: boolean; goldLabel?: string; silverLabel?: string; bronzeLabel?: string };
@@ -28,15 +30,16 @@ type ResolverSettings = {
 type ResolverData = { coverUrl?: string; frozenBoard: BoardVO; finalBoard: BoardVO; submissions: ResolverSubmission[]; resolutionSteps: ResolverStep[]; resolverSpeed?: number; resolverSingleStep?: boolean; resolverSettings?: ResolverSettings; medalConfig?: { gold: number; silver: number; bronze: number } };
 type PhotoRow = RankItem & { photo?: string; photoThumbnail?: string; organizationLogo?: string; hasSubmission?: boolean; hasTeamPhoto?: boolean; englishName?: string; coach?: string };
 type Selection = { itemId: number; problemId: string };
-type Frame = { screen: string; judged: Record<string, boolean>; selection: Selection | null; focusItemId: number | null; selectedIds: number[]; selectionType: string; awards: number[]; award: number | null; awardMedal: string | null; awardCitations: string[]; awardDetails: ResolverAward[]; groupAward: { participantIds: number[]; citation: string; photos: boolean; medal?: string | null; selections?: Record<string,string> } | null; scrollRow: number | null; listAtTop: boolean };
+type Frame = { screen: string; judged: Record<string, boolean>; selection: Selection | null; focusItemId: number | null; selectedIds: number[]; selectionType: string; awards: number[]; award: number | null; awardGroupId?: number; awardMedal: string | null; awardCitations: string[]; awardDetails: ResolverAward[]; groupAward: { participantIds: number[]; citation: string; photos: boolean; medal?: string | null; selections?: Record<string,string>; awardGroupId?: number } | null; scrollRow: number | null; listAtTop: boolean };
 const emptyFrame = (): Frame => ({ screen: 'SPLASH', judged: {}, selection: null, focusItemId: null, selectedIds: [], selectionType: 'NORMAL', awards: [], award: null, awardMedal: null, awardCitations: [], awardDetails: [], groupAward: null, scrollRow: 0, listAtTop: true });
 type DisplayRow = PhotoRow & { visible: Record<string, ProblemStatus>; resolved: number; cost: number; costMillis: number; initialIndex: number; displayRank: number };
 const pairKey = (itemId: number, problemId: string) => `${itemId}:${problemId}`;
 const accepted = (result: string) => ['AC', 'ACCEPTED', 'CORRECT'].includes((result || '').trim().toUpperCase());
 const compileError = (result: string) => ['CE', 'COMPILE ERROR', 'COMPILATION ERROR'].includes((result || '').trim().toUpperCase());
+const TEAM_HEADING_GAP = 6;
 
 /** Authorized results are kept in memory and never stored in the URL or browser storage. */
-export default function BoardResolver({ boardId, unfrozen, onClose }: { boardId: string; unfrozen: boolean; onClose: () => void }) {
+export default function BoardResolver({ boardId, unfrozen, compact, onClose }: { boardId: string; unfrozen: boolean; compact: boolean; onClose: () => void }) {
   const [data, setData] = useState<ResolverData | null>(null);
   const [password, setPassword] = useState('');
   const [messageApi, messageHolder] = message.useMessage();
@@ -45,7 +48,7 @@ export default function BoardResolver({ boardId, unfrozen, onClose }: { boardId:
   const [history, setHistory] = useState<number[]>([0]);
   const [cursor, setCursor] = useState(0);
   const [position, setPosition] = useState(0);
-  const [, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
   const runId = useRef(0);
   const busyRef = useRef(false);
   const finishDelay = useRef<(() => void) | null>(null);
@@ -67,16 +70,32 @@ export default function BoardResolver({ boardId, unfrozen, onClose }: { boardId:
   const rowElements = useRef(new Map<number, HTMLDivElement>());
   const rowAnimators = useRef(new Map<number, ResolverAnimator>());
   const movingSelections = useRef(new Map<number, string>());
+  const [movingRowsInView, setMovingRowsInView] = useState<ReadonlySet<number>>(() => new Set());
   const previousSelection = useRef({ ids: [] as number[], type: 'NORMAL' });
   const scrollAnimator = useRef(new ResolverAnimator(0, RESOLVER_SCROLL_MOVEMENT));
   const display = useMemo(() => ({ ...data?.resolverSettings?.display, theme: 'dark' as const }), [data]);
-  const geometry = getResolverLayout(viewportHeight, headerHeight, viewportWidth, data?.frozenBoard.problems.length || 0);
+  const geometry = getResolverLayout(viewportHeight, headerHeight, viewportWidth, data?.frozenBoard.problems.length || 0, compact);
   const { rowHeight } = geometry;
   const fontMetrics = useMemo(() => {
     const context = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
-    if (context) context.font = `700 ${geometry.rowFontSize}px ResolverReference,ResolverFont,sans-serif`;
+    const markerFont = `${geometry.rowFontSize * .78}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+    const markerWidths = new Map<string, number>();
+    if (context) {
+      context.font = markerFont;
+      for (const markers of ['⭐', '👧', '⭐👧']) {
+        markerWidths.set(markers, context.measureText(markers).width);
+      }
+      context.font = `700 ${geometry.rowFontSize}px ResolverReference,ResolverFont,sans-serif`;
+    }
     const measure = (text: string) => context?.measureText(text).width ?? text.length * geometry.rowFontSize * .56;
-    return { rank: Math.round(measure('199 ')) + 8, rankText: Math.round(measure('199')), solved: Math.round(measure('99')), time: Math.round(measure('9999')), space: Math.round(measure(' ')), measure };
+    return {
+      rank: Math.round(measure('199 ')) + 8,
+      rankText: Math.round(measure('199')),
+      solved: Math.round(measure('99')),
+      time: Math.round(measure('9999')),
+      space: Math.round(measure(' ')),
+      measure, markerFont, markerWidths,
+    };
   }, [geometry.rowFontSize]);
 
   const open = async () => {
@@ -192,10 +211,10 @@ export default function BoardResolver({ boardId, unfrozen, onClose }: { boardId:
         return { ...current, judged: { ...current.judged, [step.submissionId]: true } };
       }
       case 'award':
-        return step.participantId == null ? current : { ...current, award: step.participantId, awardMedal: step.medal || null, awardCitations: step.citations?.length ? step.citations : step.citation ? [step.citation] : [], awardDetails: step.awards || [],
+        return step.participantId == null ? current : { ...current, award: step.participantId, awardGroupId: step.awardGroupId, awardMedal: step.medal || null, awardCitations: step.citations?.length ? step.citations : step.citation ? [step.citation] : [], awardDetails: step.awards || [],
           awards: current.awards.includes(step.participantId) ? current.awards : [...current.awards, step.participantId] };
       case 'listAward':
-        return { ...current, groupAward: { participantIds: step.participantIds || [], citation: step.citation || '', photos: !!step.photos, medal: step.awardType === 'Medal' ? step.medal : null, selections: step.selections } };
+        return { ...current, groupAward: { participantIds: step.participantIds || [], citation: step.citation || '', photos: !!step.photos, medal: step.awardType === 'Medal' ? step.medal : null, selections: step.selections, awardGroupId: step.awardGroupId } };
       case 'scroll':
         return { ...current, scrollRow: step.row ?? null };
       default: return current;
@@ -315,8 +334,8 @@ export default function BoardResolver({ boardId, unfrozen, onClose }: { boardId:
   useEffect(() => { nativeActionRef.current = handleNativeAction; }, [handleNativeAction]);
   useEffect(() => {
     if (!data || !resolverRef.current) return;
-    return installResolverInput(action => nativeActionRef.current(action), resolverRef.current, () => busyRef.current, () => stepSpeedRef.current);
-  }, [data]);
+    return installResolverInput(action => nativeActionRef.current(action), resolverRef.current, () => busyRef.current, () => stepSpeedRef.current, compact);
+  }, [data, compact]);
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -332,7 +351,9 @@ export default function BoardResolver({ boardId, unfrozen, onClose }: { boardId:
     return () => observer.disconnect();
   }, [data]);
   const motionOptions = useRef({ fastMotion, scrollFactor, selectedIds: frame.selectedIds, rowCount: rows.length });
-  motionOptions.current = { fastMotion, scrollFactor, selectedIds: frame.selectedIds, rowCount: rows.length };
+  useLayoutEffect(() => {
+    motionOptions.current = { fastMotion, scrollFactor, selectedIds: frame.selectedIds, rowCount: rows.length };
+  }, [fastMotion, scrollFactor, frame.selectedIds, rows.length]);
   useLayoutEffect(() => {
     for (const [index, row] of rows.entries()) {
       const animator = rowAnimators.current.get(row.itemId) || new ResolverAnimator(index, RESOLVER_ROW_MOVEMENT);
@@ -355,9 +376,19 @@ export default function BoardResolver({ boardId, unfrozen, onClose }: { boardId:
   }, [rows, fastMotion, frame.selectedIds, frame.selectionType, frame.screen]);
   useEffect(() => {
     if (frame.scrollRow === null) return;
-    scrollAnimator.current.setTarget(Math.max(0, frame.scrollRow - 12 + 3));
+    const trailingRows = compact ? Math.min(2, geometry.visibleRows) : 3;
+    const lastPage = compact ? rows.length - (viewportHeight - headerHeight) / rowHeight : Infinity;
+    scrollAnimator.current.setTarget(Math.max(0, Math.min(lastPage, frame.scrollRow - geometry.visibleRows + trailingRows)));
     if (fastMotion) scrollAnimator.current.resetToTarget();
-  }, [frame.scrollRow, fastMotion]);
+  }, [frame.scrollRow, fastMotion, compact, geometry.visibleRows, rows.length, viewportHeight, headerHeight, rowHeight]);
+  useLayoutEffect(() => {
+    if (!compact || !frame.selection) return;
+    const cell = rowElements.current.get(frame.selection.itemId)?.querySelector<HTMLElement>('.selected-submission');
+    const grid = cell?.parentElement;
+    if (!cell || !grid || grid.scrollHeight <= grid.clientHeight) return;
+    if (cell.offsetTop < grid.scrollTop) grid.scrollTop = cell.offsetTop;
+    else if (cell.offsetTop + cell.offsetHeight > grid.scrollTop + grid.clientHeight) grid.scrollTop = cell.offsetTop + cell.offsetHeight - grid.clientHeight;
+  }, [compact, frame.selection, geometry.problemColumns, rowHeight]);
   useEffect(() => {
     // Native aboutToShow initializes team positions and snaps the scroll animator.
     if (frame.screen === 'SCOREBOARD') {
@@ -369,14 +400,21 @@ export default function BoardResolver({ boardId, unfrozen, onClose }: { boardId:
     if (!data) return;
     let id = 0;
     let previous: number | undefined;
+    let lastMoving: ReadonlySet<number> | undefined;
     const tick = (now: number) => {
       const wholeTime = Math.trunc(now);
       const delta = previous === undefined ? 0 : wholeTime - previous;
       previous = wholeTime;
       const options = motionOptions.current;
+      const viewport = viewportRef.current;
+      const top = viewport?.scrollTop ?? 0;
+      const first = Math.floor(top / rowHeight) - 5;
+      const last = Math.ceil((top + (viewport?.clientHeight ?? 0)) / rowHeight) + 5;
+      const moving = new Set<number>();
       for (const [itemId, animator] of rowAnimators.current) {
         if (options.fastMotion) animator.resetToTarget(); else animator.incrementTimeMs(delta);
         if (!animator.isMoving()) movingSelections.current.delete(itemId);
+        else if (movingSelections.current.has(itemId) || (animator.getValue() >= first && animator.getValue() <= last)) moving.add(itemId);
         const element = rowElements.current.get(itemId);
         if (element) {
           element.style.transform = `translateY(${Math.trunc(animator.getValue() * rowHeight)}px)`;
@@ -385,6 +423,11 @@ export default function BoardResolver({ boardId, unfrozen, onClose }: { boardId:
           else delete element.dataset.motionSelection;
           element.style.zIndex = String(retained ? options.rowCount + 3 : options.selectedIds.includes(itemId) ? options.rowCount + 2 : options.rowCount - animator.getTarget());
         }
+      }
+      const previousMoving = lastMoving;
+      if (!previousMoving || moving.size !== previousMoving.size || Array.from(moving).some(itemId => !previousMoving.has(itemId))) {
+        lastMoving = moving;
+        setMovingRowsInView(moving);
       }
       const scroll = scrollAnimator.current;
       if (options.fastMotion) scroll.resetToTarget();
@@ -426,75 +469,132 @@ export default function BoardResolver({ boardId, unfrozen, onClose }: { boardId:
     return () => { stopped = true; };
   }, [data, display?.showTeamPhoto, finalRows, position]);
 
-  if (!data) return <ConfigProvider theme={{ algorithm: antdTheme.darkAlgorithm, token: { colorBgElevated: '#121e2f', colorBgContainer: '#0b1220', colorPrimary: '#4d8ee8', colorText: '#f1f5f9' } }}>{messageHolder}<Modal open centered title="Start Resolver" onCancel={onClose} onOk={() => void open()} okText="Start" confirmLoading={loading}>
-    {unfrozen ? <p>The leaderboard is already unfrozen.</p> : <><p>Enter the resolver password.</p><Input.Password value={password} onChange={event => setPassword(event.target.value)} onPressEnter={() => void open()} autoFocus /></>}
-    <p>Space / F / PageDown: next · Hold Space: continuous · ↑ / ↓: step speed · R / B / PageUp: previous · Shift+Q: exit</p>
+  if (!data) return <ConfigProvider theme={{ algorithm: antdTheme.darkAlgorithm, token: { colorBgElevated: '#121e2f', colorBgContainer: '#0b1220', colorPrimary: '#4d8ee8', colorText: '#f1f5f9' } }}>{messageHolder}<Modal open centered title={compact ? '开始滚榜' : 'Start Resolver'} onCancel={onClose} onOk={() => void open()} okText={compact ? '进入滚榜' : 'Start'} cancelText={compact ? '取消' : undefined} confirmLoading={loading}>
+    {unfrozen ? <p>{compact ? '本场榜单已解封。' : 'The leaderboard is already unfrozen.'}</p> : <><p>{compact ? '请输入滚榜密码。' : 'Enter the resolver password.'}</p><Input.Password aria-label={compact ? '滚榜密码' : 'Resolver password'} value={password} onChange={event => setPassword(event.target.value)} onPressEnter={() => void open()} autoFocus /></>}
+    <p>{compact ? '使用底部的「上一步」和「下一步」控制揭榜进度。' : 'Space / F / PageDown: next · Hold Space: continuous · ↑ / ↓: step speed · R / B / PageUp: previous · Shift+Q: exit'}</p>
   </Modal></ConfigProvider>;
 
   const awardRow = frame.award === null ? null : rows.find(row => row.itemId === frame.award);
-  const award = awardRow ? (frame.awardMedal || finalRows.get(awardRow.itemId)?.medal) : null;
+  const detailGroup = frame.awardGroupId == null ? undefined : data.finalBoard.awardGroups?.find(group => group.id === frame.awardGroupId);
+  const detailStanding = detailGroup?.standings.find(row => row.itemId === frame.award);
+  const detailRow = awardRow && detailStanding ? withAwardGroupStanding(awardRow, detailStanding) : awardRow;
+  const award = awardRow ? (frame.awardMedal ?? (detailGroup ? null : finalRows.get(awardRow.itemId)?.medal)) : null;
   const rankWidth = fontMetrics.rank;
   const logoWidth = display?.showOrganizationLogo === false ? 0 : geometry.logoWidth;
   const timeWidth = fontMetrics.time + fontMetrics.space + 8;
   const teamWidth = viewportWidth - rankWidth - logoWidth - fontMetrics.solved - timeWidth;
-  const problemCount = data.frozenBoard.problems.length;
   const grid = `${rankWidth}px ${logoWidth}px minmax(0,1fr) ${fontMetrics.solved}px ${timeWidth}px`;
   const first = Math.max(0, Math.floor(scrollTop / rowHeight) - 5);
   const last = Math.ceil((scrollTop + viewportHeight) / rowHeight) + 5;
-  const awardDisplayRow = awardRow ? { ...awardRow, displayRank: finalRows.get(awardRow.itemId)?.rank ?? awardRow.displayRank, name: decorateResolverTeamName(awardRow), coach: awardRow.coach || awardRow.advisor, firstSolveIds: data.frozenBoard.problems.filter(problem => finalRows.get(awardRow.itemId)?.problemStatus?.[problem.id]?.isFirstAc).map(problem => problem.id) } : null;
-  return createPortal(<div className="icpc-resolver theme-dark" style={BOARD_RESULT_STYLE} role="dialog" aria-modal="true" aria-label="Contest resolver" ref={resolverRef} tabIndex={-1} >
-    <div className="icpc-resolver-scroll" ref={viewportRef} onScroll={event => setScrollTop(event.currentTarget.scrollTop)}>
-      <div className="icpc-resolver-table" style={{ '--resolver-row-height': `${rowHeight}px`, '--resolver-row-font-size': `${geometry.rowFontSize}px`, '--resolver-status-size': `${geometry.statusFontSize}px`, '--resolver-problem-size': `${geometry.problemFontSize}px`, '--resolver-cube-height': `${geometry.cubeHeight}px`, '--resolver-cube-top': `${geometry.cubeTop}px` } as React.CSSProperties}>
-        <div ref={headerRef} className="icpc-resolver-head" style={{ gridTemplateColumns: grid, height: Math.floor(viewportHeight / 50), fontSize: Math.floor(viewportHeight * .021) }}><span style={{ marginLeft: 8, width: fontMetrics.rankText }}>Rank</span><span /><span>Organization / Team</span><span>Solved</span><span style={{ paddingLeft: fontMetrics.space, paddingRight: 8 }}>Time</span></div>
-        <div className="icpc-resolver-body" style={{ height: (rows.length + 3) * rowHeight }}>
+  const awardDisplayRow = detailRow ? { ...detailRow, displayRank: detailStanding?.rank ?? finalRows.get(detailRow.itemId)?.rank ?? detailRow.displayRank, name: decorateResolverTeamName(detailRow), coach: detailRow.coach || detailRow.advisor, firstSolveIds: detailGroup ? [] : data.frozenBoard.problems.filter(problem => finalRows.get(detailRow.itemId)?.problemStatus?.[problem.id]?.isFirstAc).map(problem => problem.id) } : null;
+  const currentList = frame.groupAward;
+  const onAwardList = !!currentList && ['TEAM_LIST', 'TEAM_LIST_PHOTO'].includes(frame.screen);
+  const resultGroup = onAwardList ? data.finalBoard.awardGroups?.find(group => group.id === currentList.awardGroupId) : undefined;
+  const groupStandings = resultGroup?.standings;
+  const overallGroupName = data.finalBoard.overallGroupName || '总榜';
+  const standingsById = new Map(groupStandings?.map(row => [row.itemId, row]));
+  const awardListRows = onAwardList ? currentList.participantIds.flatMap(id => {
+    const row = finalRows.get(id);
+    if (!row) return [];
+    const standing = standingsById.get(id);
+    const displayRow = standing ? withAwardGroupStanding(row, standing) : row;
+    return [{ ...displayRow, name: formatResolverName(displayRow, display?.nameTemplate) }];
+  }) : [];
+  return createPortal(<div className={`icpc-resolver theme-dark${compact ? ' resolver-compact' : ''}`} style={BOARD_RESULT_STYLE} role="dialog" aria-modal="true" aria-label={compact ? '比赛滚榜' : 'Contest resolver'} ref={resolverRef} tabIndex={-1} >
+    <div className="resolver-stage">
+    <div className="icpc-resolver-scroll" ref={viewportRef} aria-hidden={frame.screen !== 'SCOREBOARD'} onScroll={event => setScrollTop(event.currentTarget.scrollTop)}>
+      <div className="icpc-resolver-table" style={{
+        '--resolver-row-height': `${rowHeight}px`,
+        '--resolver-row-font-size': `${geometry.rowFontSize}px`,
+        '--resolver-marker-font': fontMetrics.markerFont,
+        '--resolver-heading-gap': `${TEAM_HEADING_GAP}px`,
+        '--resolver-status-size': `${geometry.statusFontSize}px`,
+        '--resolver-problem-size': `${geometry.problemFontSize}px`,
+        '--resolver-cube-height': `${geometry.cubeHeight}px`,
+        '--resolver-cube-top': `${geometry.cubeTop}px`,
+      } as React.CSSProperties}>
+        <div ref={headerRef} className="icpc-resolver-head" style={compact ? undefined : { gridTemplateColumns: grid, height: Math.floor(viewportHeight / 50), fontSize: Math.floor(viewportHeight * .021) }}>
+          {compact ? <><span>排名</span><span>队伍</span><span>过题 / 罚时</span></> : <><span style={{ marginLeft: 8, width: fontMetrics.rankText }}>Rank</span><span /><span>Organization / Team</span><span>Solved</span><span style={{ paddingLeft: fontMetrics.space, paddingRight: 8 }}>Time</span></>}
+        </div>
+        <div className="icpc-resolver-body" style={{ height: (rows.length + (compact ? 0 : 3)) * rowHeight }}>
           {viewportHeight > 0 && rows.map((row, index) => {
-            const animatedIndex = rowAnimators.current.get(row.itemId)?.getValue() ?? index;
             const selected = frame.selectedIds.includes(row.itemId);
-            if (!selected && !movingSelections.current.has(row.itemId) && (index < first || index > last) && (animatedIndex < first || animatedIndex > last)) return null;
+            if (!selected && frame.selection?.itemId !== row.itemId && !movingRowsInView.has(row.itemId) && (index < first || index > last)) return null;
             const displayedName = formatResolverName(row, display?.nameTemplate);
             const markers = `${row.isStar ? '⭐' : ''}${row.isGirl ? '👧' : ''}`;
-            const markerWidth = Array.from(markers).length * geometry.rowFontSize * .78;
+            const markerSpace = markers ? (fontMetrics.markerWidths.get(markers) ?? 0) + TEAM_HEADING_GAP : 0;
             const organization = row.organization || '—';
-            const institutionWidth = Math.max(20, Math.min(teamWidth * .47 - markerWidth, fontMetrics.measure(organization) * .95));
-            const identityWidth = Math.max(1, teamWidth - institutionWidth - markerWidth - 18);
+            const institutionWidth = Math.max(20, Math.min(teamWidth * .47 - markerSpace, fontMetrics.measure(organization) * .95));
+            // The identity also has an 8px inset and a 2px divider after the flex gap.
+            const identityWidth = Math.max(1, teamWidth - markerSpace - institutionWidth - TEAM_HEADING_GAP - 10);
             const members = row.memberInfos?.map(member => member.name).filter(Boolean).join('、') || row.members?.replace(/[,，]\s*/g, '、') || '';
-            return <div className={`icpc-resolver-row${selected ? ` selected selected-${frame.selectionType}` : ''}`} key={row.itemId} aria-label={displayedName} ref={element => { if (element) rowElements.current.set(row.itemId, element); else rowElements.current.delete(row.itemId); }} style={{ transform: `translateY(${Math.trunc(animatedIndex * rowHeight)}px)`, gridTemplateColumns: grid, zIndex: rows.length - index }}>
-              <strong className={`icpc-resolver-rank resolver-rank-badge${!row.isStar && row.medal ? ` rank-${row.medal.toLowerCase()}` : ''}`} style={{ marginLeft: 8, width: fontMetrics.rankText }}>{row.isStar ? '*' : row.displayRank}</strong>
-              <div className="icpc-resolver-logo">{display?.showOrganizationLogo !== false && row.organizationLogo && <img src={row.organizationLogo} alt="" />}</div>
+            const rankBadge = <strong className={`icpc-resolver-rank resolver-rank-badge${!row.isStar && row.medal ? ` rank-${row.medal.toLowerCase()}` : ''}`} style={compact ? undefined : { marginLeft: 8, width: fontMetrics.rankText }}>{row.isStar ? '*' : row.displayRank}</strong>;
+            const logo = display?.showOrganizationLogo !== false && row.organizationLogo && <img src={row.organizationLogo} alt="" />;
+            const teamMarkers = markers && <span className="resolver-team-markers" aria-label={`${row.isStar ? '打星队伍 ' : ''}${row.isGirl ? '女生队伍' : ''}`}>{markers}</span>;
+            const tiles = <div className="icpc-resolver-problems" style={{ gridTemplateColumns: `repeat(${geometry.problemColumns}, ${compact ? 'minmax(0, 1fr)' : `${geometry.cubeWidth}px`})` }}>
+              {data.frozenBoard.problems.map(problem => {
+                const status = row.visible[problem.id];
+                const selectedSubmission = frame.selection?.itemId === row.itemId && frame.selection.problemId === problem.id;
+                const label = resolverProblemLabel(problem.id, status);
+                return <span key={problem.id} className={`icpc-resolver-cell ${status?.status || 'NONE'}${status?.isFirstAc ? ' first-ac' : ''}${selectedSubmission ? ' selected-submission' : ''}`} aria-label={`${problem.id}: ${label.label}${status?.isFirstAc ? ', First Solve' : ''}`}>
+                  <span className="icpc-resolver-cell-fill">
+                    {compact && <strong className="resolver-cell-letter">{problem.id}</strong>}
+                    {label.attempted ? <><span className="resolver-attempts">{label.attempts}</span><span className="resolver-minutes">{label.minutes}</span></> : !compact && problem.id}
+                  </span>
+                </span>;
+              })}
+            </div>;
+            return <div className={`icpc-resolver-row${selected ? ` selected selected-${frame.selectionType}` : ''}`} key={row.itemId} aria-label={displayedName} ref={element => {
+              if (!element) { rowElements.current.delete(row.itemId); return; }
+              rowElements.current.set(row.itemId, element);
+              const animatedIndex = rowAnimators.current.get(row.itemId)?.getValue() ?? index;
+              element.style.transform = `translateY(${Math.trunc(animatedIndex * rowHeight)}px)`;
+            }} style={{ gridTemplateColumns: compact ? undefined : grid, zIndex: rows.length - index }}>
+              {compact ? <>
+                <div className="resolver-mobile-team">
+                  {rankBadge}{logo}
+                  <div className="resolver-mobile-identity">
+                    <strong>{teamMarkers}{row.name}</strong>
+                    <span>{[display.showOrganization !== false && row.organization, display.showMembers !== false && members].filter(Boolean).join(' · ')}</span>
+                  </div>
+                  <div className="resolver-mobile-score"><strong>{row.resolved} 题</strong><span>{row.cost}′</span></div>
+                </div>
+                {tiles}
+              </> : <>
+              {rankBadge}
+              <div className="icpc-resolver-logo">{logo}</div>
               <div className="icpc-resolver-team">
                 <div className="resolver-team-heading">
-                  {markers && <span className="resolver-team-markers" style={{ width: markerWidth }} aria-label={`${row.isStar ? '打星队伍 ' : ''}${row.isGirl ? '女生队伍' : ''}`}>{markers}</span>}
+                  {teamMarkers}
                   <div className="resolver-institution" style={{ width: institutionWidth }}><strong style={{ transform: `scaleX(${Math.min(1, institutionWidth / Math.max(1, fontMetrics.measure(organization) * .95))})` }}>{organization}</strong></div>
                   <div className="resolver-team-identity">
                     <strong className="resolver-team-name" style={{ transform: `scaleX(${Math.min(1, identityWidth / Math.max(1, fontMetrics.measure(row.name) * .75))})` }}>{row.name}</strong>
                     <span className="resolver-team-members" style={{ transform: `scaleX(${Math.min(1, identityWidth / Math.max(1, fontMetrics.measure(members) * .45))})` }}>{members}</span>
                   </div>
                 </div>
-                <div className="icpc-resolver-problems" style={{ gridTemplateColumns: `repeat(${problemCount}, ${geometry.cubeWidth}px)` }}>
-                {data.frozenBoard.problems.map(problem => {
-                  const status = row.visible[problem.id];
-                  const selectedSubmission = frame.selection?.itemId === row.itemId && frame.selection.problemId === problem.id;
-                  const label = resolverProblemLabel(problem.id, status);
-                  return <span key={problem.id} className={`icpc-resolver-cell ${status?.status || 'NONE'}${status?.isFirstAc ? ' first-ac' : ''}${selectedSubmission ? ' selected-submission' : ''}`} aria-label={`${problem.id}: ${label.label}${status?.isFirstAc ? ", First Solve" : ""}`}>
-                    <span className="icpc-resolver-cell-fill">{label.attempted ? <><span className="resolver-attempts">{label.attempts}</span><span className="resolver-minutes">{label.minutes}</span></> : problem.id}</span>
-                  </span>;
-
-                })}
-              </div></div>
+                {tiles}
+              </div>
               <strong className="icpc-resolver-score">{row.resolved || ''}</strong><strong className="icpc-resolver-score" style={{ paddingLeft: fontMetrics.space, paddingRight: 8 }}>{row.cost || ''}</strong>
+              </>}
             </div>;
           })}
         </div>
       </div>
     </div>
-    {frame.screen === 'TEAM_AWARD' && awardDisplayRow && <ResolverAwardView key={awardDisplayRow.itemId} row={awardDisplayRow} awards={frame.awardDetails.length ? frame.awardDetails : undefined} citations={frame.awardCitations} medal={award} display={display} showInfo={showInfo} />}
-    {['TEAM_LIST', 'TEAM_LIST_PHOTO'].includes(frame.screen) && frame.groupAward && <ResolverGroupAwardView key={`${frame.groupAward.citation}-${frame.groupAward.photos}`} rows={frame.groupAward.participantIds.map(id => rows.find(row => row.itemId === id)).filter((row): row is DisplayRow => !!row).map(row => ({ ...row, name: formatResolverName(row, display?.nameTemplate), rank: finalRows.get(row.itemId)?.rank ?? row.rank, displayRank: finalRows.get(row.itemId)?.rank ?? row.displayRank, medal: finalRows.get(row.itemId)?.medal }))} citation={frame.groupAward.citation} photos={frame.screen === 'TEAM_LIST_PHOTO'} medal={frame.groupAward.medal} selections={frame.groupAward.selections} display={display} scrollToTop={frame.listAtTop} scrollPaused={scrollPaused} speed={scrollFactor} />}
-    {frame.screen === 'SPLASH' && <ResolverSplash cover={data.coverUrl} title={data.frozenBoard.title} subtitle={data.frozenBoard.sessionName} pending={data.submissions.filter(sub => sub.frozen && !frame.judged[sub.submissionId]).length} />}
+    {frame.screen === 'TEAM_AWARD' && awardDisplayRow && <ResolverAwardView key={`${frame.awardGroupId ?? ''}-${awardDisplayRow.itemId}`} row={awardDisplayRow} awards={frame.awardDetails.length ? frame.awardDetails : undefined} citations={frame.awardCitations} medal={award} display={display} showInfo={showInfo} groupName={detailGroup?.name ?? overallGroupName} groupRank={!!detailGroup} />}
+    {onAwardList && <ResolverGroupAwardView key={`${currentList.awardGroupId ?? ''}-${currentList.citation}-${currentList.photos}`} compact={compact} rows={awardListRows} citation={currentList.citation} photos={frame.screen === 'TEAM_LIST_PHOTO'} medal={currentList.medal} selections={currentList.selections} display={display} scrollToTop={frame.listAtTop} scrollPaused={scrollPaused} speed={scrollFactor} groupName={resultGroup?.name ?? overallGroupName} showRank={!!groupStandings} />}
+    {frame.screen === 'SPLASH' && <ResolverSplash compact={compact} cover={data.coverUrl} title={data.frozenBoard.title} subtitle={data.frozenBoard.sessionName} pending={data.submissions.filter(sub => sub.frozen && !frame.judged[sub.submissionId]).length} />}
     {showInfo && frame.screen === 'SCOREBOARD' && frame.selection && <div className="icpc-resolver-info">
       <strong>{rows.find(row => row.itemId === frame.selection?.itemId)?.name} · {frame.selection.problemId}</strong>
       <div>{(submissionsByCell.get(pairKey(frame.selection.itemId, frame.selection.problemId)) || []).map(submission => <span key={submission.submissionId}>{Math.floor(submission.timeMillis / 60000)}: {frame.judged[submission.submissionId] ? submission.result : 'Pending'}　</span>)}</div>
       <small>Step speed {stepSpeed.toFixed(2)}× · ↑ faster / ↓ slower{scrollPaused ? ' · Scrolling paused' : ''}</small>
     </div>}
 
+    </div>
+    {compact && <nav className="resolver-mobile-controls" aria-label="滚榜播放控制">
+      <button type="button" disabled={busy || cursor === 0} onClick={() => void back()}><LeftOutlined aria-hidden="true" />上一步</button>
+      <button type="button" className="resolver-next" disabled={busy || position >= data.resolutionSteps.length} onClick={() => void advance()}>{position >= data.resolutionSteps.length ? '已结束' : busy ? '揭晓中…' : frame.screen === 'SPLASH' ? '开始揭榜' : '下一步'}<RightOutlined aria-hidden="true" /></button>
+      <button type="button" onClick={onClose}>退出</button>
+    </nav>}
   </div>, document.body);
 }

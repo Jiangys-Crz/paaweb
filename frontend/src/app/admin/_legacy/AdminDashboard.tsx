@@ -14,6 +14,7 @@ import {
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { useNavigate } from '@/app/admin/_legacy/router';
+import { SITE_VERSION } from '@/app/utils/siteVersion';
 
 const { Title, Text } = Typography;
 
@@ -156,7 +157,7 @@ const AdminDashboard: React.FC = () => {
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '40px' }}>
              <div>
                 <span style={{ color: '#999', marginRight: 8 }}>当前系统版本：</span> 
-                <Text strong>2.0.0</Text>
+                <Text strong>{SITE_VERSION}</Text>
              </div>
              <div>
                 <span style={{ color: '#999', marginRight: 8 }}>服务器状态：</span> 

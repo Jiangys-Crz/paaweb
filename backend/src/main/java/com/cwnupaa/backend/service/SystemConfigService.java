@@ -1,6 +1,7 @@
 package com.cwnupaa.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.cwnupaa.backend.dto.IdentityReviewConfigDTO;
 import com.cwnupaa.backend.dto.ObjectStorageConfigDTO;
 import com.cwnupaa.backend.dto.SmtpConfigDTO;
 import com.cwnupaa.backend.entity.SysIntro;
@@ -10,15 +11,19 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.net.URI;
 import java.time.LocalDateTime;
+import java.util.Objects;
 import java.util.Properties;
 
 @Service
 public class SystemConfigService {
     public static final String SMTP_CATEGORY = "smtp_config";
     public static final String STORAGE_CATEGORY = "object_storage_config";
+    public static final String IDENTITY_REVIEW_CATEGORY = "identity_review_config";
 
     private final SysIntroMapper sysIntroMapper;
     private final ObjectMapper objectMapper;
@@ -58,6 +63,56 @@ public class SystemConfigService {
         if (config == null) config = new ObjectStorageConfigDTO();
         config.setSecretKeyConfigured(StringUtils.hasText(config.getSecretKey()));
         return config;
+    }
+
+    public IdentityReviewConfigDTO getIdentityReviewConfig() {
+        IdentityReviewConfigDTO config = read(IDENTITY_REVIEW_CATEGORY, IdentityReviewConfigDTO.class);
+        if (config == null) config = new IdentityReviewConfigDTO();
+        config.setHasApiKey(StringUtils.hasText(config.getApiKey()));
+        return config;
+    }
+
+    public static boolean isPrivateCategory(String category) {
+        return SMTP_CATEGORY.equals(category) || STORAGE_CATEGORY.equals(category)
+                || IDENTITY_REVIEW_CATEGORY.equals(category);
+    }
+
+    @Transactional
+    public void saveIdentityReviewConfig(IdentityReviewConfigDTO config, Long operatorId) {
+        sysIntroMapper.lockIdentityReviewConfig();
+        IdentityReviewConfigDTO saved = getIdentityReviewConfig();
+        config.setEndpoint(stripToNull(config.getEndpoint()));
+        config.setModel(stripToNull(config.getModel()));
+        config.setApiKey(stripToNull(config.getApiKey()));
+        if (config.getApiKey() == null && Objects.equals(config.getEndpoint(), saved.getEndpoint())) {
+            config.setApiKey(saved.getApiKey());
+        }
+        if (config.getEndpoint() != null) validateIdentityReviewEndpoint(config.getEndpoint());
+        if (config.getApiKey() != null && (config.getEndpoint() == null
+                || !config.getApiKey().matches("[\\x21-\\x7E]{1,4096}"))) {
+            throw new IllegalArgumentException("请检查视觉 API 地址和 API Key 格式");
+        }
+        if (config.isEnabled() && (config.getEndpoint() == null || config.getModel() == null || config.getApiKey() == null)) {
+            throw new IllegalArgumentException("启用前请填写视觉 API 地址、模型和 API Key");
+        }
+        config.setHasApiKey(config.getApiKey() != null);
+        save(IDENTITY_REVIEW_CATEGORY, config, operatorId);
+    }
+
+    private void validateIdentityReviewEndpoint(String endpoint) {
+        try {
+            URI uri = URI.create(endpoint);
+            if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null
+                    && uri.getRawUserInfo() == null && uri.getRawQuery() == null && uri.getRawFragment() == null
+                    && uri.getRawPath().endsWith("/chat/completions")) return;
+        } catch (IllegalArgumentException ignored) {
+            // Keep the supplied URL out of the error response.
+        }
+        throw new IllegalArgumentException("请输入以 /chat/completions 结尾的完整 HTTPS API 地址");
+    }
+
+    private String stripToNull(String value) {
+        return StringUtils.hasText(value) ? value.strip() : null;
     }
 
     public SmtpConfigDTO mergeSmtpSecret(SmtpConfigDTO incoming) {

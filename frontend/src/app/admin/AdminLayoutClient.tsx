@@ -192,6 +192,7 @@ const AdminLayoutClient = ({ children }: { children: React.ReactNode }) => {
     }
     if (hasPerm('manage_api')) systemItems.push(getItem('接口管理', '/admin/app-key'));
     if (hasPerm('manage_sys')) systemItems.push(getItem('对象存储服务设置', '/admin/system/storage'));
+    if (isAdminUser) systemItems.push(getItem('实名认证 AI 审核', '/admin/system/identity-review'));
     if (canManageQqBot(user)) systemItems.push(getItem('QQ 机器人管理', '/admin/qq-bot'));
     if (systemItems.length > 0) items.push(getItem('系统配置', 'system-config', <SettingOutlined />, systemItems));
 
@@ -233,7 +234,7 @@ const AdminLayoutClient = ({ children }: { children: React.ReactNode }) => {
 
     items.push(getItem('返回前台', '/', <HomeOutlined />));
     return items;
-  }, [hasPerm, isSchoolAdmin, isSuperAdmin, user]);
+  }, [hasPerm, isAdminUser, isSchoolAdmin, isSuperAdmin, user]);
 
   const handleLogout = () => {
     // 必须同时注销服务端会话：只清 localStorage 会让 HttpSession 继续有效，
@@ -243,6 +244,7 @@ const AdminLayoutClient = ({ children }: { children: React.ReactNode }) => {
 
   const checkPagePermission = (path: string) => {
     if (path === '/admin/qq-bot' || path.startsWith('/admin/qq-bot/')) return canManageQqBot(user);
+    if (path === '/admin/system/identity-review' || path.startsWith('/admin/system/identity-review/')) return isAdminUser;
     if (isSchoolAdmin) {
       if (path === '/admin' || path === '/admin/') return true;
       return path.startsWith('/admin/school/');
@@ -302,6 +304,8 @@ const AdminLayoutClient = ({ children }: { children: React.ReactNode }) => {
     );
   }
 
+  if (/^\/admin\/contest\/boards\/[1-9]\d*\/(?:balloons|resolver-photos)$/.test(location.pathname)) return <>{children}</>;
+
   const userMenu: MenuProps['items'] = [
     { key: 'home', label: '返回前台首页', icon: <HomeOutlined />, onClick: () => navigate('/') },
     { type: 'divider' },
@@ -323,6 +327,7 @@ const AdminLayoutClient = ({ children }: { children: React.ReactNode }) => {
     '/admin/system/register': '是否开放注册',
     '/admin/system/email': '邮箱发送设置',
     '/admin/system/storage': '对象存储服务设置',
+    '/admin/system/identity-review': '实名认证 AI 审核',
     '/admin/qq-bot': 'QQ 机器人管理',
     '/admin/notice': '公告管理',
     '/admin/training': '培训发布',

@@ -90,13 +90,19 @@ public class ExternalSubmitController {
 
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> problems = (List<Map<String, Object>>) problemsObj;
-            if (problems.isEmpty()) {
+            Object fullSnapshot = payload.get("full_snapshot");
+            if (fullSnapshot != null && !(fullSnapshot instanceof Boolean)) {
+                return Result.error(400, "full_snapshot 必须为布尔值");
+            }
+            if (problems.isEmpty() && !Boolean.TRUE.equals(fullSnapshot)) {
                 return Result.success("接收成功，但题目列表为空");
             }
 
-            int savedCount = externalBoardService.processExternalProblemsBatch(boardId, problems);
+            int savedCount = externalBoardService.processExternalProblemsBatch(boardId, problems, !Boolean.FALSE.equals(fullSnapshot));
             return Result.success("成功更新了 " + savedCount + " 个题目信息");
 
+        } catch (IllegalArgumentException e) {
+            return Result.error(400, e.getMessage());
         } catch (Exception e) {
             org.slf4j.LoggerFactory.getLogger(ExternalSubmitController.class).warn("操作失败，请检查请求参数和服务配置");
             return Result.error("批量接收题目失败: " + e.getMessage());

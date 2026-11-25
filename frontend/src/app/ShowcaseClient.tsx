@@ -635,16 +635,6 @@ const ShowcaseHome: React.FC<ShowcaseProps> = ({
                 .showcase-scroll-container::-webkit-scrollbar-track {
                     background: transparent;
                 }
-                .showcase-cadres-scroll::-webkit-scrollbar {
-                    width: 6px;
-                }
-                .showcase-cadres-scroll::-webkit-scrollbar-thumb {
-                    background: rgba(24, 144, 255, 0.3);
-                    border-radius: 3px;
-                }
-                .showcase-cadres-scroll::-webkit-scrollbar-track {
-                    background: transparent;
-                }
                 
                 .showcase-section {
                     height: 100vh;
@@ -655,6 +645,11 @@ const ShowcaseHome: React.FC<ShowcaseProps> = ({
                     justify-content: center;
                     box-sizing: border-box;
                     padding: 72px 20px 20px 20px;
+                }
+
+                .showcase-members-section {
+                    height: auto;
+                    min-height: 100vh;
                 }
 
                 .showcase-schedule-grid {
@@ -754,10 +749,6 @@ const ShowcaseHome: React.FC<ShowcaseProps> = ({
                     }
                     .showcase-section .ant-card-body {
                         padding: 18px 16px !important;
-                    }
-                    .showcase-cadres-scroll {
-                        max-height: none !important;
-                        overflow-y: visible !important;
                     }
                     .showcase-schedule-grid {
                         grid-template-columns: 1fr;
@@ -1303,7 +1294,7 @@ const ShowcaseHome: React.FC<ShowcaseProps> = ({
                 </section>
 
                 {/* Section 5: Association Members */}
-                <section ref={setSectionRef(4)} data-showcase-section="4" className={`showcase-section ${visibleSections.has(4) ? 'section-active' : ''}`} style={{ zIndex: 10 }}>
+                <section ref={setSectionRef(4)} data-showcase-section="4" className={`showcase-section showcase-members-section ${visibleSections.has(4) ? 'section-active' : ''}`} style={{ zIndex: 10 }}>
                     <div style={{ maxWidth: 1200, margin: '0 auto', width: '100%' }}>
                         <div style={{ textAlign: 'center', marginBottom: 32 }} className="reveal-item">
                             <Title level={2} className="showcase-font-title" style={{ fontSize: '32px', fontWeight: 800, letterSpacing: 2 }}>协会干部</Title>
@@ -1355,7 +1346,7 @@ const ShowcaseHome: React.FC<ShowcaseProps> = ({
                                 </div>
 
                                 {/* Active Department Members Grid */}
-                                <Row gutter={[20, 20]} className="reveal-item reveal-delay-2 showcase-cadres-scroll" justify="center" style={{ maxHeight: '55vh', overflowY: 'auto', padding: '10px 4px' }}>
+                                <Row gutter={[20, 20]} className="reveal-item reveal-delay-2" justify="center" style={{ padding: '10px 4px' }}>
                                     {cadreList
                                         .filter(member => member.department === selectedDept)
                                         .map((member) => {

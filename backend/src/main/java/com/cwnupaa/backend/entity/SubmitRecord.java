@@ -1,9 +1,12 @@
 package com.cwnupaa.backend.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @TableName("submit_record")
@@ -19,7 +22,13 @@ public class SubmitRecord {
     private Long eventId;
     private Long userId;
     private Long signupTeamId;
+    private Long externalParticipantId;
+    private Long externalMemberId;
+    private Long problemRelationId;
     private String problemId;
+
+    public Long getProblemRelationId() { return problemRelationId; }
+    public void setProblemRelationId(Long problemRelationId) { this.problemRelationId = problemRelationId; }
     private String problemName;
     private String language;
     private String codeContent;
@@ -32,7 +41,11 @@ public class SubmitRecord {
 
     private LocalDateTime submitTime;
     private String result;
-    private Integer score;
+    private BigDecimal score;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal rawScore;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private BigDecimal rawMaxScore;
 
     public Long getSubmitRecordId() {
         return submitRecordId;
@@ -65,6 +78,11 @@ public class SubmitRecord {
     public void setSignupTeamId(Long signupTeamId) {
         this.signupTeamId = signupTeamId;
     }
+
+    public Long getExternalParticipantId() { return externalParticipantId; }
+    public void setExternalParticipantId(Long externalParticipantId) { this.externalParticipantId = externalParticipantId; }
+    public Long getExternalMemberId() { return externalMemberId; }
+    public void setExternalMemberId(Long externalMemberId) { this.externalMemberId = externalMemberId; }
 
     public String getProblemId() {
         return problemId;
@@ -146,11 +164,16 @@ public class SubmitRecord {
         this.result = result;
     }
 
-    public Integer getScore() {
+    public BigDecimal getScore() {
         return score;
     }
 
-    public void setScore(Integer score) {
+    public void setScore(BigDecimal score) {
         this.score = score;
     }
+
+    public BigDecimal getRawScore() { return rawScore; }
+    public void setRawScore(BigDecimal rawScore) { this.rawScore = rawScore; }
+    public BigDecimal getRawMaxScore() { return rawMaxScore; }
+    public void setRawMaxScore(BigDecimal rawMaxScore) { this.rawMaxScore = rawMaxScore; }
 }

@@ -43,6 +43,7 @@
 .external-standing-info .board-participant-identity { flex:1; width:auto; min-height:0; margin-left:8px; padding:0 8px; border-left:2px solid #3b82f6; }
 .external-standing-info .board-participant-heading { gap:4px; font-size:14px; font-weight:500; line-height:1.35; }
 .external-standing-info .board-participant-marker { font-size:14px; }
+.external-standing-category { font-size:12px; color:#52647f; white-space:nowrap; }
 .external-standing-problem { position:relative; display:flex; align-items:center; justify-content:space-between; gap:3px; height:28px; min-width:0; padding:0 5px; border:0; border-radius:4px; color:#6a7688; background:#e9edf3; font-family:Menlo,Consolas,monospace; font-size:14px; font-weight:700; white-space:nowrap; cursor:pointer; }
 .external-standing-problem.empty { justify-content:center; }
 .external-standing-problem:focus-visible { outline:2px solid #3b82f6; outline-offset:2px; }
@@ -64,3 +65,90 @@
 .external-standing-summary-label { text-align:right; font-family:Arial,"Microsoft YaHei",sans-serif; font-size:12px; font-weight:600; }
 .external-standing-summary-label small { margin-left:6px; font-size:10px; font-weight:400; }
 @media (prefers-reduced-motion:reduce) { .external-standings *, .external-standings { animation:none !important; transition:none !important; } }
+
+@media (width < 48rem) {
+  .external-standings { margin-top: 6px; border: 0; border-radius: 0; }
+  .external-standing-head, .external-standing-row {
+    grid-template-columns: 1.8rem minmax(0, 1fr) var(--mobile-result-width);
+    column-gap: 2px;
+  }
+  .external-standing-head {
+    min-height: 26px; padding: 2px 0; border-bottom: 2px solid #252a30;
+    background: white; color: #24272b; text-align: center; font-size: 12px;
+  }
+  .external-standing-row {
+    grid-template-areas: "medal team metrics" "rank problems problems";
+    align-items: center; row-gap: 1px; padding: 3px 0;
+    border-bottom: 1px solid #a2a6ab; color: #202429;
+  }
+  .external-standing-row:hover { background: white; }
+  .external-standing-row:not(:has(.external-standing-problems)) { grid-template-areas: "medal team metrics" "rank team metrics"; }
+  .external-standing-row:not(:has(.external-standing-problems, .external-standing-medal)) { grid-template-areas: "rank team metrics"; }
+  .external-standing-row.is-pinned { background: #fff9d9; box-shadow: none; }
+  .external-standing-rank {
+    grid-area: rank; text-align: center; align-self: start; line-height: 24px;
+    font-size: 13px; font-variant-numeric: tabular-nums;
+  }
+  .external-standing-medal {
+    --medal-color: #e7b41b;
+    grid-area: medal; position: relative; justify-self: center; margin-top: 7px;
+    width: 17px; height: 17px; border-radius: 50%; background: var(--medal-color);
+    color: white; text-align: center; font-size: 11px; line-height: 17px;
+  }
+  .external-standing-medal::before {
+    content: ""; position: absolute; inset: -7px -1px auto; height: 9px; background: var(--medal-color);
+    clip-path: polygon(0 0, 33% 0, 50% 54%, 67% 0, 100% 0, 70% 100%, 30% 100%);
+  }
+  .external-standing-medal.silver { --medal-color: #a3aab2; }
+  .external-standing-medal.bronze { --medal-color: #b77b49; }
+  .external-standing-team-button {
+    grid-area: team; display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 38px;
+    padding: 2px 4px; border: 0; border-radius: 3px; color: inherit; background: transparent;
+    font: inherit; text-align: right; cursor: pointer;
+  }
+  .external-standing-team-button:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+  .external-standing-team-button .board-participant-watermark {
+    position: static; flex: none; width: 30px; height: 30px; opacity: 1; transform: none;
+  }
+  .external-standing-team-text { flex: 1; min-width: 0; }
+  .external-standing-team-line { display: flex; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
+  .external-standing-team-line strong, .external-standing-team-text small {
+    display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+  .external-standing-team-line strong { font-size: 14px; line-height: 1.45; }
+  .external-standing-team-text small { color: #666; font-size: 12px; line-height: 1.4; }
+  .external-standing-group-tag {
+    flex-shrink: 0; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding: 1px 4px; border-radius: 4px; background: #eee6fa; color: #654683; font-size: 10px;
+  }
+  .external-standing-group-tag.unofficial { background: #fff0cd; color: #7c5c17; }
+  .external-standing-metrics { grid-area: metrics; display: flex; justify-content: flex-end; gap: 0; }
+  .external-standing-metrics > span { flex: 1; height: auto; font-size: 13px; color: inherit; }
+  .external-standing-metrics .external-standing-penalty { font-weight: 400; }
+  .external-standing-row > .external-standing-problems {
+    grid-area: problems; display: flex; flex-wrap: wrap; gap: 2px 1px; align-items: flex-start;
+  }
+  .external-standing-problem {
+    justify-content: center; min-width: 24px; max-width: 100%; height: auto; min-height: 24px;
+    padding: 1px 3px; border: 1px solid #ece8e1; border-radius: 6px; color: #727780; background: #f5f5f5;
+    font: 700 11px/1.35 Arial, "Microsoft YaHei", sans-serif; overflow-wrap: anywhere; white-space: normal;
+  }
+  .external-standing-problem:is(.ac, .first-ac) {
+    background: var(--problem-color, #237849); color: var(--problem-ink, #fff);
+    border-color: color-mix(in srgb, var(--problem-color, #237849) 72%, #000);
+  }
+  .external-standing-problem.wa { color: #747880; background: #f5f5f5; }
+  .external-standing-problem.wa::after {
+    content: ""; position: absolute; inset: 50% 0 auto; height: 2px;
+    background: #b52e30; transform: rotate(-37deg); pointer-events: none;
+  }
+  .external-standing-problem.frozen { background: var(--board-frozen); color: white; }
+  .external-standing-first-solve { top: -3px; right: -1px; font-size: 9px; }
+  .external-standing-mobile-summary { padding: 4px 0; }
+  .external-standing-mobile-summary summary { padding: 10px 3px; color: #364254; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .external-standing-mobile-summary table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: center; }
+  .external-standing-mobile-summary :is(th, td) { padding: 5px 2px; border-bottom: 1px solid #dde1e6; }
+  .external-standing-mobile-summary thead { background: #f5f7f9; }
+  .external-standing-detail-modal .board-participant-details { width: 100%; max-width: none; }
+  .external-standing-detail-modal .ant-modal-title { padding-right: 20px; overflow-wrap: anywhere; }
+}

@@ -816,7 +816,8 @@ public class UserController {
         String fileError = fileAccessPolicy.validatePrivateFile(fileId, SecurityUtils.currentUser(request), true);
         if (fileError != null) return Result.error(fileError);
 
-        if (userMapper.submitAuth(currentUserId, fileId) != 1) {
+        LocalDateTime submittedAt = LocalDateTime.now();
+        if (userMapper.submitAuth(currentUserId, fileId, submittedAt) != 1) {
             throw new IllegalStateException("认证申请保存失败");
         }
         user.setStudentCardFileId(fileId);

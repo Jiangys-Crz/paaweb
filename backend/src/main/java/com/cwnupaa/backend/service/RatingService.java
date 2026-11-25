@@ -190,7 +190,9 @@ public class RatingService {
         BoardVO board = externalBoardService.getBoardDetail(boardId, null, scope, "all", null);
         if (board == null || board.getRows() == null) return;
 
-        List<RankItemVO> participants = board.getRows().stream().filter(Objects::nonNull).collect(Collectors.toList());
+        // Board imports use negative IDs, outside the registration population used for semester rating.
+        List<RankItemVO> participants = board.getRows().stream().filter(Objects::nonNull)
+                .filter(item -> item.getItemId() == null || item.getItemId() >= 0).collect(Collectors.toList());
         if (participants.isEmpty()) return;
 
         Map<String, List<RankItemVO>> groupMap = new HashMap<>();

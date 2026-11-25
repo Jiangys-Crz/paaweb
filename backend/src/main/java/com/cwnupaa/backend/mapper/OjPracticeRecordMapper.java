@@ -3,6 +3,8 @@ package com.cwnupaa.backend.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.cwnupaa.backend.entity.OjPracticeRecord;
 import org.apache.ibatis.annotations.MapKey;
+import org.apache.ibatis.annotations.Arg;
+import org.apache.ibatis.annotations.ConstructorArgs;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -31,4 +33,29 @@ public interface OjPracticeRecordMapper extends BaseMapper<OjPracticeRecord> {
 
     @Select("SELECT count(1) FROM oj_practice_record opr LEFT JOIN users u ON opr.user_id = u.user_id WHERE u.is_enrolled_stu = 1")
     Long countSolvedByEnrolledUsers();
+
+    // oj_practice_record stores one earliest AC per user, platform and problem.
+    @Select("""
+            <script>
+            SELECT u.user_id, p.oj_name, COUNT(r.practice_problem_id) AS solved_count
+            FROM users u
+            LEFT JOIN oj_practice_record r
+                ON r.user_id = u.user_id AND r.ac_time &gt;= #{start} AND r.ac_time &lt; #{end}
+            LEFT JOIN oj_platform p ON p.oj_id = r.source_id
+            WHERE u.user_id IN
+                <foreach collection="userIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            GROUP BY u.user_id, p.oj_name
+            </script>
+            """)
+    @ConstructorArgs({
+            @Arg(column = "user_id", javaType = Long.class),
+            @Arg(column = "oj_name", javaType = String.class),
+            @Arg(column = "solved_count", javaType = Long.class)
+    })
+    List<PracticeCount> countPracticeByUserAndPlatform(
+            @Param("userIds") List<Long> userIds,
+            @Param("start") LocalDateTime start,
+            @Param("end") LocalDateTime end);
+
+    record PracticeCount(Long userId, String platform, Long count) {}
 }

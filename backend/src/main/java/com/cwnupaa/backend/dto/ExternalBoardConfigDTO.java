@@ -9,6 +9,9 @@ import java.util.List;
 public class ExternalBoardConfigDTO {
     private Long boardId;
     private String configSection;
+    private String overallGroupName;
+    public String getOverallGroupName() { return overallGroupName; }
+    public void setOverallGroupName(String name) { overallGroupName = name; }
     public String getConfigSection() { return configSection; }
     public void setConfigSection(String value) { configSection = value; }
     private String organizationDisplay;

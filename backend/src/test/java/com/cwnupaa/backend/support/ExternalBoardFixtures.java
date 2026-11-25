@@ -3,6 +3,8 @@ package com.cwnupaa.backend.support;
 import com.cwnupaa.backend.entity.ExternalBoard;
 import com.cwnupaa.backend.mapper.EventMapper;
 import com.cwnupaa.backend.mapper.ExternalBoardMapper;
+import com.cwnupaa.backend.service.ExternalBoardAwardGroupService;
+import com.cwnupaa.backend.service.ExternalBoardRosterService;
 import org.springframework.beans.BeanUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -23,5 +25,7 @@ public final class ExternalBoardFixtures {
             return board;
         });
         ReflectionTestUtils.setField(service, "externalBoardMapper", boards);
+        ReflectionTestUtils.setField(service, "externalBoardRosterService", mock(ExternalBoardRosterService.class));
+        ReflectionTestUtils.setField(service, "externalBoardAwardGroupService", mock(ExternalBoardAwardGroupService.class));
     }
 }

@@ -22,7 +22,12 @@ export function downloadExcelTemplate({
   XLSX.writeFile(workbook, fileName);
 }
 
-export async function readExcelRows(file: File, expectedHeaders: string[], alternateHeaders?: string[]): Promise<string[][]> {
+export async function readExcelRows(
+  file: File,
+  expectedHeaders: string[],
+  alternateHeaders?: string[],
+  optionalTrailingHeader?: string,
+): Promise<string[][]> {
   const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellFormula: true });
   const firstSheetName = workbook.SheetNames[0];
   if (!firstSheetName) throw new Error('Excel 中没有可读取的工作表');
@@ -48,8 +53,11 @@ export async function readExcelRows(file: File, expectedHeaders: string[], alter
     throw new Error(`表头不正确，应为：${expectedHeaders.join('、')}`);
   }
 
+  const headers = optionalTrailingHeader && normalizeCell(values[0][expectedHeaders.length]) === optionalTrailingHeader
+    ? [...expectedHeaders, optionalTrailingHeader]
+    : expectedHeaders;
   return values.slice(1)
-    .map((row) => expectedHeaders.map((_, index) => normalizeCell(row[index])))
+    .map((row) => headers.map((_, index) => normalizeCell(row[index])))
     .filter((row) => row.some(Boolean));
 }
 

@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useEffect, useState } from 'react';
-import { Card, Button, Image, Input, message, Tag, Row, Col, Typography, Empty, Spin, Tabs, Table, Modal, Descriptions, List, Badge, Space } from 'antd';
-import { CheckCircleOutlined, CloseCircleOutlined, ReloadOutlined, SearchOutlined, EyeOutlined, AuditOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { Alert, Card, Button, Image, Input, message, Tag, Row, Col, Typography, Empty, Spin, Tabs, Table, Modal, Descriptions, List, Badge, Space } from 'antd';
+import { CheckCircleOutlined, CloseCircleOutlined, ReloadOutlined, SearchOutlined, EyeOutlined, AuditOutlined, LeftOutlined, RightOutlined, RobotOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import useAdminPermissions from '@/hooks/useAdminPermissions';
+import { describeRequestError } from '@/utils/errorMessage';
 
 const { TextArea } = Input;
 const { Title, Text } = Typography;
@@ -19,6 +20,8 @@ interface PendingUser {
     schoolName: string;
     majorName: string;
     className: string;
+    role: string;
+    studentCardFileId?: number;
     studentCardUrl: string;
     accountStatus: string;
     registerTime: string;
@@ -45,6 +48,18 @@ interface AuditLog {
     createTime: string;
 }
 
+interface AiReviewResponse {
+    code: number;
+    msg?: string;
+    data?: { status: 'approved' | 'rejected'; reason: string };
+}
+
+interface AiReviewFeedback {
+    title: string;
+    description?: string;
+    type: 'success' | 'error' | 'warning';
+}
+
 const AuthAudit: React.FC = () => {
     const hasPermission = useAdminPermissions();
     const canAudit = hasPermission('manage_user') && hasPermission('manage_user_status');
@@ -56,6 +71,8 @@ const AuthAudit: React.FC = () => {
     const [currentUser, setCurrentUser] = useState<PendingUser | null>(null);
     const [comment, setComment] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const [aiRunning, setAiRunning] = useState(false);
+    const [aiFeedback, setAiFeedback] = useState<AiReviewFeedback | null>(null);
     const [listData, setListData] = useState<any[]>([]);
     const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 });
     const [keyword, setKeyword] = useState('');
@@ -88,7 +105,7 @@ const AuthAudit: React.FC = () => {
         }
     };
 
-    const fetchPendingQueue = async () => {
+    const fetchPendingQueue = async (preferredIndex = 0) => {
         setLoading(true);
         setComment('');
         // Do not keep showing the previous applicant while the next queue item
@@ -103,9 +120,10 @@ const AuthAudit: React.FC = () => {
                 const records = res.data.data.records;
                 setPendingQueue(records);
                 if (records.length > 0) {
-                    setCurrentUser(records[0]);
-                    setCurrentIndex(0);
-                    setImageLoading(Boolean(records[0].studentCardUrl));
+                    const nextIndex = Math.min(preferredIndex, records.length - 1);
+                    setCurrentUser(records[nextIndex]);
+                    setCurrentIndex(nextIndex);
+                    setImageLoading(Boolean(records[nextIndex].studentCardUrl));
                 } else {
                     setCurrentUser(null);
                     setImageLoading(false);
@@ -119,7 +137,7 @@ const AuthAudit: React.FC = () => {
     };
 
     const handleSwitchUser = (index: number) => {
-        if (index >= 0 && index < pendingQueue.length) {
+        if (!aiRunning && index >= 0 && index < pendingQueue.length) {
             const nextUser = pendingQueue[index];
             setCurrentIndex(index);
             setCurrentUser(nextUser);
@@ -178,6 +196,7 @@ const AuthAudit: React.FC = () => {
 
     const handleAudit = async (pass: boolean) => {
         if (!canAudit) { message.error('没有审核用户状态的权限'); return; }
+        if (aiRunning || submitting) return;
         // 驳回时必须填写意见
         if (!pass && !comment.trim()) {
             message.warning('驳回时必须输入审核意见');
@@ -190,6 +209,7 @@ const AuthAudit: React.FC = () => {
         const finalComment = (pass && !comment.trim()) ? '信息无误，审核通过。' : comment;
 
         setSubmitting(true);
+        setAiFeedback(null);
         try {
             const res = await axios.post('/api/admin/user/audit-auth', {
                 userId: currentUser.userId,
@@ -209,6 +229,39 @@ const AuthAudit: React.FC = () => {
         } catch (e) {
             message.error('操作失败');
             setSubmitting(false);
+        }
+    };
+
+    const handleAiAudit = async () => {
+        if (!canAudit || !currentUser?.studentCardFileId || currentUser.role !== 'student' || aiRunning || submitting) return;
+
+        const { userId, studentCardFileId, realName } = currentUser;
+        setAiRunning(true);
+        setAiFeedback(null);
+        try {
+            const { data } = await axios.post<AiReviewResponse>('/api/admin/user/audit-auth/ai', {
+                userId,
+                fileId: studentCardFileId,
+            }, { timeout: 35_000 });
+
+            const status = data.data?.status;
+            if (data.code !== 200 || (status !== 'approved' && status !== 'rejected')) {
+                setAiFeedback({ type: 'warning', title: 'AI 审核未完成', description: data.msg || '请稍后重试或进行人工审核。' });
+                if (data.code === 409 || data.code === 404) await fetchPendingQueue(currentIndex);
+                return;
+            }
+
+            const approved = status === 'approved';
+            setAiFeedback({
+                type: approved ? 'success' : 'error',
+                title: `${realName}的申请已由 AI ${approved ? '通过' : '驳回'}`,
+                description: data.data?.reason,
+            });
+            await fetchPendingQueue(currentIndex);
+        } catch (error) {
+            setAiFeedback({ type: 'warning', title: 'AI 审核未完成', description: describeRequestError(error, '请刷新队列确认当前状态，或稍后重试。') });
+        } finally {
+            setAiRunning(false);
         }
     };
 
@@ -248,7 +301,7 @@ const AuthAudit: React.FC = () => {
         if (!currentUser) {
             return (
                 <Empty description="暂无待审核申请" image={Empty.PRESENTED_IMAGE_SIMPLE}>
-                    <Button icon={<ReloadOutlined />} onClick={fetchPendingQueue}>刷新</Button>
+                    <Button icon={<ReloadOutlined />} onClick={() => fetchPendingQueue()}>刷新</Button>
                 </Empty>
             );
         }
@@ -279,7 +332,7 @@ const AuthAudit: React.FC = () => {
                                 <List.Item 
                                     onClick={() => handleSwitchUser(queueIndex)}
                                     style={{ 
-                                        cursor: 'pointer', 
+                                        cursor: aiRunning ? 'default' : 'pointer',
                                         backgroundColor: currentUser.userId === item.userId ? '#e6f7ff' : 'transparent' 
                                     }}
                                 >
@@ -302,17 +355,18 @@ const AuthAudit: React.FC = () => {
                             <Text type="secondary">当前展示：{currentIndex + 1} / {pendingQueue.length}</Text>
                         </Space>
                         <Space>
+                            <Button icon={<ReloadOutlined />} onClick={() => fetchPendingQueue(currentIndex)} disabled={aiRunning || submitting}>刷新</Button>
                             <Button 
                                 icon={<LeftOutlined />} 
                                 onClick={() => handleSwitchUser(currentIndex - 1)}
-                                disabled={currentIndex === 0}
+                                disabled={aiRunning || currentIndex === 0}
                             >
                                 上一条
                             </Button>
                             <Button 
                                 icon={<RightOutlined />} 
                                 onClick={() => handleSwitchUser(currentIndex + 1)}
-                                disabled={currentIndex === pendingQueue.length - 1}
+                                disabled={aiRunning || currentIndex === pendingQueue.length - 1}
                             >
                                 下一条
                             </Button>
@@ -355,17 +409,29 @@ const AuthAudit: React.FC = () => {
                             </Card>
 
                             <Title level={5}>审核处理</Title>
+                            {canAudit && currentUser.role === 'student' && Boolean(currentUser.studentCardFileId) && (
+                                <Button
+                                    icon={<RobotOutlined />}
+                                    onClick={handleAiAudit}
+                                    loading={aiRunning}
+                                    disabled={submitting}
+                                    style={{ marginBottom: 16 }}
+                                >
+                                    {aiRunning ? 'AI 正在审核' : 'AI 审核'}
+                                </Button>
+                            )}
                             <div style={{ marginBottom: 8 }}><Text type="danger">* </Text>审核意见 (驳回必填):</div>
                             <TextArea
                                 rows={4}
                                 value={comment}
+                                disabled={aiRunning}
                                 onChange={e => setComment(e.target.value)}
                                 placeholder="请输入审核意见"
                                 style={{ marginBottom: 24 }}
                             />
                             <Row gutter={16}>
-                                <Col span={12}><Button danger block size="large" icon={<CloseCircleOutlined />} onClick={() => handleAudit(false)} loading={submitting} disabled={!canAudit}>驳回申请</Button></Col>
-                                <Col span={12}><Button type="primary" block size="large" icon={<CheckCircleOutlined />} onClick={() => handleAudit(true)} loading={submitting} disabled={!canAudit} style={{ backgroundColor: '#52c41a', borderColor: '#52c41a' }}>审核通过</Button></Col>
+                                <Col span={12}><Button danger block size="large" icon={<CloseCircleOutlined />} onClick={() => handleAudit(false)} loading={submitting} disabled={!canAudit || aiRunning}>驳回申请</Button></Col>
+                                <Col span={12}><Button type="primary" block size="large" icon={<CheckCircleOutlined />} onClick={() => handleAudit(true)} loading={submitting} disabled={!canAudit || aiRunning} style={{ backgroundColor: '#52c41a', borderColor: '#52c41a' }}>审核通过</Button></Col>
                             </Row>
                         </Col>
                     </Row>
@@ -436,13 +502,16 @@ const AuthAudit: React.FC = () => {
                 type="card"
                 items={[
                     { key: 'pending', label: '待审核 (工作台)' },
-                    { key: 'approved', label: '已通过记录' },
-                    { key: 'rejected', label: '已驳回记录' },
-                    { key: 'all', label: '全部记录' },
+                    { key: 'approved', label: '已通过记录', disabled: aiRunning },
+                    { key: 'rejected', label: '已驳回记录', disabled: aiRunning },
+                    { key: 'all', label: '全部记录', disabled: aiRunning },
                 ]}
                 style={{ marginBottom: 20 }}
             />
 
+            {activeTab === 'pending' && aiFeedback && (
+                <Alert {...aiFeedback} showIcon closable onClose={() => setAiFeedback(null)} style={{ marginBottom: 16 }} />
+            )}
             {activeTab === 'pending' ? renderWorkbench() : renderList()}
 
             <Modal

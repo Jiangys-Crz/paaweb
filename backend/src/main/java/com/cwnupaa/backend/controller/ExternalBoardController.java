@@ -6,9 +6,16 @@ import com.cwnupaa.backend.service.ExternalBoardService;
 import com.cwnupaa.backend.vo.BoardStatsVO;
 import com.cwnupaa.backend.vo.BoardVO;
 import com.cwnupaa.backend.vo.UserProfileVO;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.List;
 import com.cwnupaa.backend.vo.ExternalBoardSummaryVO;
@@ -75,6 +82,26 @@ public class ExternalBoardController {
 
     @GetMapping("/admin/{boardId}/resolver/photos")
     public Result<Map<String,Object>> photoStatus(@PathVariable Long boardId) { return Result.success(resolverPhotoService.status(boardId)); }
+
+    @GetMapping("/admin/{boardId}/resolver/photos/export")
+    public void exportPhotos(@PathVariable Long boardId, HttpServletRequest request, HttpServletResponse response) throws IOException {
+        try {
+            BoardExtrasController.requireSameOrigin(request);
+            response.setContentType("application/zip");
+            response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
+                    ContentDisposition.attachment().filename("resolver-photos-" + boardId + ".zip").build().toString());
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            resolverPhotoService.exportPhotos(boardId, response.getOutputStream());
+        } catch (ResponseStatusException exception) {
+            if (response.isCommitted()) throw exception;
+            response.reset();
+            response.setStatus(exception.getStatusCode().value());
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+            response.setContentType("text/plain;charset=UTF-8");
+            response.getOutputStream().write(exception.getReason().getBytes(StandardCharsets.UTF_8));
+        }
+    }
 
     @PostMapping("/admin/{boardId}/resolver/photos")
     public Result<Map<String,Object>> uploadPhotos(@PathVariable Long boardId, @RequestPart("file") org.springframework.web.multipart.MultipartFile file,

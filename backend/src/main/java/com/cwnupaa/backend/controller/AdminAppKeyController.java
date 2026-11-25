@@ -31,7 +31,9 @@ public class AdminAppKeyController {
     @PostMapping("/generate")
     public Result<String> generate(@RequestParam String appName,
                                    @RequestParam(defaultValue = "false") boolean externalLoginEnabled,
-                                   @RequestParam(defaultValue = "false") boolean externalBoardEnabled) {
+                                   @RequestParam(defaultValue = "false") boolean externalBoardEnabled,
+                                   @RequestParam(defaultValue = "false") boolean cpTrackerReadEnabled,
+                                   @RequestParam(defaultValue = "false") boolean certificateReadEnabled) {
         if (!StringUtils.hasText(appName) || appName.trim().length() > 50) {
             return Result.error("网站名称不能为空且不能超过50字");
         }
@@ -43,6 +45,8 @@ public class AdminAppKeyController {
         app.setStatus(1);
         app.setExternalLoginEnabled(externalLoginEnabled);
         app.setExternalBoardEnabled(externalBoardEnabled);
+        app.setCpTrackerReadEnabled(cpTrackerReadEnabled);
+        app.setCertificateReadEnabled(certificateReadEnabled);
         app.setCreateTime(LocalDateTime.now());
 
         externalAppMapper.insert(app);
@@ -65,7 +69,9 @@ public class AdminAppKeyController {
     public Result<String> updatePermissions(@RequestBody @Valid ExternalAppPermissionsDTO dto) {
         if (externalAppMapper.update(null, new UpdateWrapper<ExternalApp>().eq("app_id", dto.appId())
                 .set("external_login_enabled", dto.externalLoginEnabled())
-                .set("external_board_enabled", dto.externalBoardEnabled())) == 0) {
+                .set("external_board_enabled", dto.externalBoardEnabled())
+                .set(dto.cpTrackerReadEnabled() != null, "cp_tracker_read_enabled", dto.cpTrackerReadEnabled())
+                .set(dto.certificateReadEnabled() != null, "certificate_read_enabled", dto.certificateReadEnabled())) == 0) {
             return Result.error("密钥不存在或已被删除");
         }
         return Result.success("权限已更新");

@@ -2,6 +2,7 @@ package com.cwnupaa.backend.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cwnupaa.backend.common.Result;
+import com.cwnupaa.backend.dto.IdentityReviewConfigDTO;
 import com.cwnupaa.backend.dto.ObjectStorageConfigDTO;
 import com.cwnupaa.backend.dto.SmtpConfigDTO;
 import com.cwnupaa.backend.entity.AdminPermissions;
@@ -91,6 +92,27 @@ public class SystemConfigController {
         } catch (Exception e) {
             return Result.error("对象存储连接失败：" + safeMessage(e));
         }
+    }
+
+    @GetMapping("/identity-review")
+    public Result<IdentityReviewConfigDTO> getIdentityReview(HttpServletRequest request) {
+        UserProfileVO user = SecurityUtils.currentUser(request);
+        if (!SecurityUtils.isRoot(user) || !"normal".equals(user.getAccountStatus())) {
+            return Result.error(403, "仅内置管理员可管理实名认证 AI 审核");
+        }
+        IdentityReviewConfigDTO config = systemConfigService.getIdentityReviewConfig();
+        config.setApiKey(null);
+        return Result.success(config);
+    }
+
+    @PutMapping("/identity-review")
+    public Result<String> saveIdentityReview(@RequestBody IdentityReviewConfigDTO config, HttpServletRequest request) {
+        UserProfileVO user = SecurityUtils.currentUser(request);
+        if (!SecurityUtils.isRoot(user) || !"normal".equals(user.getAccountStatus())) {
+            return Result.error(403, "仅内置管理员可管理实名认证 AI 审核");
+        }
+        systemConfigService.saveIdentityReviewConfig(config, user.getUserId());
+        return Result.success("实名认证 AI 审核配置已保存");
     }
 
     private UserProfileVO requireManageSystem(HttpServletRequest request) {

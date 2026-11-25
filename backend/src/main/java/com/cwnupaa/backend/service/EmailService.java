@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -261,6 +262,7 @@ public class EmailService {
         }
     }
 
+    @Async
     public void sendAuthAuditResultEmail(String toEmail, String userName, boolean isPassed, String reason) {
         try {
             MimeMessage message = activeMailSender().createMimeMessage();
@@ -274,8 +276,6 @@ public class EmailService {
 
             setHtmlText(helper, buildAuthAuditHtml(userName, isPassed, reason));
             activeMailSender().send(message);
-            String content = isPassed ? "您的身份认证已通过审核。" : "您的身份认证未通过，原因：" + reason;
-            notificationService.sendByEmail(toEmail, 0, title, content);
         } catch (Exception e) {
             org.slf4j.LoggerFactory.getLogger(EmailService.class).warn("操作失败，请检查请求参数和服务配置");
         }

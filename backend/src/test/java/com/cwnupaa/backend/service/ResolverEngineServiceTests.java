@@ -9,6 +9,129 @@ import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 
 class ResolverEngineServiceTests {
+    @Test void groupAwardsUseEligibilityIndependentlyFromOverallStars() {
+        var start = LocalDateTime.of(2026, 1, 1, 9, 0);
+        var board = new BoardVO();
+        board.setTitle("Group eligibility"); board.setStartTime(start); board.setEndTime(start.plusHours(5));
+        var problem = new BoardVO.ProblemInfo(); problem.setId("A"); board.setProblems(List.of(problem));
+        var overallStar = new RankItemVO(); overallStar.setItemId(1L); overallStar.setRank(-1); overallStar.setIsStar(true);
+        overallStar.setIsGirl(true); overallStar.setSolved(1); overallStar.setPenaltyMillis(120_000L);
+        var excluded = new RankItemVO(); excluded.setItemId(2L); excluded.setRank(1); excluded.setSolved(1);
+        excluded.setPenaltyMillis(60_000L);
+        board.setRows(List.of(excluded, overallStar));
+        board.setAwardGroups(List.of(new BoardVO.AwardGroup(3L, "校内奖项",
+                ExternalBoardAwardStandings.project(board.getRows(), Set.of(1L, 2L), Set.of(1L), true, 1, 0, 0),
+                new BoardVO.GroupAwardOptions(true, true, true, true, true))));
+        var custom = new ResolverSettingsDTO.CustomAward();
+        custom.setCitation("组别特别奖"); custom.setParticipantIds(List.of(1L, 2L)); custom.setDisplayMode("photos");
+        var settings = new ResolverSettingsDTO();
+        settings.getAwards().setCustomAwards(List.of(custom));
+
+        var steps = new ResolverEngineService().generate(board, board, List.of(
+                submission(10, 2, "A", 60_000L, "Accepted", false),
+                submission(11, 1, "A", 120_000L, "Accepted", false)), true, settings);
+        var groupSteps = steps.stream().filter(step -> Objects.equals(step.get("awardGroupId"), 3L)).toList();
+        assertThat(groupSteps).filteredOn(step -> "listAward".equals(step.get("type")))
+                .extracting(step -> step.get("citation"))
+                .containsExactly("Gold Medal", "First Solve A", "Solved 1 problem", "组别特别奖");
+        assertThat(groupSteps).filteredOn(step -> "listAward".equals(step.get("type")))
+                .allSatisfy(step -> assertThat(step.get("participantIds")).isEqualTo(List.of(1L)));
+        assertThat(groupSteps).filteredOn(step -> "award".equals(step.get("type")))
+                .hasSize(2).allSatisfy(step -> assertThat(step.get("participantId")).isEqualTo(1L));
+        assertThat(overallStar.getIsStar()).isTrue();
+        assertThat(overallStar.getRank()).isEqualTo(-1);
+    }
+
+    @Test void groupAwardsUseFinalGroupRanksAndKeepTheOverallResolutionFirst() {
+        var start = LocalDateTime.of(2026, 1, 1, 9, 0);
+        var board = new BoardVO();
+        board.setTitle("Contest"); board.setStartTime(start); board.setEndTime(start.plusHours(5));
+        var problem = new BoardVO.ProblemInfo(); problem.setId("A"); board.setProblems(List.of(problem));
+        var overallWinner = new RankItemVO(); overallWinner.setItemId(1L); overallWinner.setMedal("Gold"); overallWinner.setRank(1);
+        var schoolWinner = new RankItemVO(); schoolWinner.setItemId(-2L); schoolWinner.setRank(2);
+        schoolWinner.setIsGirl(true); schoolWinner.setSolved(1);
+        var accepted = new RankItemVO.ProblemStatus(); accepted.setStatus("AC"); accepted.setTimeMillis(14_400_001L);
+        schoolWinner.setProblemStatus(Map.of("A", accepted));
+        board.setRows(List.of(overallWinner, schoolWinner));
+        board.setAwardGroups(List.of(new BoardVO.AwardGroup(3L, "校内奖项",
+                List.of(new BoardVO.AwardStanding(-2L, 1, "Gold")),
+                new BoardVO.GroupAwardOptions(true, true, true, true, true))));
+
+        var settings = new ResolverSettingsDTO();
+        var custom = new ResolverSettingsDTO.CustomAward();
+        custom.setCitation("进步奖"); custom.setParticipantIds(List.of(1L, -2L)); custom.setDisplayMode("photos");
+        settings.getAwards().setCustomAwards(List.of(custom));
+        var steps = new ResolverEngineService().generate(board, board,
+                List.of(submission(11, -2, "A", 14_400_001L, "Accepted", true)), true, settings);
+        int firstGroupStep = java.util.stream.IntStream.range(0, steps.size())
+                .filter(i -> steps.get(i).containsKey("awardGroupId")).findFirst().orElseThrow();
+        assertThat(steps.subList(0, firstGroupStep)).extracting(step -> step.get("type")).contains("judge", "award");
+        var groupSteps = steps.stream().filter(step -> Objects.equals(step.get("awardGroupId"), 3L)).toList();
+        assertThat(groupSteps).filteredOn(step -> "listAward".equals(step.get("type")))
+                .extracting(step -> step.get("citation")).containsExactly("Gold Medal", "First Solve A", "Solved 1 problem", "进步奖");
+        assertThat(groupSteps).filteredOn(step -> "listAward".equals(step.get("type")))
+                .allSatisfy(step -> assertThat(step.get("participantIds")).isEqualTo(List.of(-2L)));
+        assertThat(groupSteps).filteredOn(step -> "award".equals(step.get("type")))
+                .hasSize(2).allSatisfy(step -> assertThat(step.get("participantId")).isEqualTo(-2L));
+        assertThat(steps.getLast()).containsEntry("type", "complete");
+    }
+
+    @Test void groupFirstSolveUsesAcceptedSubmissionOrderWithinTheSameMillisecond() {
+        var start = LocalDateTime.of(2026, 1, 1, 9, 0);
+        var board = new BoardVO();
+        board.setTitle("Contest"); board.setStartTime(start); board.setEndTime(start.plusHours(5));
+        var problem = new BoardVO.ProblemInfo(); problem.setId("A"); board.setProblems(List.of(problem));
+        var accepted = new RankItemVO.ProblemStatus(); accepted.setStatus("AC"); accepted.setTimeMillis(120_001L);
+        var schoolFirst = new RankItemVO(); schoolFirst.setItemId(-2L); schoolFirst.setProblemStatus(Map.of("A", accepted));
+        var schoolSecond = new RankItemVO(); schoolSecond.setItemId(3L); schoolSecond.setProblemStatus(Map.of("A", accepted));
+        var outsideSchool = new RankItemVO(); outsideSchool.setItemId(1L);
+        var star = new RankItemVO(); star.setItemId(4L); star.setIsStar(true);
+        board.setRows(List.of(outsideSchool, schoolSecond, schoolFirst, star));
+        board.setAwardGroups(List.of(new BoardVO.AwardGroup(3L, "校内奖项",
+                List.of(new BoardVO.AwardStanding(3L, 1, null), new BoardVO.AwardStanding(-2L, 1, null),
+                        new BoardVO.AwardStanding(4L, -1, null)),
+                new BoardVO.GroupAwardOptions(false, false, true, false, false))));
+
+        var steps = new ResolverEngineService().generate(board, board, List.of(
+                submission(10, 1, "A", 60_001, "Accepted", false),
+                submission(11, 4, "A", 70_001, "Accepted", false),
+                submission(12, 3, "A", 110_001, "Wrong Answer", false),
+                submission(13, -2, "A", 120_001, "Correct", false),
+                submission(14, 3, "A", 120_001, "AC", false)));
+        assertThat(steps).filteredOn(step -> Objects.equals(step.get("awardGroupId"), 3L)).singleElement()
+                .satisfies(step -> assertThat(step).containsEntry("citation", "First Solve A")
+                        .containsEntry("participantIds", List.of(-2L)));
+    }
+
+    @Test void removedCustomAwardRecipientsCannotBlockTheRemainingCeremony() {
+        var start = LocalDateTime.of(2026, 1, 1, 9, 0);
+        var board = new BoardVO();
+        board.setTitle("Contest"); board.setStartTime(start); board.setEndTime(start.plusHours(5));
+        var problem = new BoardVO.ProblemInfo(); problem.setId("A"); board.setProblems(List.of(problem));
+        var importedWinner = new RankItemVO(); importedWinner.setItemId(-2L); importedWinner.setRank(1);
+        board.setRows(List.of(importedWinner));
+        board.setAwardGroups(List.of(new BoardVO.AwardGroup(3L, "校内奖项",
+                List.of(new BoardVO.AwardStanding(-2L, 1, null)),
+                new BoardVO.GroupAwardOptions(false, false, false, false, true))));
+
+        var remaining = new ResolverSettingsDTO.CustomAward();
+        remaining.setCitation("进步奖"); remaining.setParticipantIds(List.of(1L, -2L)); remaining.setDisplayMode("list");
+        var removed = new ResolverSettingsDTO.CustomAward();
+        removed.setCitation("空奖项"); removed.setParticipantIds(List.of(1L, -3L)); removed.setDisplayMode("list");
+        var settings = new ResolverSettingsDTO();
+        settings.getAwards().setShowPodium(false);
+        settings.getAwards().setCustomAwards(List.of(removed, remaining));
+
+        var steps = new ResolverEngineService().generate(board, board,
+                List.of(submission(1, -2, "A", 14_400_001L, "Accepted", true)), true, settings);
+        var customSteps = steps.stream().filter(step -> "listAward".equals(step.get("type"))).toList();
+        assertThat(customSteps).hasSize(2).allSatisfy(step -> assertThat(step)
+                .containsEntry("citation", "进步奖").containsEntry("participantIds", List.of(-2L)));
+        assertThat(customSteps.getFirst()).doesNotContainKey("awardGroupId");
+        assertThat(customSteps.getLast()).containsEntry("awardGroupId", 3L);
+        assertThat(steps.getLast()).containsEntry("type", "complete");
+    }
+
     @Test void officialEngineRevealsOnlyFrozenSubmissionsAndUsesConfiguredWinners() {
         var start = LocalDateTime.of(2026, 1, 1, 9, 0);
         var board = new BoardVO(); board.setTitle("Contest"); board.setStartTime(start); board.setEndTime(start.plusHours(5)); board.setFreezeTime(start.plusHours(4).toString());
@@ -193,8 +316,6 @@ class ResolverEngineServiceTests {
         settings.getAwards().setShowMedals(false); settings.getAwards().setShowPodium(false); settings.getAwards().setFirstToSolve(false); settings.getAwards().setSolvedCount(false);
         settings.getAwards().setCustomAwards(List.of());
         assertThat(engine.generate(board, board, submissions, true, settings)).noneMatch(s -> "award".equals(s.get("type")));
-        custom.setParticipantIds(List.of(999L)); settings.getAwards().setCustomAwards(List.of(custom));
-        assertThatThrownBy(() -> engine.generate(board, board, submissions, true, settings)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test void officialListAndPhotoAwardsExposeTheChosenTeamsAndCaption() {

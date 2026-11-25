@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cwnupaa.backend.common.Result;
 import com.cwnupaa.backend.entity.SysIntro;
 import com.cwnupaa.backend.mapper.SysIntroMapper;
+import com.cwnupaa.backend.service.SystemConfigService;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.cwnupaa.backend.service.FileAccessPolicy;
 import com.cwnupaa.backend.utils.SecurityUtils;
@@ -24,7 +25,7 @@ public class SysIntroController {
 
     @GetMapping("/{category}")
     public Result getIntro(@PathVariable String category) {
-        if ("smtp_config".equals(category) || "object_storage_config".equals(category)) {
+        if (SystemConfigService.isPrivateCategory(category)) {
             return Result.error("敏感配置不可通过公开接口读取");
         }
         QueryWrapper<SysIntro> queryWrapper = new QueryWrapper<>();
@@ -44,7 +45,7 @@ public class SysIntroController {
         if (intro == null || intro.getCategory() == null) {
             return Result.error("分类不能为空");
         }
-        if ("smtp_config".equals(intro.getCategory()) || "object_storage_config".equals(intro.getCategory())) {
+        if (SystemConfigService.isPrivateCategory(intro.getCategory())) {
             return Result.error("请通过系统配置专用接口保存敏感配置");
         }
 

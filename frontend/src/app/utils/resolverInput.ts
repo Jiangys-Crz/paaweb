@@ -28,7 +28,7 @@ type KeyboardLock = { lock?: () => Promise<void>; unlock?: () => void };
 let keyboardOwner: symbol | null = null;
 
 /** Scope native-input suppression to the authorized resolver, restoring normal page behavior on exit. */
-export function installResolverInput(onAction: (action: ResolverAction) => void, root: HTMLElement, isBusy: () => boolean = () => false, getStepSpeed: () => number = () => 1) {
+export function installResolverInput(onAction: (action: ResolverAction) => void, root: HTMLElement, isBusy: () => boolean = () => false, getStepSpeed: () => number = () => 1, compact = false) {
   let active = true;
   let spaceHeld = false;
   let spaceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -62,8 +62,18 @@ export function installResolverInput(onAction: (action: ResolverAction) => void,
     if (remaining <= 0 && !isBusy()) dispatch('forward');
     if (active && spaceHeld) spaceTimer = setTimeout(continueSpace, Math.max(1, Math.min(40, remaining > 0 ? remaining : 400)));
   };
+  const activatesButton = (event: KeyboardEvent) => compact && (event.key === 'Enter' || event.key === ' ')
+    && event.target instanceof HTMLButtonElement && root.contains(event.target);
   const keydown = (event: KeyboardEvent) => {
+    if (activatesButton(event)) return;
     block(event);
+    if (compact && event.key === 'Tab') {
+      const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next = index < 0 ? (event.shiftKey ? buttons.length - 1 : 0) : (index + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length;
+      buttons[next]?.focus();
+      return;
+    }
     const action = resolverAction(event);
     if (event.key === ' ' && action === 'forward') {
       if (!spaceHeld) {
@@ -78,28 +88,31 @@ export function installResolverInput(onAction: (action: ResolverAction) => void,
       dispatch(action);
     }
   };
-  const keyup = (event: KeyboardEvent) => { block(event); if (event.key === ' ') stopSpace(); };
+  const keypress = (event: KeyboardEvent) => { if (!activatesButton(event)) block(event); };
+  const keyup = (event: KeyboardEvent) => { if (!activatesButton(event)) block(event); if (event.key === ' ') stopSpace(); };
   const onBlur = () => stopSpace();
   const onVisibilityChange = () => { if (document.hidden) stopSpace(); };
   const click = (event: MouseEvent) => { block(event); dispatch('forward'); };
   const keyboard = (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
   const lockKeyboard = () => {
-    if (!active || !document.fullscreenElement || !keyboard?.lock) return;
+    if (compact || !active || !document.fullscreenElement || !keyboard?.lock) return;
     // Browser/OS escape hatches remain under the browser's control.
     void keyboard.lock().then(() => { if (!active && keyboardOwner === null) keyboard.unlock?.(); }).catch(() => {});
   };
   document.documentElement.classList.add('resolver-input-active');
   document.body.classList.add('resolver-input-active');
   root.focus({ preventScroll: true });
-  const blocks = ['wheel', 'touchmove', 'gesturestart', 'gesturechange', 'gestureend', 'contextmenu', 'dragstart', 'selectstart', 'mousedown'];
+  const blocks = compact ? [] : ['wheel', 'touchmove', 'gesturestart', 'gesturechange', 'gestureend', 'contextmenu', 'dragstart', 'selectstart', 'mousedown'];
   const options = { capture: true, passive: false };
   for (const name of blocks) window.addEventListener(name, block, options);
   window.addEventListener('keydown', keydown, options);
-  window.addEventListener('keypress', block, options);
+  window.addEventListener('keypress', keypress, options);
   window.addEventListener('keyup', keyup, options);
   window.addEventListener('blur', onBlur);
-  window.addEventListener('click', click, options);
-  window.addEventListener('auxclick', click, options);
+  if (!compact) {
+    window.addEventListener('click', click, options);
+    window.addEventListener('auxclick', click, options);
+  }
   document.addEventListener('fullscreenchange', lockKeyboard);
   document.addEventListener('visibilitychange', onVisibilityChange);
   lockKeyboard();
@@ -110,7 +123,7 @@ export function installResolverInput(onAction: (action: ResolverAction) => void,
     document.body.classList.remove('resolver-input-active');
     for (const name of blocks) window.removeEventListener(name, block, true);
     window.removeEventListener('keydown', keydown, true);
-    window.removeEventListener('keypress', block, true);
+    window.removeEventListener('keypress', keypress, true);
     window.removeEventListener('keyup', keyup, true);
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('click', click, true);

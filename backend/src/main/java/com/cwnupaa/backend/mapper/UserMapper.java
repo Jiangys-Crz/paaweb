@@ -31,12 +31,23 @@ public interface UserMapper extends BaseMapper<Users> {
     int updateIdPhoto(@Param("userId") Long userId, @Param("fileId") Long fileId,
                       @Param("updatedAt") LocalDateTime updatedAt);
 
-    @Update("UPDATE users SET student_card_file_id = #{fileId}, account_status = 'pending' " +
+    @Update("UPDATE users SET student_card_file_id = #{fileId}, account_status = 'pending', " +
+            "identity_submitted_at = #{submittedAt}, identity_review_token = NULL, identity_review_attempts = 0, " +
+            "identity_review_available_at = CASE WHEN role = 'student' THEN LOCALTIMESTAMP ELSE NULL END " +
             "WHERE user_id = #{userId} AND account_status IN ('register', 'restricted')")
-    int submitAuth(@Param("userId") Long userId, @Param("fileId") Long fileId);
+    int submitAuth(@Param("userId") Long userId, @Param("fileId") Long fileId,
+                   @Param("submittedAt") LocalDateTime submittedAt);
 
-    @Update("UPDATE users SET account_status = 'restricted' WHERE user_id = #{userId} AND account_status = 'pending'")
+    @Update("UPDATE users SET account_status = 'restricted', identity_review_available_at = NULL, " +
+            "identity_review_token = NULL, identity_review_attempts = 0 " +
+            "WHERE user_id = #{userId} AND account_status = 'pending'")
     int revokeAuth(@Param("userId") Long userId);
+
+    @Select("SELECT identity_review_token FROM users WHERE user_id = #{userId}")
+    String selectIdentityReviewToken(@Param("userId") Long userId);
+
+    @Select("SELECT identity_submitted_at FROM users WHERE user_id = #{userId}")
+    LocalDateTime selectIdentitySubmittedAt(@Param("userId") Long userId);
 
     @Select("SELECT u.* FROM users u " +
             "JOIN user_account_legacy_alias a ON a.user_id = u.user_id " +

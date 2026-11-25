@@ -10,11 +10,13 @@ import {
 } from '@/services/appKey.service';
 
 const { Text } = Typography;
-type Permission = 'external_login' | 'external_board';
+type Permission = 'external_login' | 'external_board' | 'cp_tracker_read' | 'certificate_read';
 interface KeyFormValues { appName: string; permissions: Permission[] }
 const permissionOptions = [
     { label: '外部登录', value: 'external_login' },
     { label: '外榜', value: 'external_board' },
+    { label: 'CP Tracker数据获取', value: 'cp_tracker_read' },
+    { label: '证书信息读取', value: 'certificate_read' },
 ];
 
 export default function AppKeyManager() {
@@ -55,6 +57,8 @@ export default function AppKeyManager() {
         const permissions: Permission[] = [];
         if (app?.externalLoginEnabled) permissions.push('external_login');
         if (app?.externalBoardEnabled) permissions.push('external_board');
+        if (app?.cpTrackerReadEnabled) permissions.push('cp_tracker_read');
+        if (app?.certificateReadEnabled) permissions.push('certificate_read');
         form.setFieldsValue({ appName: app?.appName || '', permissions });
         setOpen(true);
     };
@@ -65,6 +69,8 @@ export default function AppKeyManager() {
         const permissions = {
             externalLoginEnabled: (values.permissions || []).includes('external_login'),
             externalBoardEnabled: (values.permissions || []).includes('external_board'),
+            cpTrackerReadEnabled: (values.permissions || []).includes('cp_tracker_read'),
+            certificateReadEnabled: (values.permissions || []).includes('certificate_read'),
         };
         try {
             const { data: res } = editingApp
@@ -114,7 +120,9 @@ export default function AppKeyManager() {
             render: (_, app) => <Space wrap>
                 {app.externalLoginEnabled && <Tag color="blue">外部登录</Tag>}
                 {app.externalBoardEnabled && <Tag color="green">外榜</Tag>}
-                {!app.externalLoginEnabled && !app.externalBoardEnabled && <Tag>未授权</Tag>}
+                {app.cpTrackerReadEnabled && <Tag color="purple">CP Tracker数据获取</Tag>}
+                {app.certificateReadEnabled && <Tag color="gold">证书信息读取</Tag>}
+                {!app.externalLoginEnabled && !app.externalBoardEnabled && !app.cpTrackerReadEnabled && !app.certificateReadEnabled && <Tag>未授权</Tag>}
             </Space>,
         },
         {
@@ -148,7 +156,7 @@ export default function AppKeyManager() {
             <Button type="primary" icon={<PlusOutlined />} disabled={busy} onClick={() => openForm(null)}>分配新密钥</Button>
         </div>
         <Alert style={{ marginBottom: 16 }} type="info" showIcon
-            message="密钥启用后，仅可调用已勾选权限的接口。外部登录权限包含登录验证码；外榜权限包含题目及提交记录上传。" />
+            message="密钥启用后，仅可调用已勾选权限的接口。外部登录包含登录验证码，外榜包含题目及提交记录上传，CP Tracker数据获取包含刷题概览、记录与统计，证书信息读取包含按学校+学号查询证书及短期预览、下载链接。" />
         <Table columns={columns} dataSource={data} rowKey="appId" loading={loading} pagination={false} scroll={{ x: 1200 }} />
         <Modal title={editingApp ? `设置权限：${editingApp.appName}` : '分配新的 API Key'} open={open}
             onOk={() => form.submit()} okText={editingApp ? '保存权限' : '生成密钥'} confirmLoading={saving}

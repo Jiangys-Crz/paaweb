@@ -73,3 +73,12 @@ file:
 crawler:
   service:
     url: ${CRAWLER_SERVICE_URL:http://localhost:8000}
+
+# 外部证书查询：预览/下载链接使用 HMAC 短期令牌。
+# 生产环境建议设置 CERTIFICATE_EXTERNAL_TOKEN_SECRET（至少 32 个随机字符）；
+# 多实例部署必须使用同一密钥。CERTIFICATE_EXTERNAL_PUBLIC_BASE_URL 可指定
+# 对外 API 根地址（含 /api），留空时按当前请求的 Host/协议自动生成。
+certificate:
+  external:
+    token-secret: ${CERTIFICATE_EXTERNAL_TOKEN_SECRET:}
+    public-base-url: ${CERTIFICATE_EXTERNAL_PUBLIC_BASE_URL:}

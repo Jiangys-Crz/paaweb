@@ -2,7 +2,7 @@
 
 import { compareBoardRank } from '@/app/utils/boardParticipants';
 import { formatAdvisor } from '@/utils/advisorNames';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RankItem } from '@/types/leaderboard';
 import './ResolverAwards.css';
 
@@ -78,7 +78,7 @@ function AwardField({ label, english, value, prominent = false }: { label: strin
   return <div className={`resolver-award-field${prominent ? ' prominent' : ''}`}><div className="resolver-award-field-heading"><span>{label}</span><span>{english}</span></div><OverflowText className="resolver-award-field-value" value={value} /></div>;
 }
 
-export function ResolverAwardView({ row, citations = [], awards, medal, display }: Shared & { row: ResolverAwardRow; citations?: string[]; awards?: ResolverAward[]; medal?: string | null; showInfo?: boolean }) {
+export function ResolverAwardView({ row, citations = [], awards, medal, display, groupName, groupRank = false }: Shared & { row: ResolverAwardRow; citations?: string[]; awards?: ResolverAward[]; medal?: string | null; showInfo?: boolean; groupName?: string; groupRank?: boolean }) {
   const shownAwards = (awards ?? citations.map(citation => ({ citation, type: 'Other' }))).filter(award => award.type !== 'First to Solve');
   const medalKind = medal && Object.hasOwn(medalNames, medal) ? medal as MedalKind : undefined;
   const visualKind = medalKind || shownAwards.map(award => podiumKinds[award.type]).find(Boolean);
@@ -105,22 +105,25 @@ export function ResolverAwardView({ row, citations = [], awards, medal, display 
             const plaqueKind = medalLabel ? medalKind : podiumKinds[award.type];
             return <div className={`resolver-award-plaque ${plaqueKind ? plaqueKind.toLowerCase() : female ? 'female' : 'other'}`} key={`${award.citation}-${index}`}>
               <svg className="resolver-award-plaque-ornament" viewBox="0 0 400 80" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 22V5h52M2 58v17h52M398 22V5h-52M398 58v17h-52"/><path d="M6 20c6-1 3-9 10-9 5 0 4 6 8 6 4 0 3-6 8-6 7 0 4 8 10 9-6 0-3 8-10 8-5 0-4-6-8-6-4 0-3 6-8 6-7 0-4-8-10-8z"/><path d="M358 20c6-1 3-9 10-9 5 0 4 6 8 6 4 0 3-6 8-6 7 0 4 8 10 9-6 0-3 8-10 8-5 0-4-6-8-6-4 0-3 6-8 6-7 0-4-8-10-8z"/><path d="M6 60c6-1 3-9 10-9 5 0 4 6 8 6 4 0 3-6 8-6 7 0 4 8 10 9-6 0-3 8-10 8-5 0-4-6-8-6-4 0-3 6-8 6-7 0-4-8-10-8z"/><path d="M358 60c6-1 3-9 10-9 5 0 4 6 8 6 4 0 3-6 8-6 7 0 4 8 10 9-6 0-3 8-10 8-5 0-4-6-8-6-4 0-3 6-8 6-7 0-4-8-10-8z"/></g></svg>
-              <OverflowText className="resolver-award-plaque-text" value={[standard ? medalLabel!.chinese : citation, medalLabel && (standard || !award.citation.toLowerCase().includes(medalLabel.english.toLowerCase())) ? medalLabel.english : null].filter(Boolean).join(" ")} />
+              <div className="resolver-award-plaque-content">
+                {groupName && <OverflowText className="resolver-award-group-name" value={groupName} />}
+                <OverflowText className="resolver-award-plaque-text" value={[standard ? medalLabel!.chinese : citation, medalLabel && (standard || !award.citation.toLowerCase().includes(medalLabel.english.toLowerCase())) ? medalLabel.english : null].filter(Boolean).join(" ")} />
+              </div>
             </div>;
           })}
         </div>}
       </div>
-      <div className="resolver-award-stats"><div className={`resolver-award-rank${!row.isStar && visualKind ? ` ${visualKind.toLowerCase()}` : ''}`}><span>正式排名<small>OFFICIAL RANK</small></span><strong>{row.isStar || row.rank === -1 ? '*' : row.displayRank ?? row.rank}</strong></div><div><span>解题数<small>SOLVED</small></span><strong>{row.resolved ?? row.solved ?? 0}</strong></div>{firstSolve && <div><span>首答<small>FIRST SOLVE</small></span><OverflowText className="resolver-award-stats-value" value={firstSolve} /></div>}</div>
+      <div className="resolver-award-stats"><div className={`resolver-award-rank${!row.isStar && visualKind ? ` ${visualKind.toLowerCase()}` : ''}`}><span>{groupRank ? '组内排名' : '正式排名'}<small>{groupRank ? 'GROUP RANK' : 'OFFICIAL RANK'}</small></span><strong>{row.isStar || row.rank === -1 ? '*' : row.displayRank ?? row.rank}</strong></div><div><span>解题数<small>SOLVED</small></span><strong>{row.resolved ?? row.solved ?? 0}</strong></div>{firstSolve && <div><span>首答<small>FIRST SOLVE</small></span><OverflowText className="resolver-award-stats-value" value={firstSolve} /></div>}</div>
     </aside>
   </section>;
 }
 
-export function ResolverGroupAwardView({ rows, citation, photos, medal, display, scrollPaused = false, scrollToTop = true, speed = 1, selections }: Shared & { rows: ResolverAwardRow[]; citation: string; photos: boolean; medal?: string | null; scrollPaused?: boolean; scrollToTop?: boolean; speed?: number; selections?: Record<string, string> }) {
+export function ResolverGroupAwardView({ rows, citation, photos, compact, medal, display, scrollPaused = false, scrollToTop = true, speed = 1, selections, showRank = false, groupName }: Shared & { rows: ResolverAwardRow[]; citation: string; photos: boolean; compact: boolean; medal?: string | null; scrollPaused?: boolean; scrollToTop?: boolean; speed?: number; selections?: Record<string, string>; showRank?: boolean; groupName?: string }) {
   const orderedRows = [...rows].sort(compareBoardRank);
   const listRef = useRef<HTMLDivElement>(null);
   const position = useRef(0);
   const motion = useRef({ scrollPaused, speed });
-  motion.current = { scrollPaused, speed };
+  useLayoutEffect(() => { motion.current = { scrollPaused, speed }; }, [scrollPaused, speed]);
   const ref = useRef<HTMLElement>(null);
   const [size, setSize] = useState({ width: 1920, height: 1080 });
   useEffect(() => {
@@ -134,14 +137,16 @@ export function ResolverGroupAwardView({ rows, citation, photos, medal, display,
   }, []);
   const { width, height } = size;
   const gap = Math.max(1, Math.floor(height / 120));
-  const headerHeight = Math.floor(height / 20);
-  const columns = Math.max(1, Math.ceil(Math.sqrt(rows.length)));
+  const headerHeight = compact ? (groupName ? 66 : 40) : Math.floor(height * (groupName ? .131 : .05));
+  const columns = Math.max(1, Math.min(Math.ceil(Math.sqrt(rows.length)), compact ? Math.floor(width / 132) : Infinity));
   const rowCount = Math.max(1, Math.ceil(rows.length / columns));
   const tileWidth = Math.max(0, Math.floor((width - (columns - 1) * gap - 1) / columns));
-  const tileHeight = Math.max(0, Math.floor(columns === 2 && rowCount === 1 ? (height - headerHeight - 2 * gap - 1) / 2 : (height - headerHeight - gap - (rowCount - 1) * gap - 1) / rowCount));
+  const tileHeight = compact ? Math.min(tileWidth * .8, height * .65) : Math.max(0, Math.floor(columns === 2 && rowCount === 1 ? (height - headerHeight - 2 * gap - 1) / 2 : (height - headerHeight - gap - (rowCount - 1) * gap - 1) / rowCount));
   const nativeRowHeight = Math.max(1, Math.floor((height - 40) / 15));
-  const rowHeight = nativeRowHeight * 1.2;
-  const listTarget = rows.length + Math.floor(height / nativeRowHeight);
+  const rowHeight = compact ? Math.max(38, Math.min(52, nativeRowHeight * 1.2)) : nativeRowHeight * 1.2;
+  const listTop = compact ? headerHeight : height * (groupName ? .132 : .09);
+  const listTarget = showRank ? Math.max(0, rows.length - (height - listTop) / rowHeight)
+    : rows.length + (compact ? Math.ceil((height - listTop) / rowHeight) : Math.floor(height / nativeRowHeight));
   const listSpeed = medal && Object.hasOwn(medalNames, medal) ? 1.8 : 1;
   useEffect(() => {
     if (photos || !listRef.current) return;
@@ -169,8 +174,11 @@ export function ResolverGroupAwardView({ rows, citation, photos, medal, display,
     return () => cancelAnimationFrame(id);
   }, [photos, scrollToTop, listTarget, rowHeight, listSpeed]);
   const groupStyle = { '--resolver-group-header': `${headerHeight}px`, '--resolver-group-gap': `${gap}px`, '--resolver-group-title': `${height * (photos ? .045 : .075)}px`, '--resolver-group-font': `${height * .0465}px`, '--resolver-group-row': `${rowHeight}px`, '--resolver-photo-font': `${height * .075 * tileHeight / 485}px`, '--resolver-tile-width': `${tileWidth}px`, '--resolver-tile-height': `${tileHeight}px` } as React.CSSProperties;
-  return <section ref={ref} className="resolver-group-view" style={groupStyle} aria-label={citation}>
-    <div className={`resolver-group-title ${photos ? 'photo-title' : ''}`}>{citation}</div>
+  return <section ref={ref} className={`resolver-group-view${showRank ? ' ranked-list' : ''}`} style={groupStyle} aria-label={groupName ? `${groupName} · ${citation}` : citation}>
+    <div className={`resolver-group-title ${photos ? 'photo-title' : ''}`}>
+      {groupName && <OverflowText className="resolver-group-name" value={groupName} />}
+      <OverflowText value={citation} />
+    </div>
     {photos ? <div className="resolver-group-photos" style={{ top: headerHeight + gap }}>
       {Array.from({ length: rowCount }, (_, index) => orderedRows.slice(index * columns, (index + 1) * columns)).map((group, index) => <div className="resolver-photo-row" key={index}>
         {group.map(row => <div className="resolver-photo-tile" key={row.itemId}>
@@ -178,9 +186,16 @@ export function ResolverGroupAwardView({ rows, citation, photos, medal, display,
           <div className="resolver-photo-caption">{display?.showOrganizationLogo !== false && row.organizationLogo && <img src={row.organizationLogo} alt="" />}<span>{row.name}</span></div>
         </div>)}
       </div>)}
-    </div> : <div className="resolver-group-list-window" style={{ top: height * .09 }}>
+    </div> : <div className="resolver-group-list-window" style={{ top: listTop }}>
       <div ref={listRef} className="resolver-group-list">
-        {orderedRows.map(row => <div className={`resolver-group-list-row ${selections?.[String(row.itemId)] ? `selected-${selections[String(row.itemId)]}` : ""}`} key={row.itemId}>{display?.showOrganizationLogo !== false && row.organizationLogo && <img src={row.organizationLogo} alt="" />}<span>{row.name}</span></div>)}
+        {orderedRows.map(row => {
+          const selection = selections?.[String(row.itemId)];
+          return <div className={`resolver-group-list-row${selection ? ` selected-${selection}` : ''}`} key={row.itemId}>
+            {showRank && (row.isStar || row.rank === -1 ? <strong aria-label="打星参赛">*</strong> : <strong>#{row.rank}</strong>)}
+            {display?.showOrganizationLogo !== false && row.organizationLogo && <img src={row.organizationLogo} alt="" />}
+            <span>{row.name}</span>
+          </div>;
+        })}
       </div>
     </div>}
   </section>;

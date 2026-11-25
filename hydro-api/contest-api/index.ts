@@ -16,7 +16,7 @@ class ContestApiSubmissionsHandler extends ContestApiBaseHandler {
         const tdoc = await ContestModel.get(domainId, tid);
         if (!tdoc) throw new Error('Contest not found');
 
-        const rdocs = await RecordModel.getMulti(domainId, { contest: tid }).toArray();
+        const rdocs = await RecordModel.getMulti(domainId, { contest: tid, pid: { $in: tdoc.pids } }).toArray();
         const uids = Array.from(new Set(rdocs.map((i) => i.uid)));
         const udict = await UserModel.getList(domainId, uids);
         const pdict = await ProblemModel.getList(domainId, tdoc.pids, true, false, ProblemModel.PROJECTION_CONTEST_LIST);
@@ -27,6 +27,7 @@ class ContestApiSubmissionsHandler extends ContestApiBaseHandler {
                 status: STATUS_TEXTS[item.status] || 'Unknown',
                 score: (item.score || 0).toString(),
                 problem: pdict[item.pid]?.title || '',
+                source_problem_id: String(item.pid),
                 username: udict[item.uid]?.uname || '',
                 runtime: (item.time || 0).toString(),
                 memory: (item.memory || 0).toString(),
@@ -51,8 +52,9 @@ class ContestApiProblemsHandler extends ContestApiBaseHandler {
             const config = pdoc?.config as any || {};
             return {
                 problem_id: getAlphabeticId(index),
+                source_problem_id: String(pid),
                 problem_name: pdoc?.title || '',
-                problem_score: (tdoc.score?.[pid] || 100).toString(),
+                problem_score: (tdoc.score?.[pid] ?? 100).toString(),
                 time: (config.timeMax || 0).toString(),
                 memory: (config.memoryMax || 0).toString(),
             };

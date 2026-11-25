@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Card, Radio, Button, message, Modal, Select, Spin, Avatar, Input, Upload, List, Typography, Tooltip, Switch, Form, Table, Tag, Popconfirm, InputNumber, Space } from 'antd';
+import { AutoComplete, Card, Button, message, Modal, Select, Spin, Avatar, Input, Upload, List, Typography, Tooltip, Switch, Form, Table, Tag, Popconfirm, InputNumber, Space } from 'antd';
 import type { UploadProps } from 'antd'; 
 
 import { MdEditor, type ExposeParam } from '@/app/components/content/SecureMarkdownEditor';
@@ -13,6 +13,30 @@ import { downloadExcelTemplate, readExcelRows, rowsToTsv } from '@/utils/excelIm
 import { describeRequestError } from '@/utils/errorMessage';
 
 const MEMBER_IMPORT_HEADERS = ['部门', '职位', '姓名', '学校', '学号'];
+const MEMBER_SORT_HEADER = '排序号';
+const DEFAULT_MEMBER_TERM = '2025-2026学年';
+const MIN_MEMBER_SORT = -2147483648;
+const MAX_MEMBER_SORT = 2147483647;
+const getNameOptions = (names: string[]) =>
+    Array.from(new Set(names.map(name => name.trim()).filter(Boolean))).map(value => ({ value }));
+
+const filterNameOption = (input: string, option?: { value?: string }) =>
+    (option?.value ?? '').toLowerCase().includes(input.trim().toLowerCase());
+
+interface MemberRecord {
+    memberId: number;
+    term: string;
+    department: string;
+    position: string;
+    userId?: number;
+    realName?: string;
+    schoolName?: string;
+    numberId?: string;
+    avatarFileId?: number;
+    avatarUrl?: string;
+    introduction?: string;
+    sortOrder: number;
+}
 
 const { Text } = Typography;
 
@@ -69,53 +93,66 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
     // States for Association Member Mode
     const isMemberMode = category === 'association_member';
     const [memberTerms, setMemberTerms] = useState<string[]>([]);
-    const [selectedMemberTerm, setSelectedMemberTerm] = useState<string>('2025-2026学年');
-    const [memberList, setMemberList] = useState<any[]>([]);
-    const [selectedDeptFilter, setSelectedDeptFilter] = useState<string>('理事团');
+    const [selectedMemberTerm, setSelectedMemberTerm] = useState(DEFAULT_MEMBER_TERM);
+    const [memberList, setMemberList] = useState<MemberRecord[]>([]);
+    const [selectedDeptFilter, setSelectedDeptFilter] = useState<string>();
+    const memberListRequest = useRef(0);
     const [isMemberModalOpen, setIsMemberModalOpen] = useState(false);
-    const [editingMember, setEditingMember] = useState<any>(null);
+    const [savingMember, setSavingMember] = useState(false);
+    const [editingMember, setEditingMember] = useState<MemberRecord | null>(null);
     const [memberForm] = Form.useForm();
-    const [isCustomTerm, setIsCustomTerm] = useState(false);
-    const [isCustomDept, setIsCustomDept] = useState(false);
-    const [deptPositions, setDeptPositions] = useState<string[]>(['理事长', '副理事长', '团支书']); 
+    const formTerm: string = Form.useWatch('term', memberForm)?.trim() ?? '';
+    const formDepartment: string = Form.useWatch('department', memberForm)?.trim() ?? '';
+    const [otherTermMembers, setOtherTermMembers] = useState<{ term: string; members: MemberRecord[] }>();
     const [memberAvatarFileId, setMemberAvatarFileId] = useState<number | null>(null);
     const [memberAvatarUrl, setMemberAvatarUrl] = useState<string>('');
     const [isBatchImportModalOpen, setIsBatchImportModalOpen] = useState(false);
     const [batchImporting, setBatchImporting] = useState(false);
-    const [isBatchCustomTerm, setIsBatchCustomTerm] = useState(false);
     const [batchImportForm] = Form.useForm();
     const [batchImportRows, setBatchImportRows] = useState<string[][]>([]);
     const [batchImportPreview, setBatchImportPreview] = useState<ImportPreviewData | null>(null);
 
     const fetchMemberTermsAndList = useCallback(async (targetTerm?: string) => {
+        const requestId = ++memberListRequest.current;
         setLoading(true);
         try {
             const termsRes = await axios.get('/api/association-member/terms');
-            let term = targetTerm || selectedMemberTerm;
-            if (termsRes.data.code === 200 && termsRes.data.data.length > 0) {
-                const termsList = termsRes.data.data;
-                termsList.sort((a: string, b: string) => b.localeCompare(a));
-                setMemberTerms(termsList);
-                if (!targetTerm && !termsList.includes(selectedMemberTerm)) {
-                    term = termsList[0];
-                    setSelectedMemberTerm(term);
-                }
-            } else {
-                setMemberTerms(['2025-2026学年']);
-                term = '2025-2026学年';
-                setSelectedMemberTerm(term);
+            if (requestId !== memberListRequest.current) return;
+            if (termsRes.data.code !== 200) {
+                message.error(termsRes.data.msg || '加载成员学年失败');
+                return;
             }
 
-            const listRes = await axios.get(`/api/association-member/list?term=${encodeURIComponent(term)}`);
-            if (listRes.data.code === 200) {
-                setMemberList(listRes.data.data || []);
+            const terms: string[] = [...(termsRes.data.data || [])].sort((a, b) => b.localeCompare(a));
+            const term = targetTerm && terms.includes(targetTerm) ? targetTerm : terms[0] || DEFAULT_MEMBER_TERM;
+            const listRes = await axios.get('/api/association-member/list', { params: { term } });
+            if (requestId !== memberListRequest.current) return;
+            if (listRes.data.code !== 200) {
+                message.error(listRes.data.msg || '加载成员列表失败');
+                return;
             }
-        } catch (e) {
-            message.error('加载成员列表失败');
+            setMemberTerms(terms.length ? terms : [term]);
+            setSelectedMemberTerm(term);
+            setMemberList(listRes.data.data || []);
+        } catch (error) {
+            if (requestId === memberListRequest.current) message.error(describeRequestError(error, '加载成员列表失败'));
         } finally {
-            setLoading(false);
+            if (requestId === memberListRequest.current) setLoading(false);
         }
-    }, [selectedMemberTerm]);
+    }, []);
+
+    useEffect(() => {
+        if (!isMemberModalOpen || !memberTerms.includes(formTerm) || formTerm === selectedMemberTerm) return;
+        const abort = new AbortController();
+        axios.get('/api/association-member/list', { params: { term: formTerm }, signal: abort.signal })
+            .then(res => {
+                if (!abort.signal.aborted && res.data.code === 200) {
+                    setOtherTermMembers({ term: formTerm, members: res.data.data || [] });
+                }
+            })
+            .catch(() => {});
+        return () => abort.abort();
+    }, [formTerm, isMemberModalOpen, memberTerms, selectedMemberTerm]);
 
     useEffect(() => {
         setContent('');
@@ -282,27 +319,12 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
     };
 
     // Association Member Action Handlers
-    const handleMemberTermChange = async (term: string) => {
-        setSelectedMemberTerm(term);
-        setLoading(true);
-        try {
-            const res = await axios.get(`/api/association-member/list?term=${encodeURIComponent(term)}`);
-            if (res.data.code === 200) {
-                setMemberList(res.data.data || []);
-            }
-        } catch (e) {
-            message.error('加载该届成员列表失败');
-        } finally {
-            setLoading(false);
-        }
-    };
-
     const handleDeleteMember = async (memberId: number) => {
         try {
             const res = await axios.post(`/api/association-member/delete/${memberId}`);
             if (res.data.code === 200) {
                 message.success('删除成功');
-                fetchMemberTermsAndList();
+                fetchMemberTermsAndList(selectedMemberTerm);
             } else {
                 message.error(res.data.msg || '删除失败');
             }
@@ -311,64 +333,56 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
         }
     };
 
-    const handleFormDeptChange = (value: string) => {
-        setIsCustomDept(value === 'custom');
-        if (value === '理事团') {
-            setDeptPositions(['理事长', '副理事长', '团支书']);
-            memberForm.setFieldsValue({ position: '理事长' });
-        } else {
-            setDeptPositions(['部长', '副部长', '干事']);
-            memberForm.setFieldsValue({ position: '部长' });
-        }
-    };
+    const filterDepartments = getNameOptions(memberList.map(member => member.department));
+    const currentDeptFilter = (filterDepartments.find(option => option.value === selectedDeptFilter)
+        ?? filterDepartments[0])?.value;
+    const filteredMemberList = memberList.filter(member => member.department === currentDeptFilter);
+    const departmentMembers = formTerm === selectedMemberTerm ? memberList :
+        otherTermMembers?.term === formTerm ? otherTermMembers.members : [];
+    const departmentOptions = getNameOptions(departmentMembers.map(member => member.department));
+    const positionOptions = getNameOptions(departmentMembers
+        .filter(member => member.department === formDepartment)
+        .map(member => member.position));
+    const termOptions = getNameOptions([...memberTerms, selectedMemberTerm]);
+    const memberTermRules = [
+        { required: true, whitespace: true, message: '请输入学年' },
+        {
+            validator: (_: unknown, value?: string) => {
+                const term = value?.trim();
+                return !term || memberTerms.includes(term) || term.endsWith('学年')
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('学年格式如 2026-2027学年'));
+            }
+        },
+    ];
 
     const openAddMemberModal = () => {
         setEditingMember(null);
-        setIsCustomTerm(false);
-        setIsCustomDept(false);
         setMemberAvatarFileId(null);
         setMemberAvatarUrl('');
-        setDeptPositions(['理事团', '副理事长', '团支书']);
         memberForm.resetFields();
         memberForm.setFieldsValue({
             term: selectedMemberTerm,
-            department: '理事团',
-            position: '理事长',
+            department: currentDeptFilter,
             sortOrder: 0
         });
         setIsMemberModalOpen(true);
     };
 
-    const openEditMemberModal = (record: any) => {
+    const openEditMemberModal = (record: MemberRecord) => {
         setEditingMember(record);
-        
-        const standardTerms = ['2025-2026学年', '2024-2025学年', '2023-2024学年'];
-        const isCustomT = !standardTerms.includes(record.term);
-        setIsCustomTerm(isCustomT);
-
-        const standardDepts = ['理事团', '办公室', '宣传部', '组织部', '技术部', '监察部'];
-        const isCustomD = !standardDepts.includes(record.department);
-        setIsCustomDept(isCustomD);
-
-        if (record.department === '理事团') {
-            setDeptPositions(['理事长', '副理事长', '团支书']);
-        } else {
-            setDeptPositions(['部长', '副部长', '干事']);
-        }
-
         setMemberAvatarFileId(record.avatarFileId || null);
         setMemberAvatarUrl(record.avatarUrl || '');
 
+        memberForm.resetFields();
         memberForm.setFieldsValue({
-            term: isCustomT ? 'custom' : record.term,
-            customTerm: isCustomT ? record.term : '',
-            department: isCustomD ? record.department : '',
-            customDepartment: isCustomD ? record.department : '',
+            term: record.term,
+            department: record.department,
             position: record.position,
             userId: record.userId ? String(record.userId) : undefined,
             realName: record.realName || '',
             introduction: record.introduction || '',
-            sortOrder: record.sortOrder
+            sortOrder: record.sortOrder ?? 0
         });
 
         setIsMemberModalOpen(true);
@@ -402,29 +416,18 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
             }
         }
     });
-    const defaultDepts = ['理事团', '办公室', '宣传部', '组织部', '技术部', '监察部'];
-    const getFilterDepartments = () => {
-        const deptsInList = memberList.map(m => m.department);
-        const allDepts = Array.from(new Set([...defaultDepts, ...deptsInList]));
-        return allDepts;
-    };
-    
-    const filteredMemberList = memberList
-        .filter(m => m.department === selectedDeptFilter)
-        .sort((a, b) => a.sortOrder - b.sortOrder);
-
     const handleSwap = async (id1: number, id2: number) => {
         setLoading(true);
         try {
             const res = await axios.post(`/api/association-member/swap/${id1}/${id2}`);
             if (res.data.code === 200) {
                 message.success('移动成功');
-                fetchMemberTermsAndList();
+                await fetchMemberTermsAndList(selectedMemberTerm);
             } else {
                 message.error(res.data.msg || '移动失败');
             }
-        } catch (e) {
-            message.error('移动排序请求异常');
+        } catch (error) {
+            message.error(describeRequestError(error, '移动排序请求异常'));
         } finally {
             setLoading(false);
         }
@@ -433,65 +436,42 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
     const handleSaveMember = async () => {
         try {
             const values = await memberForm.validateFields();
-            
-            let term = values.term;
-            if (term === 'custom') {
-                term = values.customTerm;
-                if (!term || !term.endsWith('学年')) {
-                    message.error('自定义学年必须以“学年”结尾，例如: 2025-2026学年');
-                    return;
-                }
-            }
-            
-            let department = values.department;
-            if (department === 'custom') {
-                department = values.customDepartment;
-            }
-
-            const data: any = {
+            const term = values.term.trim();
+            const department = values.department.trim();
+            const data = {
+                memberId: editingMember?.memberId,
                 term,
                 department,
-                position: values.position,
+                position: values.position.trim(),
                 userId: values.userId || null,
                 realName: values.realName || '',
                 schoolName: editingMember?.schoolName || null,
                 numberId: editingMember?.numberId || null,
                 avatarFileId: memberAvatarFileId || null,
                 introduction: values.introduction || '',
-                sortOrder: editingMember ? editingMember.sortOrder : 0
+                sortOrder: values.sortOrder
             };
 
-            if (editingMember) {
-                data.memberId = editingMember.memberId;
-                const res = await axios.post('/api/association-member/update', data);
-                if (res.data.code === 200) {
-                    message.success('修改成功');
-                    setIsMemberModalOpen(false);
-                    fetchMemberTermsAndList(term);
-                } else {
-                    message.error(res.data.msg || '修改失败');
-                }
+            setSavingMember(true);
+            const action = editingMember ? 'update' : 'add';
+            const res = await axios.post(`/api/association-member/${action}`, data);
+            if (res.data.code === 200) {
+                message.success(editingMember ? '修改成功' : '添加成功');
+                setIsMemberModalOpen(false);
+                setSelectedDeptFilter(department);
+                fetchMemberTermsAndList(term);
             } else {
-                const res = await axios.post('/api/association-member/add', data);
-                if (res.data.code === 200) {
-                    message.success('添加成功');
-                    setIsMemberModalOpen(false);
-                    fetchMemberTermsAndList(term);
-                } else {
-                    message.error(res.data.msg || '添加失败');
-                }
+                message.error(res.data.msg || '保存成员失败');
             }
-        } catch (e) {
-            console.error('保存成员表单校验失败', e);
+        } catch (error) {
+            if (axios.isAxiosError(error)) message.error(describeRequestError(error, '保存成员失败'));
+        } finally {
+            setSavingMember(false);
         }
     };
 
     const openBatchImportModal = () => {
-        setIsBatchCustomTerm(false);
-        batchImportForm.setFieldsValue({
-            term: selectedMemberTerm,
-            customTerm: ''
-        });
+        batchImportForm.setFieldsValue({ term: selectedMemberTerm });
         setBatchImportRows([]);
         setBatchImportPreview(null);
         setIsBatchImportModalOpen(true);
@@ -500,14 +480,7 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
     const handleBatchImportMembers = async () => {
         try {
             const values = await batchImportForm.validateFields();
-            let term = values.term;
-            if (term === 'custom') {
-                term = values.customTerm;
-                if (!term || !term.endsWith('学年')) {
-                    message.error('自定义学年必须以“学年”结尾，例如：2025-2026学年');
-                    return;
-                }
-            }
+            const term = values.term.trim();
             if (!batchImportRows.length) {
                 message.warning('请先上传填写好的 Excel 文件');
                 return;
@@ -537,27 +510,28 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
                     });
                 }
                 setIsBatchImportModalOpen(false);
-                setSelectedMemberTerm(term);
+                setSelectedDeptFilter(undefined);
                 fetchMemberTermsAndList(term);
             } else {
                 message.error(res.data.msg || '批量导入失败');
             }
-        } catch (e) {
-            console.error('批量导入失败', e);
+        } catch (error) {
+            if (axios.isAxiosError(error)) message.error(describeRequestError(error, '批量导入失败'));
         } finally {
             setBatchImporting(false);
         }
     };
 
     const selectMemberImportFile = async (file: File) => {
+        setBatchImportRows([]);
+        setBatchImportPreview(null);
         try {
-            const rows = await readExcelRows(file, MEMBER_IMPORT_HEADERS);
+            const rows = await readExcelRows(file, MEMBER_IMPORT_HEADERS, undefined, MEMBER_SORT_HEADER);
             if (!rows.length) {
                 message.warning('Excel 中没有待导入数据');
                 return false;
             }
             setBatchImportRows(rows);
-            setBatchImportPreview(null);
             message.success(`已读取 ${rows.length} 条数据，请上传校验`);
         } catch (error) {
             message.error(error instanceof Error ? error.message : 'Excel 读取失败');
@@ -593,7 +567,7 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
                         <Button icon={<UploadOutlined />} onClick={openBatchImportModal}>
                             批量导入
                         </Button>
-                        <Button type="primary" icon={<PlusOutlined />} onClick={openAddMemberModal}>
+                        <Button type="primary" icon={<PlusOutlined />} onClick={openAddMemberModal} disabled={loading}>
                             添加成员
                         </Button>
                     </Space>
@@ -607,23 +581,23 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
                             <span>当前查看学年：</span>
                             <Select
                                 value={selectedMemberTerm}
-                                onChange={handleMemberTermChange}
+                                onChange={fetchMemberTermsAndList}
                                 style={{ width: 160 }}
                                 options={memberTerms.map(t => ({ label: t, value: t }))}
+                                disabled={loading}
                             />
                         </div>
                         
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <span>部门筛选：</span>
-                            <Radio.Group 
-                                value={selectedDeptFilter} 
-                                onChange={e => setSelectedDeptFilter(e.target.value)}
-                                buttonStyle="solid"
-                            >
-                                {getFilterDepartments().map(d => (
-                                    <Radio.Button key={d} value={d}>{d}</Radio.Button>
-                                ))}
-                            </Radio.Group>
+                            <Select
+                                value={currentDeptFilter}
+                                onChange={setSelectedDeptFilter}
+                                style={{ minWidth: 160 }}
+                                options={filterDepartments}
+                                placeholder="该学年暂无部门"
+                                disabled={loading || filterDepartments.length === 0}
+                            />
                         </div>
                     </div>
                     
@@ -683,24 +657,27 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
                                 render: (text) => text || <span style={{color: '#ccc', fontStyle: 'italic'}}>暂无</span>
                             },
                             {
-                                title: '排序',
+                                title: '排序号',
                                 key: 'sort',
-                                width: 100,
+                                width: 136,
                                 render: (_, record, idx) => {
                                     const isFirst = idx === 0;
                                     const isLast = idx === filteredMemberList.length - 1;
                                     return (
                                         <Space>
+                                            <span>{record.sortOrder ?? 0}</span>
                                             <Button 
-                                                icon={<ArrowUpOutlined />} 
-                                                disabled={isFirst} 
-                                                onClick={() => handleSwap(record.memberId, filteredMemberList[idx - 1].memberId)} 
+                                                aria-label="上移"
+                                                icon={<ArrowUpOutlined />}
+                                                disabled={isFirst || loading}
+                                                onClick={() => handleSwap(record.memberId, filteredMemberList[idx - 1].memberId)}
                                                 size="small"
                                             />
                                             <Button 
-                                                icon={<ArrowDownOutlined />} 
-                                                disabled={isLast} 
-                                                onClick={() => handleSwap(record.memberId, filteredMemberList[idx + 1].memberId)} 
+                                                aria-label="下移"
+                                                icon={<ArrowDownOutlined />}
+                                                disabled={isLast || loading}
+                                                onClick={() => handleSwap(record.memberId, filteredMemberList[idx + 1].memberId)}
                                                 size="small"
                                             />
                                         </Space>
@@ -733,82 +710,58 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
                         title={editingMember ? '修改干部成员' : '添加干部成员'}
                         open={isMemberModalOpen}
                         onOk={handleSaveMember}
-                        onCancel={() => setIsMemberModalOpen(false)}
+                        onCancel={() => { if (!savingMember) setIsMemberModalOpen(false); }}
+                        confirmLoading={savingMember}
                         width={600}
-                        destroyOnClose
+                        forceRender
                     >
                         <Form form={memberForm} layout="vertical">
-                            <Form.Item label="学年届别" required>
-                                <Input.Group compact>
-                                    <Form.Item
-                                        name="term"
-                                        noStyle
-                                        rules={[{ required: true, message: '请选择学年' }]}
-                                    >
-                                        <Select 
-                                            style={{ width: '40%' }} 
-                                            onChange={(val) => setIsCustomTerm(val === 'custom')}
-                                        >
-                                            <Select.Option value="2025-2026学年">2025-2026学年</Select.Option>
-                                            <Select.Option value="2024-2025学年">2024-2025学年</Select.Option>
-                                            <Select.Option value="2023-2024学年">2023-2024学年</Select.Option>
-                                            <Select.Option value="custom">自定义输入</Select.Option>
-                                        </Select>
-                                    </Form.Item>
-                                    {isCustomTerm && (
-                                        <Form.Item
-                                            name="customTerm"
-                                            noStyle
-                                            rules={[{ required: true, message: '请输入自定义学年（如 2025-2026学年）' }]}
-                                        >
-                                            <Input style={{ width: '60%' }} placeholder="格式如：2025-2026学年" />
-                                        </Form.Item>
-                                    )}
-                                </Input.Group>
+                            <Form.Item label="学年届别" name="term" rules={memberTermRules}>
+                                <AutoComplete
+                                    options={termOptions}
+                                    showSearch={{ filterOption: filterNameOption }}
+                                    placeholder="选择学年，或输入如 2026-2027学年"
+                                    allowClear
+                                />
                             </Form.Item>
 
-                            <Form.Item label="所属部门" required>
-                                <Input.Group compact>
-                                    <Form.Item
-                                        name="department"
-                                        noStyle
-                                        rules={[{ required: true, message: '请选择部门' }]}
-                                    >
-                                        <Select 
-                                            style={{ width: '40%' }} 
-                                            onChange={handleFormDeptChange}
-                                        >
-                                            <Select.Option value="理事团">理事团</Select.Option>
-                                            <Select.Option value="办公室">办公室</Select.Option>
-                                            <Select.Option value="宣传部">宣传部</Select.Option>
-                                            <Select.Option value="组织部">组织部</Select.Option>
-                                            <Select.Option value="技术部">技术部</Select.Option>
-                                            <Select.Option value="监察部">监察部</Select.Option>
-                                            <Select.Option value="custom">自定义新部门</Select.Option>
-                                        </Select>
-                                    </Form.Item>
-                                    {isCustomDept && (
-                                        <Form.Item
-                                            name="customDepartment"
-                                            noStyle
-                                            rules={[{ required: true, message: '请输入部门名称' }]}
-                                        >
-                                            <Input style={{ width: '60%' }} placeholder="输入新部门名称" />
-                                        </Form.Item>
-                                    )}
-                                </Input.Group>
-                            </Form.Item>
-
-                            <Form.Item 
-                                label="担当职位" 
-                                name="position"
-                                rules={[{ required: true, message: '请选择或输入职位' }]}
+                            <Form.Item
+                                label="所属部门"
+                                name="department"
+                                rules={[{ required: true, whitespace: true, message: '请输入部门名称' }]}
+                                extra="同一学年内，同名部门自动归为一组。"
                             >
-                                <Select showSearch placeholder="选择或手动输入职位">
-                                    {deptPositions.map(p => (
-                                        <Select.Option key={p} value={p}>{p}</Select.Option>
-                                    ))}
-                                </Select>
+                                <AutoComplete
+                                    options={departmentOptions}
+                                    showSearch={{ filterOption: filterNameOption }}
+                                    placeholder="选择已有部门，或输入新部门名称"
+                                    allowClear
+                                />
+                            </Form.Item>
+
+                            <Form.Item
+                                label="担任职位"
+                                name="position"
+                                rules={[{ required: true, whitespace: true, message: '请输入职位名称' }]}
+                            >
+                                <AutoComplete
+                                    options={positionOptions}
+                                    showSearch={{ filterOption: filterNameOption }}
+                                    placeholder="选择已有职位，或输入新职位名称"
+                                    allowClear
+                                />
+                            </Form.Item>
+
+                            <Form.Item
+                                label="排序号"
+                                name="sortOrder"
+                                extra="同一部门内，数字越小越靠前。"
+                                rules={[
+                                    { required: true, message: '请输入排序号' },
+                                    { type: 'integer', min: MIN_MEMBER_SORT, max: MAX_MEMBER_SORT, message: '请输入有效的整数排序号' }
+                                ]}
+                            >
+                                <InputNumber min={MIN_MEMBER_SORT} max={MAX_MEMBER_SORT} step={1} style={{ width: '100%' }} />
                             </Form.Item>
 
                             <Form.Item label="绑定站内已注册用户（可选）" name="userId">
@@ -868,48 +821,30 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
                         title="批量导入协会干部"
                         open={isBatchImportModalOpen}
                         onOk={handleBatchImportMembers}
-                        onCancel={closeBatchImport}
+                        onCancel={() => { if (!batchImporting) closeBatchImport(); }}
                         okText={batchImportPreview ? '确认导入可用数据' : '上传并校验'}
                         confirmLoading={batchImporting}
                         width={760}
-                        destroyOnClose
+                        forceRender
                     >
-                        <Form form={batchImportForm} layout="vertical">
-                            <Form.Item label="导入学年" required>
-                                <Input.Group compact>
-                                    <Form.Item
-                                        name="term"
-                                        noStyle
-                                        rules={[{ required: true, message: '请选择导入学年' }]}
-                                    >
-                                        <Select
-                                            showSearch
-                                            style={{ width: isBatchCustomTerm ? '42%' : '100%' }}
-                                            placeholder="选择学年"
-                                            onChange={(value) => setIsBatchCustomTerm(value === 'custom')}
-                                            options={[
-                                                ...Array.from(new Set([...memberTerms, selectedMemberTerm, '2025-2026学年', '2024-2025学年', '2023-2024学年']))
-                                                    .filter(Boolean)
-                                                    .map(t => ({ label: t, value: t })),
-                                                { label: '新增学年', value: 'custom' }
-                                            ]}
-                                        />
-                                    </Form.Item>
-                                    {isBatchCustomTerm && (
-                                        <Form.Item
-                                            name="customTerm"
-                                            noStyle
-                                            rules={[{ required: true, message: '请输入自定义学年' }]}
-                                        >
-                                            <Input style={{ width: '58%' }} placeholder="例如：2026-2027学年" />
-                                        </Form.Item>
-                                    )}
-                                </Input.Group>
+                        <Form form={batchImportForm} layout="vertical" onValuesChange={() => setBatchImportPreview(null)}>
+                            <Form.Item label="导入学年" name="term" rules={memberTermRules}>
+                                <AutoComplete
+                                    options={termOptions}
+                                    showSearch={{ filterOption: filterNameOption }}
+                                    placeholder="选择学年，或输入如 2026-2027学年"
+                                    disabled={batchImporting}
+                                    allowClear
+                                />
                             </Form.Item>
-                            <Form.Item label="导入文件" extra="每行 5 列：部门、职位、姓名、学校、学号。学校须填写实名认证中的学校（大学）全称；学校+学号匹配不到账号时会作为无账号成员添加。">
+                            <Form.Item label="导入文件" extra="前 5 列依次填写部门、职位、姓名、学校、学号，第 6 列可选填整数排序号。留空时，原成员保留排序，新成员排在本部门末尾。学校须填写实名认证所用的大学全称。">
                                 <Space wrap>
-                                    <Button icon={<DownloadOutlined />} onClick={() => downloadExcelTemplate({ fileName: '协会干部导入模板.xlsx', headers: MEMBER_IMPORT_HEADERS, examples: [['技术部', '副部长', '示例同学', '示例大学', '20260001']] })}>下载 Excel 模板</Button>
-                                    <Upload accept=".xlsx,.xls" maxCount={1} beforeUpload={(file) => selectMemberImportFile(file as File)} onRemove={() => { setBatchImportRows([]); setBatchImportPreview(null); }}>
+                                    <Button icon={<DownloadOutlined />} onClick={() => downloadExcelTemplate({
+                                        fileName: '协会干部导入模板.xlsx',
+                                        headers: [...MEMBER_IMPORT_HEADERS, MEMBER_SORT_HEADER],
+                                        examples: [['技术部', '副部长', '示例同学', '示例大学', '20260001', 10]],
+                                    })}>下载 Excel 模板</Button>
+                                    <Upload accept=".xlsx,.xls" maxCount={1} beforeUpload={selectMemberImportFile} disabled={batchImporting} onRemove={() => { setBatchImportRows([]); setBatchImportPreview(null); }}>
                                         <Button icon={<UploadOutlined />}>选择填写好的 Excel</Button>
                                     </Upload>
                                 </Space>

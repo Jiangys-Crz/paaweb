@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Card, Col, Divider, Form, Input, Radio, Result, Row, Select, Steps, Tag, Typography, Upload, message } from 'antd';
+import { Alert, Button, Card, Col, Divider, Form, Input, Radio, Result, Row, Select, Steps, Tag, Typography, Upload, message } from 'antd';
 import { IdcardOutlined, LockOutlined, MailOutlined, MobileOutlined, RocketOutlined, SafetyCertificateOutlined, SolutionOutlined, UploadOutlined, UserOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import { md5 } from 'js-md5';
@@ -10,6 +10,8 @@ import SiteHeader from '../components/SiteHeader';
 import { describeValidationFailure } from './validationFeedback';
 import { describeRequestError } from '../../utils/errorMessage';
 import SliderCaptcha from '../components/SliderCaptcha';
+import { IDENTITY_PROOF_AI_NOTICE, IDENTITY_PROOF_GUIDANCE, useIdentityReview } from '@/hooks/useIdentityReview';
+import { refreshAuth } from '@/utils/auth';
 
 const { Title, Paragraph, Text } = Typography;
 
@@ -60,6 +62,8 @@ const RegisterPage = () => {
   const [captchaOpen, setCaptchaOpen] = useState(false);
   const [captchaAction, setCaptchaAction] = useState<'sendCode' | 'register' | null>(null);
   const [identityType, setIdentityType] = useState('');
+  const { review, markSubmitted } = useIdentityReview(current === 2 && registeredUserId !== null);
+  const canUploadProof = review?.status !== 'approved' && review?.status !== 'pending';
 
   useEffect(() => {
     document.title = "注册";
@@ -229,6 +233,7 @@ const RegisterPage = () => {
         message.success('注册成功');
         setRegisteredUserId(res.data.data.userId);
         setCurrent(2);
+        void refreshAuth();
       } else {
         message.error(res.data.msg);
       }
@@ -267,9 +272,9 @@ const RegisterPage = () => {
 
   const uploadProps = {
     accept: 'image/png,image/jpeg',
-    disabled: authLoading,
+    disabled: authLoading || !canUploadProof,
     beforeUpload: async (file: File) => {
-      if (authLoading || !registeredUserId) return false;
+      if (authLoading || !registeredUserId || !canUploadProof) return Upload.LIST_IGNORE;
       setAuthLoading(true);
       try {
         const data = new FormData();
@@ -278,15 +283,14 @@ const RegisterPage = () => {
         const upload = await axios.post<{ code: number; data?: string | number; msg?: string }>('/api/file/upload', data, { timeout: 60000 });
         if (upload.data.code !== 200 || !upload.data.data) {
           message.error(upload.data.msg || '认证照片上传失败，请重新上传');
-          return false;
+          return Upload.LIST_IGNORE;
         }
         const res = await axios.post<{ code: number; msg?: string }>('/api/user/submit-auth', null, {
           params: { fileId: upload.data.data },
           timeout: 15000
         });
         if (res.data.code === 200) {
-          message.success('认证提交成功，请等待审核');
-          router.push('/login');
+          markSubmitted();
         } else {
           message.error(res.data.msg || '认证提交失败，请稍后重试');
         }
@@ -295,7 +299,7 @@ const RegisterPage = () => {
       } finally {
         setAuthLoading(false);
       }
-      return false;
+      return Upload.LIST_IGNORE;
     }
   };
 
@@ -443,14 +447,30 @@ const RegisterPage = () => {
             </div>
 
             <div className={current === 2 ? 'step-panel is-active' : 'step-panel'}>
-              <Result status="success" title="账号注册成功" subTitle="请上传学生证首页和第二页照片或朝阳卡照片完成认证。" />
-              <div className="upload-zone">
-                {authLoading && <Text type="secondary">正在上传并提交认证，请稍候…</Text>}
-                <Upload {...uploadProps} listType="picture-card" maxCount={1}>
-                  <div><UploadOutlined /><div>上传证件</div></div>
-                </Upload>
-              </div>
-              <Button type="link" onClick={() => router.push('/login')}>暂时跳过</Button>
+              <Result
+                status="success"
+                title={review?.status === 'approved' ? '身份认证已通过' : '账号注册成功'}
+                subTitle={canUploadProof && review?.status !== 'rejected' ? `${IDENTITY_PROOF_GUIDANCE}。` : undefined}
+              />
+              {review?.status === 'pending' && <Alert type="info" showIcon title="认证材料审核中" />}
+              {review?.status === 'rejected' && (
+                <Alert type="error" showIcon title="身份认证未通过" description={review.reason || IDENTITY_PROOF_GUIDANCE} />
+              )}
+              {canUploadProof && (
+                <>
+                  <Paragraph type="secondary" style={{ textAlign: 'center', marginTop: 16 }}>{IDENTITY_PROOF_AI_NOTICE}</Paragraph>
+                  <div className="upload-zone" aria-busy={authLoading}>
+                    <Upload {...uploadProps} listType="picture-card" showUploadList={false} maxCount={1}>
+                      <div><UploadOutlined /><div>{authLoading ? '正在提交…' : '上传认证材料'}</div></div>
+                    </Upload>
+                  </div>
+                </>
+              )}
+              {review?.status === 'approved'
+                ? <Button type="primary" onClick={() => router.push('/')}>前往首页</Button>
+                : <Button type="link" disabled={authLoading} onClick={() => router.push(`/profile/${registeredUserId}`)}>
+                  {review?.status === 'pending' ? '稍后查看结果' : '前往个人主页'}
+                </Button>}
             </div>
           </Form>
         </Card>

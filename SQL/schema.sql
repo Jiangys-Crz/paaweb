@@ -69,7 +69,7 @@ CREATE TABLE public.audit_records (
     file_id integer,
     status character varying(50) NOT NULL,
     comments text NOT NULL,
-    user_id integer NOT NULL,
+    user_id integer,
     applicant_id bigint,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
 );
@@ -313,7 +313,10 @@ CREATE TABLE public.event_problem (
     time_limit integer,
     memory_limit integer,
     display_id character varying(10),
-    board_id bigint NOT NULL
+    board_id bigint NOT NULL,
+    source_problem_id character varying(200),
+    active boolean NOT NULL DEFAULT true,
+    source_color character varying(7) CHECK (source_color ~ '^#[0-9A-Fa-f]{6}$')
 );
 
 CREATE SEQUENCE public.event_problem_relation_id_seq
@@ -357,6 +360,8 @@ CREATE TABLE public.external_app (
     status integer DEFAULT 1,
     external_login_enabled boolean DEFAULT false NOT NULL,
     external_board_enabled boolean DEFAULT false NOT NULL,
+    cp_tracker_read_enabled boolean DEFAULT false NOT NULL,
+    certificate_read_enabled boolean DEFAULT false NOT NULL,
     create_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -832,11 +837,16 @@ CREATE TABLE public.submit_record (
     code_length integer,
     submit_time timestamp without time zone NOT NULL,
     result character varying(20) NOT NULL,
-    score integer DEFAULT 0,
+    score numeric DEFAULT 0,
+    raw_score numeric,
+    raw_max_score numeric,
     time_usage integer,
     memory_usage integer,
     rid character varying(200),
-    board_id bigint NOT NULL
+    board_id bigint NOT NULL,
+    problem_relation_id bigint,
+    external_participant_id bigint,
+    external_member_id bigint
 );
 
 CREATE SEQUENCE public.submit_record_submit_record_id_seq
@@ -1024,6 +1034,10 @@ CREATE TABLE public.users (
     id_photo_updated_at timestamp without time zone,
     register_time timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     student_card_file_id bigint,
+    identity_submitted_at timestamp without time zone,
+    identity_review_available_at timestamp without time zone,
+    identity_review_token character varying(36),
+    identity_review_attempts smallint DEFAULT 0 NOT NULL,
     is_enrolled_stu smallint,
     user_account character varying(20) NOT NULL,
     background_file_id bigint,
@@ -1722,17 +1736,6 @@ ALTER TABLE ONLY public.user_account_legacy_alias
 ALTER TABLE public.external_board ADD COLUMN IF NOT EXISTS resolver_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.external_board ADD COLUMN IF NOT EXISTS resolver_password_hash TEXT;
 
--- migration_external_board_photos.sql
-BEGIN;
-CREATE TABLE IF NOT EXISTS public.external_board_photo (
-    board_id BIGINT NOT NULL REFERENCES public.external_board(board_id) ON DELETE CASCADE,
-    participant_id BIGINT NOT NULL CHECK (participant_id >= 0),
-    photo_key VARCHAR(36) NOT NULL UNIQUE,
-    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (board_id, participant_id)
-);
-COMMIT;
-
 -- migration_organization_logos.sql
 -- Organization logos and per-board display mode. Run before deploying the backend.
 ALTER TABLE public.school ADD COLUMN IF NOT EXISTS logo_file_id BIGINT REFERENCES public.file_system(file_id) ON DELETE SET NULL;
@@ -1746,3 +1749,142 @@ ALTER TABLE public.external_board ADD COLUMN IF NOT EXISTS resolver_speed DOUBLE
 -- migration_resolver_settings.sql
 -- Awards and display preferences for the official resolver, isolated per external board.
 ALTER TABLE public.external_board ADD COLUMN IF NOT EXISTS resolver_settings TEXT;
+
+-- External API permissions, identity review and board indexes.
+COMMENT ON COLUMN public.external_app.cp_tracker_read_enabled IS '是否允许读取 CP Tracker 数据';
+COMMENT ON COLUMN public.external_app.certificate_read_enabled IS '是否允许调用外部证书信息查询接口（按学校+学号查询、预览和下载证书）';
+
+CREATE INDEX idx_users_identity_review_available ON public.users(identity_review_available_at, user_id)
+    WHERE account_status = 'pending' AND role = 'student' AND identity_review_available_at IS NOT NULL;
+CREATE UNIQUE INDEX idx_board_problem_source
+    ON public.event_problem(board_id, source_problem_id) WHERE source_problem_id IS NOT NULL;
+CREATE INDEX idx_board_submission_problem ON public.submit_record(board_id, problem_relation_id);
+
+-- External board reactions and balloon delivery.
+CREATE TABLE public.external_board_reaction (
+    submission_id BIGINT PRIMARY KEY REFERENCES public.submit_record(submit_record_id) ON DELETE CASCADE,
+    object_id UUID NOT NULL
+);
+
+CREATE TABLE public.external_board_balloon_runner (
+    runner_id BIGSERIAL PRIMARY KEY,
+    board_id BIGINT NOT NULL REFERENCES public.external_board(board_id) ON DELETE CASCADE,
+    username VARCHAR(64) NOT NULL,
+    display_name VARCHAR(100) NOT NULL,
+    password_hash VARCHAR(60) NOT NULL,
+    deleted_at TIMESTAMPTZ,
+    UNIQUE (board_id, runner_id)
+);
+CREATE UNIQUE INDEX uq_balloon_runner_active_username
+    ON public.external_board_balloon_runner(board_id, username) WHERE deleted_at IS NULL;
+
+CREATE TABLE public.external_board_balloon_session (
+    token_hash CHAR(64) PRIMARY KEY,
+    board_id BIGINT NOT NULL,
+    runner_id BIGINT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    FOREIGN KEY (board_id, runner_id) REFERENCES public.external_board_balloon_runner(board_id, runner_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_balloon_session_runner ON public.external_board_balloon_session(board_id, runner_id);
+
+CREATE TABLE public.external_board_balloon_color (
+    board_id BIGINT NOT NULL REFERENCES public.external_board(board_id) ON DELETE CASCADE,
+    problem_relation_id BIGINT NOT NULL,
+    color VARCHAR(7) NOT NULL CHECK (color ~ '^#[0-9a-fA-F]{6}$'),
+    PRIMARY KEY (board_id, problem_relation_id)
+);
+
+CREATE TABLE public.external_board_balloon_delivery (
+    board_id BIGINT NOT NULL,
+    participant_id BIGINT NOT NULL,
+    problem_relation_id BIGINT NOT NULL,
+    submission_id BIGINT NOT NULL REFERENCES public.submit_record(submit_record_id) ON DELETE CASCADE,
+    runner_id BIGINT NOT NULL,
+    assigned_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TIMESTAMPTZ,
+    PRIMARY KEY (board_id, participant_id, problem_relation_id),
+    UNIQUE (board_id, submission_id),
+    FOREIGN KEY (board_id, runner_id) REFERENCES public.external_board_balloon_runner(board_id, runner_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_balloon_delivery_runner ON public.external_board_balloon_delivery(board_id, runner_id);
+
+-- External board award groups and imported rosters.
+ALTER TABLE public.external_board ADD COLUMN IF NOT EXISTS overall_group_name VARCHAR(100) NOT NULL DEFAULT '总榜';
+
+CREATE TABLE public.external_board_award_group (
+    group_id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    board_id BIGINT NOT NULL REFERENCES public.external_board(board_id) ON DELETE CASCADE,
+    name VARCHAR(100) NOT NULL,
+    gold INTEGER NOT NULL CHECK (gold BETWEEN 0 AND 100000),
+    silver INTEGER NOT NULL CHECK (silver BETWEEN 0 AND 100000),
+    bronze INTEGER NOT NULL CHECK (bronze BETWEEN 0 AND 100000),
+    show_medals BOOLEAN NOT NULL DEFAULT TRUE,
+    show_podium BOOLEAN NOT NULL DEFAULT FALSE,
+    best_female_team BOOLEAN NOT NULL DEFAULT FALSE,
+    first_to_solve BOOLEAN NOT NULL DEFAULT FALSE,
+    solved_count BOOLEAN NOT NULL DEFAULT FALSE,
+    custom_awards BOOLEAN NOT NULL DEFAULT FALSE,
+    UNIQUE (board_id, name)
+);
+
+-- Participant IDs use the corresponding team/individual rank row IDs. External imports use negative IDs.
+CREATE TABLE public.external_board_award_group_member (
+    group_id BIGINT NOT NULL REFERENCES public.external_board_award_group(group_id) ON DELETE CASCADE,
+    participant_id BIGINT NOT NULL,
+    is_ranking BOOLEAN NOT NULL DEFAULT TRUE,
+    PRIMARY KEY (group_id, participant_id)
+);
+
+-- Board-only participants and members. No rows are added to the event signup tables.
+CREATE TABLE public.external_board_participant (
+    participant_id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY CHECK (participant_id > 0),
+    board_id BIGINT NOT NULL REFERENCES public.external_board(board_id) ON DELETE CASCADE,
+    name VARCHAR(200) NOT NULL,
+    organization VARCHAR(200) NOT NULL,
+    participant_type VARCHAR(100) NOT NULL DEFAULT 'official',
+    ranked BOOLEAN NOT NULL DEFAULT TRUE,
+    advisor VARCHAR(255),
+    is_girl BOOLEAN NOT NULL DEFAULT FALSE,
+    is_star BOOLEAN NOT NULL DEFAULT FALSE,
+    UNIQUE (board_id, participant_id)
+);
+
+CREATE TABLE public.external_board_participant_member (
+    member_id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY CHECK (member_id > 0),
+    participant_id BIGINT NOT NULL REFERENCES public.external_board_participant(participant_id) ON DELETE CASCADE,
+    contest_account VARCHAR(200) NOT NULL,
+    number_id VARCHAR(100) NOT NULL,
+    name VARCHAR(200) NOT NULL,
+    position INTEGER NOT NULL CHECK (position > 0),
+    UNIQUE (participant_id, position),
+    UNIQUE (participant_id, member_id),
+    UNIQUE (participant_id, number_id, name)
+);
+
+COMMENT ON COLUMN public.external_board_participant.advisor
+    IS '外榜导入名单中的指导老师；团队名单同一队伍各成员应填写一致';
+
+ALTER TABLE public.submit_record
+    ADD CONSTRAINT fk_submit_board_participant FOREIGN KEY (board_id, external_participant_id)
+        REFERENCES public.external_board_participant(board_id, participant_id) ON DELETE CASCADE,
+    ADD CONSTRAINT fk_submit_board_member FOREIGN KEY (external_participant_id, external_member_id)
+        REFERENCES public.external_board_participant_member(participant_id, member_id) ON UPDATE CASCADE ON DELETE CASCADE,
+    ADD CONSTRAINT ck_submit_external_identity CHECK (
+        (external_participant_id IS NULL AND external_member_id IS NULL)
+        OR (external_participant_id IS NOT NULL AND board_id IS NOT NULL AND user_id IS NULL AND signup_team_id IS NULL));
+CREATE INDEX idx_submit_board_participant ON public.submit_record(board_id, external_participant_id)
+    WHERE external_participant_id IS NOT NULL;
+
+-- Positive photo IDs refer to system participants, zero is the cover and negative IDs refer to imported participants.
+CREATE TABLE public.external_board_photo (
+    board_id BIGINT NOT NULL REFERENCES public.external_board(board_id) ON DELETE CASCADE,
+    participant_id BIGINT NOT NULL,
+    photo_key VARCHAR(36) NOT NULL UNIQUE,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    external_participant_id BIGINT GENERATED ALWAYS AS (
+        CASE WHEN participant_id < 0 THEN -participant_id END
+    ) STORED,
+    PRIMARY KEY (board_id, participant_id),
+    CONSTRAINT fk_board_photo_roster_participant FOREIGN KEY (board_id, external_participant_id)
+        REFERENCES public.external_board_participant(board_id, participant_id) ON DELETE CASCADE
+);

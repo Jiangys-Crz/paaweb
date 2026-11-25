@@ -61,6 +61,14 @@ try {
   assert.equal(fakeWindow.fire('wheel').defaultPrevented, false);
   assert.equal(fakeWindow.fire('keydown', key('f')).defaultPrevented, false);
 
+  const mobileActions = [];
+  const stopMobile = api.installResolverInput(action => mobileActions.push(action), { focus() {} }, () => false, () => 1, true);
+  for (const type of ['click', 'mousedown', 'touchmove', 'wheel']) assert.equal(fakeWindow.fire(type).defaultPrevented, false, type);
+  assert.deepEqual(mobileActions, [], 'Reading and scrolling the phone screen must not advance the resolver.');
+  fakeWindow.fire('keydown', key('f'));
+  assert.deepEqual(mobileActions, ['forward']);
+  stopMobile();
+
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   let busy = true;
   let forwards = 0;

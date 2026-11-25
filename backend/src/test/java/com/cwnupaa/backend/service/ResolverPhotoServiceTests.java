@@ -25,6 +25,7 @@ import java.time.temporal.ChronoUnit;
 import java.sql.ResultSet;
 import java.util.*;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.*;
@@ -177,6 +178,106 @@ class ResolverPhotoServiceTests {
         verify(transaction).rollback(any());
     }
 
+    @Test void captureReplacesBothFilesOnAClosedBoardAfterCommit() throws Exception {
+        ExternalBoard board = boards.selectById(1L);
+        board.setExternalOpen(false);
+        when(boards.lockById(1L)).thenReturn(board);
+        when(teams.exists(any())).thenReturn(true);
+        String oldKey = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
+        Path folder = Files.createDirectories(temp.resolve("resolver-photos"));
+        Path old = Files.writeString(folder.resolve(oldKey + ".png"), "old");
+        Path thumbnail = Files.writeString(folder.resolve(oldKey + "-thumb.png"), "old thumbnail");
+        when(jdbc.queryForList(anyString(), eq(String.class), eq(1L), eq(11L))).thenReturn(List.of(oldKey));
+        when(jdbc.queryForObject(anyString(), eq(Long.class), eq(1L), anyString())).thenReturn(1L);
+        doAnswer(call -> {
+            assertThat(old).exists();
+            assertThat(thumbnail).exists();
+            return null;
+        }).when(transaction).commit(any());
+        var input = new MockMultipartFile("file", "capture.png", "image/png", image());
+        String url = service.saveCapture(1L, 11L, input);
+        assertThat(old).doesNotExist();
+        assertThat(thumbnail).doesNotExist();
+        String newKey = url.substring(url.lastIndexOf('/') + 1);
+        verify(jdbc).update(anyString(), eq(1L), eq(11L), eq(newKey));
+        assertThat(service.captureThumbnail(1L, newKey)).exists();
+        assertThat(folder.resolve(newKey + ".png")).exists();
+    }
+
+    @Test void captureRequiresApprovedPersonalSignupAndKeepsOldPhotoOnFailure() throws Exception {
+        Event event = events.selectById(2L);
+        event.setIsTeam(0);
+        ExternalBoard board = boards.selectById(1L);
+        when(boards.lockById(1L)).thenReturn(board);
+        String oldKey = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
+        Path folder = Files.createDirectories(temp.resolve("resolver-photos"));
+        Path old = Files.writeString(folder.resolve(oldKey + ".png"), "old");
+        var input = new MockMultipartFile("file", "capture.png", "image/png", image());
+        assertThatThrownBy(() -> service.saveCapture(1L, 11L, input))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(jdbc, never()).update(anyString(), any(), any(), any());
+        when(people.exists(any())).thenReturn(true);
+        when(jdbc.queryForList(anyString(), eq(String.class), eq(1L), eq(11L))).thenReturn(List.of(oldKey));
+        when(jdbc.update(anyString(), eq(1L), eq(11L), anyString())).thenThrow(new IllegalStateException());
+        assertThatThrownBy(() -> service.saveCapture(1L, 11L, input)).isInstanceOf(IllegalStateException.class);
+        assertThat(old).exists();
+        try (var files = Files.list(folder)) { assertThat(files.toList()).containsExactly(old); }
+    }
+
+    @Test void importedCaptureIsBoardScopedAndThePhotoSurvivesZipRoundTrip() throws Exception {
+        var importedBoard = boards.selectById(1L);
+        when(boards.lockById(1L)).thenReturn(importedBoard);
+        var otherBoard = new ExternalBoard(); otherBoard.setBoardId(2L); otherBoard.setEventId(2L);
+        when(boards.selectById(2L)).thenReturn(otherBoard);
+        when(boards.lockById(2L)).thenReturn(otherBoard);
+        when(jdbc.queryForObject(contains("FROM external_board_participant"), eq(Boolean.class), eq(1L), eq(51L))).thenReturn(true);
+        stubImportedAccount("guest-team", 51L);
+
+        var input = new MockMultipartFile("file", "capture.png", "image/png", image());
+        assertThatThrownBy(() -> service.saveCapture(2L, -51L, input)).isInstanceOfSatisfying(ResponseStatusException.class,
+                e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+        for (long invalidId : List.of(0L, Long.MIN_VALUE)) {
+            assertThatThrownBy(() -> service.saveCapture(1L, invalidId, input)).isInstanceOfSatisfying(ResponseStatusException.class,
+                    e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+        }
+        verify(jdbc, never()).update(anyString(), any(), any(), any());
+
+        String url = service.saveCapture(1L, -51L, input);
+        String key = url.substring(url.lastIndexOf('/') + 1);
+        verify(jdbc).update(anyString(), eq(1L), eq(-51L), eq(key));
+        exportFiles.put(-51L, key);
+        stubParticipantPhotos();
+        when(jdbc.queryForObject(contains("participant_id <> 0"), eq(Long.class), eq(1L))).thenReturn(1L);
+        when(jdbc.queryForObject(contains("AND photo_key=?"), eq(Long.class), eq(1L), eq(key))).thenReturn(1L);
+        assertThat(service.captureThumbnail(1L, key)).exists();
+        assertThat(service.captureThumbnails(1L)).containsExactlyEntriesOf(Map.of(-51L, url));
+        assertThat(service.status(1L)).containsEntry("photoCount", 1L).containsEntry("hasCover", false);
+
+        var guest = new RankItemVO(); guest.setItemId(-51L);
+        var board = new BoardVO(); board.setRows(List.of(guest));
+        service.attach(1L, board);
+        assertThat(guest.getHasTeamPhoto()).isTrue();
+        assertThat(guest.getPhoto()).isEqualTo("/api/leaderboard/1/resolver/photos/" + key);
+
+        var output = new ByteArrayOutputStream();
+        service.exportPhotos(1L, output);
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(output.toByteArray()))) {
+            assertThat(zip.getNextEntry().getName()).isEqualTo("guest-team.png");
+            assertThat(ImageIO.read(new ByteArrayInputStream(zip.readAllBytes())).getWidth()).isPositive();
+            assertThat(zip.getNextEntry()).isNull();
+        }
+        assertThat(service.upload(1L, new MockMultipartFile("file", "export.zip", "application/zip", output.toByteArray()), false))
+                .containsEntry("imported", 1).containsEntry("unmatched", List.of());
+        verify(jdbc, times(2)).update(anyString(), eq(1L), eq(-51L), anyString());
+    }
+
+    @Test void zipRejectsAnAccountSharedByRegisteredAndImportedParticipants() throws Exception {
+        stubImportedAccount("Team01", 51L);
+        assertBadRequest(() -> service.upload(1L, zip(Map.of("Team01.png", image())), false));
+        verify(jdbc, never()).update(anyString(), any(), any(), any());
+    }
+
     @Test void publicPhotoReadsRequireOpenBoardAndAStoredMatchingKey() throws Exception {
         String key = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
         Files.createDirectories(temp.resolve("resolver-photos"));
@@ -189,6 +290,93 @@ class ResolverPhotoServiceTests {
         ExternalBoard board = boards.selectById(1L); board.setExternalOpen(false);
         assertThatThrownBy(() -> service.photo(1L, key, false)).isInstanceOfSatisfying(ResponseStatusException.class,
                 e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    @Test void exportsFullTeamPhotosByCompetitionAccountAndImportsThemAgain() throws Exception {
+        boards.selectById(1L).setExternalOpen(false);
+        SignupTeam approved = new SignupTeam();
+        approved.setSignupId(11L);
+        approved.setContestAccount("Team01");
+        SignupTeam noAccount = new SignupTeam();
+        noAccount.setSignupId(12L);
+        when(teams.selectList(any())).thenReturn(List.of(approved, noAccount));
+        SignupTeamDetail alias = new SignupTeamDetail();
+        alias.setSignupTeamId(11L);
+        alias.setContestAccount("alias");
+        SignupTeamDetail member = new SignupTeamDetail();
+        member.setSignupTeamId(12L);
+        member.setContestAccount("选手12");
+        when(details.selectList(any())).thenReturn(List.of(alias, member));
+        byte[] png = image();
+        var jpeg = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(5, 5, BufferedImage.TYPE_INT_RGB), "jpg", jpeg);
+        exportFile(11L, ".png", png);
+        exportFile(12L, ".jpg", jpeg.toByteArray());
+        var output = new ByteArrayOutputStream();
+        service.exportPhotos(1L, output);
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(output.toByteArray()))) {
+            assertThat(zip.getNextEntry().getName()).isEqualTo("Team01.png");
+            assertThat(zip.readAllBytes()).isEqualTo(png);
+            assertThat(zip.getNextEntry().getName()).isEqualTo("选手12.jpg");
+            assertThat(zip.readAllBytes()).isEqualTo(jpeg.toByteArray());
+            assertThat(zip.getNextEntry()).isNull();
+        }
+        assertThat(service.upload(1L, new MockMultipartFile("file", "export.zip", "application/zip", output.toByteArray()), false))
+                .containsEntry("imported", 2).containsEntry("unmatched", List.of());
+    }
+
+    @Test void exportsPersonalPhotosByCompetitionAccountAndRejectsUnsafeNamesBeforeWriting() throws Exception {
+        events.selectById(2L).setIsTeam(0);
+        SignupPersonal person = new SignupPersonal();
+        person.setUserId(13L);
+        person.setContestAccount("../runner");
+        when(people.selectList(any())).thenReturn(List.of(person));
+        exportFile(13L, ".png", image());
+        var output = new ByteArrayOutputStream();
+        assertThatThrownBy(() -> service.exportPhotos(1L, output)).isInstanceOfSatisfying(ResponseStatusException.class,
+                error -> assertThat(error.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(output.size()).isZero();
+        person.setContestAccount("runner");
+        service.exportPhotos(1L, output);
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(output.toByteArray()))) {
+            assertThat(zip.getNextEntry().getName()).isEqualTo("runner.png");
+            assertThat(zip.getNextEntry()).isNull();
+        }
+    }
+
+    private final Map<Long, String> exportFiles = new LinkedHashMap<>();
+
+    private void exportFile(long id, String extension, byte[] bytes) throws Exception {
+        String key = UUID.randomUUID().toString();
+        Path folder = Files.createDirectories(temp.resolve("resolver-photos"));
+        Files.write(folder.resolve(key + extension), bytes);
+        Files.writeString(folder.resolve(key + "-thumb" + extension), "thumbnail");
+        exportFiles.put(id, key);
+        stubParticipantPhotos();
+    }
+
+    private void stubParticipantPhotos() throws Exception {
+        doAnswer(call -> {
+            RowCallbackHandler callback = call.getArgument(1);
+            for (var entry : exportFiles.entrySet()) {
+                ResultSet row = mock(ResultSet.class);
+                when(row.getLong(1)).thenReturn(entry.getKey());
+                when(row.getString(2)).thenReturn(entry.getValue());
+                callback.processRow(row);
+            }
+            return null;
+        }).when(jdbc).query(contains("participant_id <> 0"), any(RowCallbackHandler.class), eq(1L));
+    }
+
+    private void stubImportedAccount(String name, long id) throws Exception {
+        doAnswer(call -> {
+            RowCallbackHandler callback = call.getArgument(1);
+            ResultSet row = mock(ResultSet.class);
+            when(row.getString(1)).thenReturn(name);
+            when(row.getLong(2)).thenReturn(id);
+            callback.processRow(row);
+            return null;
+        }).when(jdbc).query(contains("JOIN external_board_participant_member"), any(RowCallbackHandler.class), eq(1L));
     }
 
     @Test void openingCoverNeverReplacesMissingParticipantPhotos() throws Exception {

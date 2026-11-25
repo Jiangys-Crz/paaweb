@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Alert, Table, Tag } from 'antd';
+import { boundedTableStyles } from '@/utils/tableLayout';
 
 type PreviewEntry = string | Record<string, unknown>;
 
@@ -46,7 +47,7 @@ const ImportPreview: React.FC<{ data: ImportPreviewData }> = ({ data }) => {
         style={{ marginTop: 12 }}
         size="small"
         pagination={{ pageSize: 6, hideOnSinglePage: true }}
-        scroll={{ y: 260 }}
+        styles={boundedTableStyles(300)}
         dataSource={rows}
         columns={[
           { title: '校验结果', dataIndex: 'status', width: 92, render: (value) => value === 'success' ? <Tag color="success">可导入</Tag> : <Tag color="error">不可导入</Tag> },

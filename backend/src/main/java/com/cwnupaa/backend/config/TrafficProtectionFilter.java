@@ -118,7 +118,8 @@ public class TrafficProtectionFilter extends OncePerRequestFilter {
     private boolean isLogin(String path) {
         return "/user/login".equals(path)
                 || "/user/login-by-code".equals(path)
-                || "/user/external/login".equals(path);
+                || "/user/external/login".equals(path)
+                || path.matches("/board/[0-9]+/balloons/login");
     }
 
     private boolean isVerificationCode(String path) {
@@ -128,6 +129,7 @@ public class TrafficProtectionFilter extends OncePerRequestFilter {
     private boolean isUpload(HttpServletRequest request) {
         String contentType = request.getContentType();
         return "/file/upload".equals(request.getRequestURI())
+                || ("POST".equals(request.getMethod()) && request.getRequestURI().matches("/leaderboard/admin/[0-9]+/reactions"))
                 || (contentType != null && contentType.toLowerCase(Locale.ROOT).startsWith("multipart/"));
     }
 
@@ -138,6 +140,7 @@ public class TrafficProtectionFilter extends OncePerRequestFilter {
                 || path.startsWith("/certificate/grant/preview")
                 || path.startsWith("/certificate/grant/guest/download")
                 || path.startsWith("/certificate/grant/guest/preview")
+                || path.startsWith("/external/certificate/file/")
                 || path.equals("/event/admission-ticket");
     }
 

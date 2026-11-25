@@ -90,23 +90,22 @@ const IntroPageClient = ({ category }: IntroPageClientProps) => {
   const [loading, setLoading] = useState(true);
 
   const groupedMembers = useMemo(() => {
-    const groups = members.reduce<Record<string, MemberItem[]>>((acc, member) => {
+    const groups = new Map<string, MemberItem[]>();
+    for (const member of members) {
       const department = member.department || '其他';
-      acc[department] = acc[department] || [];
-      acc[department].push(member);
-      return acc;
-    }, {});
-
-    return Object.keys(groups)
-      .sort((a, b) => {
+      const group = groups.get(department);
+      if (group) group.push(member);
+      else groups.set(department, [member]);
+    }
+    return Array.from(groups, ([department, list]) => ({ department, list }))
+      .sort(({ department: a }, { department: b }) => {
         const ia = departmentOrder.indexOf(a);
         const ib = departmentOrder.indexOf(b);
         if (ia !== -1 && ib !== -1) return ia - ib;
         if (ia !== -1) return -1;
         if (ib !== -1) return 1;
         return a.localeCompare(b);
-      })
-      .map(department => ({ department, list: groups[department] }));
+      });
   }, [members]);
 
   useEffect(() => {
@@ -169,8 +168,8 @@ const IntroPageClient = ({ category }: IntroPageClientProps) => {
   };
 
   const getPositionColor = (position?: string) => {
-    if (position === '理事长' || position === '部长') return 'gold';
-    if (position === '副理事长' || position === '副部长') return 'cyan';
+    if (position === '理事长' || position === '部长' || position === '主任') return 'gold';
+    if (position === '副理事长' || position === '副部长' || position === '副主任') return 'cyan';
     if (position === '团支书') return 'purple';
     return 'default';
   };
@@ -259,17 +258,6 @@ const IntroPageClient = ({ category }: IntroPageClientProps) => {
 
                       <Row gutter={[20, 20]} justify="center">
                         {(groupedMembers.find(g => g.department === selectedDept)?.list || []).map(member => {
-                          let tagColor = 'blue';
-                          if (member.position === '理事长' || member.position === '部长') {
-                            tagColor = 'gold';
-                          } else if (member.position === '副理事长' || member.position === '副部长') {
-                            tagColor = 'cyan';
-                          } else if (member.position === '团支书') {
-                            tagColor = 'purple';
-                          } else {
-                            tagColor = 'default';
-                          }
-
                           return (
                             <Col xs={24} sm={12} md={8} lg={6} key={member.memberId}>
                               <Card
@@ -297,7 +285,7 @@ const IntroPageClient = ({ category }: IntroPageClientProps) => {
                                   )}
                                 </div>
                                 <div style={{ marginBottom: 12 }}>
-                                  <Tag color={tagColor} style={{ padding: '2px 10px', borderRadius: 4, fontSize: 11, fontWeight: 600 }}>
+                                  <Tag color={getPositionColor(member.position)} style={{ padding: '2px 10px', borderRadius: 4, fontSize: 11, fontWeight: 600 }}>
                                     {`${member.department} · ${member.position}`}
                                   </Tag>
                                 </div>

@@ -63,7 +63,9 @@ class UserAuthPersistenceTests {
                     edu_bg VARCHAR(20), major_id BIGINT, grade_year VARCHAR(20), class_name VARCHAR(50),
                     avatar_file_id BIGINT, background_file_id BIGINT,
                     id_photo_file_id BIGINT, id_photo_updated_at TIMESTAMP, register_time TIMESTAMP,
-                    student_card_file_id BIGINT REFERENCES file_system(file_id), is_enrolled_stu INTEGER)
+                    student_card_file_id BIGINT REFERENCES file_system(file_id), is_enrolled_stu INTEGER,
+                    identity_submitted_at TIMESTAMP, identity_review_available_at TIMESTAMP, identity_review_token VARCHAR(36),
+                    identity_review_attempts SMALLINT NOT NULL DEFAULT 0)
                 """);
         jdbc.update("INSERT INTO users (user_id, user_account, user_name, real_name, number_id, role, account_status, major_id) "
                 + "VALUES (8, 'student8', '示例乙', '实名姓名', '20260008', 'student', 'register', 12)");
@@ -83,11 +85,13 @@ class UserAuthPersistenceTests {
     @ParameterizedTest
     @ValueSource(strings = {"register", "restricted"})
     void submissionCommitsMaterialAndPendingStatusWithoutProfileTables(String initialStatus) throws Exception {
-        jdbc.update("UPDATE users SET account_status=? WHERE user_id=8", initialStatus);
+        jdbc.update("UPDATE users SET account_status=?, identity_review_attempts=4 WHERE user_id=8", initialStatus);
         mvc.perform(post("/user/submit-auth").param("fileId", "90").session(session))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
         assertThat(authFile()).isEqualTo(90L);
         assertThat(accountStatus()).isEqualTo("pending");
+        assertThat(reviewScheduled()).isTrue();
+        assertThat(reviewAttempts()).isZero();
         // This is the predicate used by the admin's pending authentication list.
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE account_status='pending' "
                 + "AND student_card_file_id IS NOT NULL AND student_card_file_id>0", Integer.class)).isEqualTo(1);
@@ -109,8 +113,38 @@ class UserAuthPersistenceTests {
         });
         assertThat(authFile()).isNull();
         assertThat(accountStatus()).isEqualTo("register");
+        assertThat(reviewScheduled()).isFalse();
         assertThat(snapshot().getAccountStatus()).isEqualTo("register");
         assertThat(snapshot().getStudentCardFileId()).isNull();
+    }
+
+    @Test
+    void revocationClearsTheClaimAndResubmissionStartsAutomaticReviewAgain() throws Exception {
+        mvc.perform(post("/user/submit-auth").param("fileId", "90").session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
+        assertThat(reviewScheduled()).isTrue();
+        jdbc.update("UPDATE users SET identity_review_token='old-claim', identity_review_attempts=4 WHERE user_id=8");
+
+        mvc.perform(post("/user/revoke-auth").session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
+        assertThat(reviewScheduled()).isFalse();
+        assertThat(reviewToken()).isNull();
+        assertThat(reviewAttempts()).isZero();
+
+        mvc.perform(post("/user/submit-auth").param("fileId", "90").session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
+        assertThat(reviewScheduled()).isTrue();
+        assertThat(reviewToken()).isNull();
+        assertThat(reviewAttempts()).isZero();
+    }
+
+    @Test
+    void departmentApplicationRemainsQueuedForManualReviewOnly() throws Exception {
+        jdbc.update("UPDATE users SET role='department' WHERE user_id=8");
+        mvc.perform(post("/user/submit-auth").param("fileId", "90").session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
+        assertThat(accountStatus()).isEqualTo("pending");
+        assertThat(reviewScheduled()).isFalse();
     }
 
     @ParameterizedTest
@@ -183,6 +217,9 @@ class UserAuthPersistenceTests {
     private UserProfileVO snapshot() { return (UserProfileVO) session.getAttribute("user"); }
     private Long authFile() { return jdbc.queryForObject("SELECT student_card_file_id FROM users WHERE user_id=8", Long.class); }
     private String accountStatus() { return jdbc.queryForObject("SELECT account_status FROM users WHERE user_id=8", String.class); }
+    private Boolean reviewScheduled() { return jdbc.queryForObject("SELECT identity_review_available_at IS NOT NULL FROM users WHERE user_id=8", Boolean.class); }
+    private String reviewToken() { return jdbc.queryForObject("SELECT identity_review_token FROM users WHERE user_id=8", String.class); }
+    private Integer reviewAttempts() { return jdbc.queryForObject("SELECT identity_review_attempts FROM users WHERE user_id=8", Integer.class); }
 
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)

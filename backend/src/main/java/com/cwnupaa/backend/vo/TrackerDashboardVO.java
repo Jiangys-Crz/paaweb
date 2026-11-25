@@ -7,6 +7,7 @@ public class TrackerDashboardVO {
     private Long last7DaysSolved;
     private Long last30DaysSolved;
     private Long lastYearSolved;
+    private Long thisYearSolved;
     private List<PlatformStatVO> platformStats;
     private ChartScopeVO scope7Days;
     private ChartScopeVO scope30Days;
@@ -44,6 +45,14 @@ public class TrackerDashboardVO {
 
     public void setLastYearSolved(Long lastYearSolved) {
         this.lastYearSolved = lastYearSolved;
+    }
+
+    public Long getThisYearSolved() {
+        return thisYearSolved;
+    }
+
+    public void setThisYearSolved(Long thisYearSolved) {
+        this.thisYearSolved = thisYearSolved;
     }
 
     public List<PlatformStatVO> getPlatformStats() {

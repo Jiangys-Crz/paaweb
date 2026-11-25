@@ -1,7 +1,7 @@
 'use client';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Space, Upload, Progress, Typography, message } from 'antd';
-import { UploadOutlined } from '@ant-design/icons';
+import { CameraOutlined, DownloadOutlined, UploadOutlined } from '@ant-design/icons';
 import axios from 'axios';
 
 export default function ResolverPhotoManager({ boardId }: { boardId: number }) {
@@ -13,7 +13,11 @@ export default function ResolverPhotoManager({ boardId }: { boardId: number }) {
     try { const res = await axios.get(`/api/leaderboard/admin/${boardId}/resolver/photos`); if (res.data.code === 200) setStatus(res.data.data); }
     catch { message.error('无法加载滚榜照片状态'); }
   }, [boardId]);
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [refresh]);
   const upload = async (file: File, cover: boolean) => {
     if (busy) return false;
     if (file.size > (cover ? 32 : 512) * 1024 * 1024) { message.error(cover ? '滚榜封面最多32MB' : 'ZIP最多512MB'); return false; }
@@ -44,12 +48,17 @@ export default function ResolverPhotoManager({ boardId }: { boardId: number }) {
     finally { setBusy(false); }
   };
   return <div style={{ marginBottom: 20 }}>
-    <Alert type="info" showIcon title={`队伍照片 ${status.photoCount} 张 · ${status.hasCover ? '已设置滚榜封面' : '尚未设置滚榜封面'}`}
-      description="ZIP内图片以本赛事导入的比赛账号命名，支持JPG、JPEG、PNG（不区分扩展名大小写），可放在子文件夹中，透明 PNG 会保留透明区域。重复上传会更新对应账号的照片；未匹配的文件会列出。封面图仅替换 Resolver 开场页中央赛事图片，标题、待揭晓数量、底部署名和版本号保留。队伍没有照片时展示奖牌。" />
-    <Space style={{ marginTop: 12 }}>
+    <Alert type="info" showIcon title={`参赛照片 ${status.photoCount} 张 · ${status.hasCover ? '已设置滚榜封面' : '尚未设置滚榜封面'}`}
+      description="拍摄页按当前外榜设置支持学校或学院筛选。照片 ZIP 可用系统报名或当前外榜导入的比赛账号匹配，图片以账号命名，支持 JPG、JPEG、PNG，可放在子文件夹中，并保留 PNG 透明区域。重复上传会更新照片，未匹配的文件会列出。封面用于滚榜开场，参赛者无照片时展示奖牌。" />
+    <Space wrap style={{ marginTop: 12 }}>
+      <Button href={`/admin/contest/boards/${boardId}/resolver-photos`} target="_blank" rel="noopener" icon={<CameraOutlined />}>拍摄滚榜照</Button>
       <Upload accept=".zip" showUploadList={false} beforeUpload={file => upload(file, false)} disabled={busy}>
         <Button icon={<UploadOutlined />} loading={busy}>上传照片 ZIP（最多512MB）</Button>
       </Upload>
+      <Button href={status.photoCount > 0 && !busy ? `/api/leaderboard/admin/${boardId}/resolver/photos/export` : undefined}
+        target="_blank" rel="noopener" disabled={status.photoCount === 0 || busy} icon={<DownloadOutlined />}>
+        导出滚榜照片 ZIP
+      </Button>
       <Upload accept=".jpg,.jpeg,.png,.JPG,.JPEG,.PNG" showUploadList={false} beforeUpload={file => upload(file, true)} disabled={busy}>
         <Button icon={<UploadOutlined />}>上传滚榜封面（最多32MB）</Button>
       </Upload>

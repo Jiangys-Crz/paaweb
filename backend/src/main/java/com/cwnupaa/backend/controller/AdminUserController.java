@@ -12,6 +12,9 @@ import com.cwnupaa.backend.service.AccountSecurityService;
 import com.cwnupaa.backend.service.SecurityAuditService;
 import com.cwnupaa.backend.service.FileAccessPolicy;
 import com.cwnupaa.backend.service.CertificateGrantService;
+import com.cwnupaa.backend.service.IdentityReviewDecisionService;
+import com.cwnupaa.backend.service.IdentityReviewService;
+import com.cwnupaa.backend.service.IdentityReviewService.Outcome;
 import com.cwnupaa.backend.vo.AuditLogVO;
 import com.cwnupaa.backend.vo.AuthAuditListVO;
 import com.cwnupaa.backend.vo.UserProfileVO;
@@ -64,6 +67,8 @@ public class AdminUserController {
     @Autowired private SecurityAuditService securityAuditService;
     @Autowired private FileAccessPolicy fileAccessPolicy;
     @Autowired private CertificateGrantService certificateGrantService;
+    @Autowired private IdentityReviewDecisionService identityReviewDecisionService;
+    @Autowired private IdentityReviewService identityReviewService;
     @Autowired
     private AuditRecordsMapper auditRecordsMapper;
 
@@ -575,6 +580,8 @@ public class AdminUserController {
         if (record.getUserId() != null) {
             Users auditor = userMapper.selectById(record.getUserId());
             vo.setAuditorName(auditor != null ? auditor.getRealName() : "未知管理员");
+        } else {
+            vo.setAuditorName("系统自动");
         }
         return Result.success(vo);
     }
@@ -597,31 +604,17 @@ public class AdminUserController {
         if (!SecurityUtils.canManageTarget(operator, user) || !SecurityUtils.hasPermission(operator, "manage_user_status")) return Result.error(403, "无权限审核该账号");
         if (!"pending".equals(user.getAccountStatus())) return Result.error("当前账号没有待审核申请");
 
-        AuditRecords record = new AuditRecords();
-        record.setBizType("user_auth");
-        record.setFileId(user.getStudentCardFileId());
-        record.setUserId(operatorId);
-        record.setApplicantId(user.getUserId());
-        record.setComments(reason);
-        record.setStatus(pass ? "approved" : "rejected");
-        record.setCreateTime(LocalDateTime.now());
-        auditRecordsMapper.insert(record);
-
-        if (pass) {
-            user.setAccountStatus("normal");
-        } else {
-            user.setAccountStatus("restricted");
-        }
-        userMapper.updateById(user);
-
-        if (pass) certificateGrantService.linkCertificatesToUser(userId, user.getNumberId(), null);
-        accountSecurityService.revokeSessions(user, request, false);
-        securityAuditService.record(operatorId, userId, "admin-identity-audit", List.of("accountStatus"));
-        authStateChangeService.notifyChanged(userId);
-
-        emailService.sendAuthAuditResultEmail(user.getEmail(), user.getRealName(), pass, reason);
+        identityReviewDecisionService.recordDecision(user, operatorId, pass, reason, request);
         return Result.success("审核完成");
     }
+
+    @PostMapping("/audit-auth/ai")
+    public Result<Outcome> auditAuthWithAi(@RequestBody AiAuditRequest application, HttpServletRequest request) {
+        return identityReviewService.reviewNow(application.userId(), application.fileId(),
+                SecurityUtils.currentUser(request));
+    }
+
+    public record AiAuditRequest(Long userId, Long fileId) {}
 
     private UserProfileVO convertToVo(Users user) {
         UserProfileVO vo = new UserProfileVO();

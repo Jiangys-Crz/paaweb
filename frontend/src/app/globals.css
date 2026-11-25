@@ -983,14 +983,6 @@ a {
   overflow: hidden;
 }
 
-.certificate-page-panel .ant-table-wrapper {
-  overflow-x: auto;
-}
-
-.certificate-page-panel .ant-table {
-  min-width: 1080px;
-}
-
 .replica-blue-card.ant-card,
 .certificate-page-panel .ant-card,
 .certificate-page-panel .ant-table-wrapper,
@@ -1610,6 +1602,7 @@ a {
   align-items: center;
   gap: 12px;
   min-width: 0;
+  max-width: 100%;
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -1617,10 +1610,62 @@ a {
   text-align: left;
 }
 
-.rank-user span {
+.rank-user > span:last-child {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rank-user .ant-avatar {
+  flex: none;
+}
+
+.rank-table-card {
+  --rank-avatar-size: 42px;
+}
+
+.rank-table-card .rank-user .ant-avatar {
+  width: var(--rank-avatar-size);
+  height: var(--rank-avatar-size);
+  font-size: calc(var(--rank-avatar-size) / 2);
+}
+
+.rank-compact-details {
+  display: none;
+}
+
+@media (max-width: 767.98px) {
+  .rank-table-card {
+    --rank-avatar-size: clamp(28px, 6vw, 32px);
+    --rank-user-width: auto;
+    --rank-score-width: 86px;
+  }
+
+  .rank-table-card .ant-table-wrapper .ant-table-cell {
+    padding-inline: 6px;
+  }
+
+  .rank-table-card .rank-user {
+    gap: 6px;
+    padding: 0;
+  }
+
+  .rank-compact-details {
+    display: grid;
+    gap: 2px;
+    margin-top: 4px;
+    color: #546a7a;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .rank-score-breakdown {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+  }
 }
 
 .rank-user em {
@@ -3311,11 +3356,20 @@ svg {
 }
 
 .ant-table-wrapper {
+  min-width: 0;
   max-width: 100%;
 }
 
-.ant-table-wrapper .ant-table {
+/* Keep Ant Design's column shadows inside the table, including tables that
+   end at the bottom edge of a scrollable dialog. */
+.ant-table-wrapper .ant-table > .ant-table-container::before,
+.ant-table-wrapper .ant-table > .ant-table-container::after {
+  bottom: 0;
+}
+
+.ant-table-wrapper .ant-table-content {
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .ant-table-cell {
@@ -3679,12 +3733,6 @@ svg {
   .ant-btn > span {
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .ant-table-wrapper {
-    margin-left: -6px;
-    margin-right: -6px;
-    width: calc(100% + 12px);
   }
 
   .ant-table-pagination.ant-pagination {
@@ -4139,6 +4187,16 @@ body:has(.rank-container)::-webkit-scrollbar,
   word-break: normal;
 }
 .board-submission-problem { color: #3b82f6; }
+.board-result-code-trigger {
+  display: inline-flex; align-items: center; justify-content: inherit; min-width: 0; min-height: 28px;
+  padding: 2px 3px; border: 0; border-radius: 3px; background: transparent; color: inherit;
+  font: inherit; text-align: inherit; cursor: pointer; touch-action: manipulation;
+}
+.board-result-code-trigger :is(.board-submission-verdict > span:last-child, .board-problem-verdict) {
+  text-decoration: underline dotted; text-underline-offset: 3px;
+}
+.board-result-code-trigger:hover { background: #e9f1fb; }
+.board-result-code-trigger:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
 .board-submission-person { color: #111827; }
 .board-submission-verdict {
   display: inline-flex;

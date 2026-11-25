@@ -1,5 +1,6 @@
 package com.cwnupaa.backend.vo;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 public class BoardSubmissionVO {
@@ -9,13 +10,22 @@ public class BoardSubmissionVO {
     private String userName;
     private String teamName;
     private String status;
-    private Integer score;
+    private BigDecimal score;
     private String time;
     private String memory;
     private String language;
     private Integer length;
     private LocalDateTime submitTime;
     private String scoreDisplay;
+    private boolean hasReaction;
+
+    public boolean isHasReaction() {
+        return hasReaction;
+    }
+
+    public void setHasReaction(boolean hasReaction) {
+        this.hasReaction = hasReaction;
+    }
 
     public Long getSubmissionId() {
         return submissionId;
@@ -65,11 +75,11 @@ public class BoardSubmissionVO {
         this.status = status;
     }
 
-    public Integer getScore() {
+    public BigDecimal getScore() {
         return score;
     }
 
-    public void setScore(Integer score) {
+    public void setScore(BigDecimal score) {
         this.score = score;
     }
 

@@ -28,6 +28,7 @@ import {
   message
 } from 'antd';
 import enUS from 'antd/locale/en_US';
+import zhCN from 'antd/locale/zh_CN';
 import type { ColumnsType } from 'antd/es/table';
 import {
   ArrowLeftOutlined,
@@ -37,10 +38,13 @@ import {
   ExclamationCircleOutlined,
   BankOutlined,
   ExportOutlined,
+  FilterOutlined,
   DownOutlined,
+  DownloadOutlined,
   FileExcelOutlined,
   FilePdfOutlined,
   NumberOutlined,
+  MoreOutlined,
   PlayCircleOutlined,
   SearchOutlined,
   SolutionOutlined,
@@ -55,7 +59,7 @@ import * as XLSX from 'xlsx';
 import { useParams, useRouter } from 'next/navigation';
 import { exportBoardPdf } from '@/app/utils/exportBoardPdf';
 import { useBoardModalScrollLock } from '@/app/utils/useBoardModalScrollLock';
-import type { SubmissionVO } from '@/types/leaderboard';
+import type { BoardAwardGroup, SubmissionVO } from '@/types/leaderboard';
 import SubmissionCodeBlock from '@/app/components/SubmissionCodeBlock';
 import BoardResolver from '@/app/components/BoardResolver';
 import { BOARD_RESULT_COLORS } from '@/app/utils/boardResultColors';
@@ -66,8 +70,9 @@ import BoardParticipantCard from '@/app/components/BoardParticipantCard';
 import { useBoardProblemHover } from '@/app/components/BoardProblemHover';
 import { BoardParticipantMarkers } from '@/app/components/BoardParticipantIdentity';
 import { getBoardProgressStatus, hasBoardFreezeWindow, resolveBoardUnfreezeState } from '@/app/utils/boardProgress';
-import { buildBoardDisplayRows, compareBoardRank, matchesBoardParticipantSearch, matchesBoardParticipantType, type BoardDisplayRowMeta, type BoardParticipantFilter } from '@/app/utils/boardParticipants';
+import { boardParticipantsAtInstitutions, buildBoardDisplayRows, compareBoardRank, formatBoardSubmissionActivity, matchesBoardParticipantSearch, matchesBoardParticipantType, withAwardGroupStanding, type BoardParticipantFilter } from '@/app/utils/boardParticipants';
 import { desktopModalStyle, useBoardDesktopLayout, useViewportSize } from '@/app/utils/useBoardDesktopLayout';
+import './mobile.css';
 
 dayjs.extend(duration);
 
@@ -79,9 +84,15 @@ const BOARD_COLORS = {
   gold: '#e4b011', silver: '#b6c1d1', bronze: '#b9783c'
 };
 
+const SCORED_CATEGORIES = {
+  GPLT: ['星芒初绽', '长风破浪', '凌霄问鼎'],
+  LANQIAO: ['C/C++程序设计', 'Python程序设计', 'Java软件开发']
+};
+
 interface BoardProblem {
   id: string;
   name: string;
+  color?: string | null;
   score: number;
   accepted: number;
   submitted: number;
@@ -108,6 +119,7 @@ interface MemberInfo {
 }
 
 interface RankItem {
+  submitted?: boolean;
   rank: number;
   itemId: number;
   name: string;
@@ -134,6 +146,7 @@ interface BoardVO {
   eventId: number;
   title: string;
   sessionName?: string;
+  overallGroupName?: string;
   type: 'XCPC' | 'GPLT' | 'LANQIAO';
   status: 'PENDING' | 'RUNNING' | 'FROZEN' | 'ENDED';
   isTeam?: number;
@@ -145,9 +158,8 @@ interface BoardVO {
   freezeTime?: string;
   problems: BoardProblem[];
   rows: RankItem[];
+  awardGroups?: BoardAwardGroup[];
 }
-
-type BoardDisplayRow = RankItem & BoardDisplayRowMeta;
 
 interface ParticipantSearchOption {
   value: number;
@@ -339,8 +351,9 @@ const CustomTableStyles = () => (
     .rank-page-times { display: flex; justify-content: space-between; flex-wrap: nowrap; gap: 4px 16px; font-size: 16px; font-weight: 700; color: #555; margin-bottom: 4px; }
     .rank-page-content { margin: 24px; padding: 24px; min-width: 0; background: #ffffff; border: 1px solid #f3f4f6; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
     .rank-page-back { margin-bottom: 2px; }
-    .rank-page-filters { padding-bottom: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: nowrap; border-bottom: 1px solid #f0f0f0; }
+    .rank-page-filters { padding-bottom: 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid #f0f0f0; }
     .rank-page-filters > * { max-width: 100%; }
+    .rank-overall-group { font-weight: 600; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .rank-participant-search { flex: 0 0 320px; min-width: 0; }
     .rank-participant-option { display: flex; flex-direction: column; gap: 2px; line-height: 1.4; }
     .rank-participant-option-meta { color: #6b7280; font-size: 12px; }
@@ -413,6 +426,10 @@ const renderStatusTag = (status: string) => {
 
 export default function BoardDetailPage() {
   const { id } = useParams<{ id: string }>();
+  return <BoardDetail key={id} id={id} />;
+}
+
+function BoardDetail({ id }: { id: string }) {
   const router = useRouter();
 
   useLayoutEffect(() => {
@@ -434,7 +451,9 @@ export default function BoardDetailPage() {
   const [now, setNow] = useState(dayjs());
   const [displayTime, setDisplayTime] = useState(0);
   const [isLiveMode, setIsLiveMode] = useState(true);
+  const [historyTimePoint, setHistoryTimePoint] = useState<number>();
   const [activeTab, setActiveTab] = useState('rank');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [resolverOpen, setResolverOpen] = useState(false);
   const closingResolverRef = useRef(false);
   const closeResolver = useCallback(async () => {
@@ -455,18 +474,21 @@ export default function BoardDetailPage() {
   const [searchText, setSearchText] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedParticipantIds, setSelectedParticipantIds] = useState<number[]>([]);
-  const [gpltGroup, setGpltGroup] = useState<string | undefined>(undefined);
+  const [selectedInstitutions, setSelectedInstitutions] = useState<string[]>([]);
+  const [gpltGroup, setGpltGroup] = useState<string>('all');
   const [gpltScope, setGpltScope] = useState<'team' | 'personal'>('team');
-  const isPersonalBoard = board?.type === 'LANQIAO'
-    || (board?.type === 'GPLT' ? gpltScope === 'personal' : board?.isTeam !== 1);
+  const [awardGroupId, setAwardGroupId] = useState<number | 'overall'>('overall');
+  const isPersonalBoard = board?.isTeam !== 1 || (board?.type === 'GPLT' && gpltScope === 'personal');
   const participantLabel = isPersonalBoard ? 'Person' : 'Team';
 
   const [subProblemId, setSubProblemId] = useState<string | undefined>(undefined);
   const [subStatus, setSubStatus] = useState<string | undefined>(undefined);
   const [subKeyword, setSubKeyword] = useState('');
+  const boardRequest = useRef<AbortController | null>(null);
   const submissionsRequest = useRef<AbortController | null>(null);
   const submissionsViewRef = useRef<HTMLDivElement>(null);
   useEffect(() => () => submissionsRequest.current?.abort(), []);
+  useEffect(() => () => boardRequest.current?.abort(), []);
   const [codeModalOpen, setCodeModalOpen] = useState(false);
   const [codeContent, setCodeContent] = useState('');
   const [codeLanguage, setCodeLanguage] = useState('');
@@ -474,16 +496,25 @@ export default function BoardDetailPage() {
   const [codeError, setCodeError] = useState('');
   const submissionCodeRequest = useRef<AbortController | null>(null);
   const [currentSubmission, setCurrentSubmission] = useState<SubmissionVO | null>(null);
+  const [reaction, setReaction] = useState<SubmissionVO | null>(null);
+  const [reactionError, setReactionError] = useState(false);
+  const playReaction = useCallback((record: SubmissionVO) => {
+    setReactionError(false);
+    setReaction(record);
+  }, []);
   useEffect(() => {
     setCodeModalOpen(false);
+    setReaction(null);
     return () => submissionCodeRequest.current?.abort();
   }, [id]);
   const [exportLoading, setExportLoading] = useState(false);
   const [pdfExporting, setPdfExporting] = useState(false);
-  const { viewportRef: boardExportRef, contentRef: boardContentRef, fit: boardFit } = useBoardDesktopLayout(`${board ? formatBoardTitle(board) : ''}:${activeTab}:${gpltScope}`);
   const viewportSize = useViewportSize();
+  const mobile = viewportSize.mobile;
+  const { viewportRef: boardExportRef, contentRef: boardContentRef, fit: boardFit } = useBoardDesktopLayout(`${board ? formatBoardTitle(board) : ''}:${activeTab}:${gpltScope}`, !mobile);
 
-  useBoardModalScrollLock(codeModalOpen);
+  useBoardModalScrollLock(codeModalOpen || reaction !== null);
+  const reactionUrl = reaction ? `/api/leaderboard/${id}/reactions/${reaction.submissionId}` : '';
 
   const debouncedKeyword = useDebounce(subKeyword, 500);
   const submissionKeyword = subKeyword.trim() ? debouncedKeyword : '';
@@ -491,49 +522,67 @@ export default function BoardDetailPage() {
 
 
   const loadData = useCallback(async (silent = false, timePoint?: number) => {
-    if (!id) return;
+    if (!id || (silent && boardRequest.current)) return;
+    boardRequest.current?.abort();
+    const controller = new AbortController();
+    boardRequest.current = controller;
     if (!silent) setLoading(true);
     try {
       const params: Record<string, string | number> = { _t: Date.now() };
-      if (timePoint) params.timePoint = timePoint;
-      if (gpltScope) params.scope = gpltScope;
-      if (gpltGroup && gpltGroup !== 'all') params.group = gpltGroup;
-      const res = await axios.get<{ code: number; data: BoardVO }>(`/api/leaderboard/${id}`, { params });
+      if (timePoint !== undefined) params.timePoint = timePoint;
+      params.scope = gpltScope;
+      if (gpltGroup !== 'all') params.group = gpltGroup;
+      const res = await axios.get<{ code: number; data: BoardVO }>(`/api/leaderboard/${id}`, { params, signal: controller.signal });
       if (res.data.code === 200) {
         const nextBoard = res.data.data;
         const unfrozen = hasBoardFreezeWindow(nextBoard) ? await resolveBoardUnfreezeState(nextBoard, async () => {
           const event = await axios.get<{ code: number; data: { unfrozen?: boolean; isUnfrozen?: boolean } }>(
-            `/api/event/detail/${id}`, { params: { _t: Date.now() } }
+            `/api/event/detail/${nextBoard.eventId ?? id}`, { params: { _t: Date.now() }, signal: controller.signal }
           );
           if (event.data.code !== 200) throw new Error('Failed to load contest unfreeze status');
           return event.data.data;
         }) : nextBoard.unfrozen;
+        if (controller.signal.aborted) return;
         setBoard({ ...nextBoard, unfrozen });
+        setSubProblemId(current => nextBoard.problems.some(problem => problem.id === current) ? current : undefined);
       }
     } catch (error) {
-      console.error(error);
-      message.error('Failed to load leaderboard');
+      if (!controller.signal.aborted) {
+        console.error(error);
+        message.error('Failed to load leaderboard');
+      }
     } finally {
-      if (!silent) setLoading(false);
+      if (boardRequest.current === controller) {
+        boardRequest.current = null;
+        if (!silent && !controller.signal.aborted) setLoading(false);
+      }
     }
   }, [gpltGroup, gpltScope, id]);
 
-  const loadStats = useCallback(async (timePoint?: number) => {
-    if (!id) return;
+  const loadStats = useCallback(async (signal: AbortSignal, timePoint?: number) => {
+    setStats(null);
     setStatsLoading(true);
     try {
-      const res = await axios.get<{ code: number; data: BoardStats }>(`/api/leaderboard/${id}/stats`, { params: timePoint ? { timePoint } : {} });
-      if (res.data.code === 200) setStats(res.data.data);
+      const res = await axios.get<{ code: number; data: BoardStats }>(`/api/leaderboard/${id}/stats`, { params: { timePoint }, signal });
+      if (!signal.aborted && res.data.code === 200) setStats(res.data.data);
     } catch {
-      message.error('Failed to load statistics');
+      if (!signal.aborted) message.error('Failed to load statistics');
     } finally {
-      setStatsLoading(false);
+      if (!signal.aborted) setStatsLoading(false);
     }
   }, [id]);
 
-  const filteredRows = useMemo(() => (
-    (board?.rows || []).filter(row => matchesBoardParticipantType(row, filterType))
-  ), [board, filterType]);
+  const awardGroup = board?.awardGroups?.find(group => group.id === awardGroupId);
+  const rankedRows = useMemo(() => {
+    const rows = board?.rows ?? [];
+    if (!awardGroup) return rows;
+    const rowsById = new Map(rows.map(row => [row.itemId, row]));
+    return awardGroup.standings.flatMap(standing => {
+      const row = rowsById.get(standing.itemId);
+      return row ? [withAwardGroupStanding(row, standing)] : [];
+    });
+  }, [board, awardGroup]);
+  const filteredRows = useMemo(() => rankedRows.filter(row => matchesBoardParticipantType(row, filterType)), [rankedRows, filterType]);
 
   const participantOptions = useMemo<ParticipantSearchOption[]>(() => [...filteredRows].sort(compareBoardRank).map(row => ({
     value: row.itemId,
@@ -541,15 +590,24 @@ export default function BoardDetailPage() {
     participant: row
   })), [filteredRows]);
 
+  const institutionOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of filteredRows) {
+      if (row.organization) counts.set(row.organization, (counts.get(row.organization) ?? 0) + 1);
+    }
+    return [...counts].sort(([a], [b]) => a.localeCompare(b, 'zh-CN'))
+      .map(([value, count]) => ({ value, label: `${value}（${count}${isPersonalBoard ? ' 人' : ' 队'}）` }));
+  }, [filteredRows, isPersonalBoard]);
+
   const processedRows = useMemo(() => (
-    buildBoardDisplayRows(filteredRows, selectedParticipantIds)
-  ), [filteredRows, selectedParticipantIds]);
+    buildBoardDisplayRows(filteredRows, [...selectedParticipantIds, ...boardParticipantsAtInstitutions(filteredRows, selectedInstitutions)])
+  ), [filteredRows, selectedParticipantIds, selectedInstitutions]);
 
   useEffect(() => {
     setSearchText('');
     setSearchOpen(false);
     setSelectedParticipantIds([]);
-  }, [id, gpltGroup, gpltScope]);
+  }, [gpltScope]);
 
   const totalDuration = useMemo(() => {
     if (!board) return 1;
@@ -559,9 +617,9 @@ export default function BoardDetailPage() {
   const pending = !!board && now.isBefore(dayjs(board.startTime));
   const wasPending = useRef(false);
   useEffect(() => {
-    if (wasPending.current && !pending && board) void loadData(true);
+    if (wasPending.current && !pending && board && historyTimePoint === undefined) void loadData(true);
     wasPending.current = pending;
-  }, [pending, board, loadData]);
+  }, [pending, board, loadData, historyTimePoint]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(dayjs()), 1000);
@@ -579,33 +637,31 @@ export default function BoardDetailPage() {
   }, [now, board, isLiveMode]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    void loadData(false, historyTimePoint);
+  }, [loadData, historyTimePoint]);
 
   useEffect(() => {
     const dataTimer = window.setInterval(() => {
-      if (isLiveMode && activeTab === 'rank' && !pdfExporting) {
-        if ((board?.type === 'GPLT' || board?.type === 'LANQIAO') && !gpltGroup) return;
+      if (isLiveMode && !pdfExporting) {
         loadData(true);
       }
     }, 30000);
     return () => window.clearInterval(dataTimer);
-  }, [activeTab, board?.type, gpltGroup, isLiveMode, loadData, pdfExporting]);
+  }, [isLiveMode, loadData, pdfExporting]);
 
   useEffect(() => {
     const refresh = () => {
       if (!isLiveMode || pdfExporting) return;
-      if ((board?.type === 'GPLT' || board?.type === 'LANQIAO') && !gpltGroup) return;
       void loadData(true);
     };
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
-  }, [board?.type, gpltGroup, isLiveMode, loadData, pdfExporting]);
+  }, [isLiveMode, loadData, pdfExporting]);
 
-  const historyTimePoint = !isLiveMode && board
-    ? dayjs(board.startTime).add(displayTime, 'second').valueOf()
+  const problemRevision = JSON.stringify(board?.problems.map(({ id, name, score }) => [id, name, score]));
+  const searchProblem = submissionKeyword
+    ? board?.problems.find(p => p.name.toLowerCase().includes(submissionKeyword.toLowerCase()) || p.id.toLowerCase() === submissionKeyword.toLowerCase())?.id
     : undefined;
-
   const loadSubmissions = useCallback(async (page = 1) => {
     if (!id) return;
     submissionsRequest.current?.abort();
@@ -618,8 +674,7 @@ export default function BoardDetailPage() {
     const submissionTime = historyTimePoint;
     if (submissionTime !== undefined) params.timePoint = submissionTime;
     if (submissionKeyword) {
-      const matched = board?.problems.find(p => p.name.toLowerCase().includes(submissionKeyword.toLowerCase()) || p.id.toLowerCase() === submissionKeyword.toLowerCase());
-      if (matched) params.problemId = matched.id;
+      if (searchProblem) params.problemId = searchProblem;
       else params.keyword = submissionKeyword;
     }
     try {
@@ -631,12 +686,18 @@ export default function BoardDetailPage() {
     } catch {
       if (!controller.signal.aborted) message.error('Failed to load submissions');
     }
-  }, [board, submissionKeyword, id, subProblemId, subStatus, historyTimePoint]);
+  }, [searchProblem, submissionKeyword, id, subProblemId, subStatus, historyTimePoint]);
 
   useEffect(() => {
-    if (activeTab === 'submissions') loadSubmissions(1);
-    if (activeTab === 'statistics') loadStats(historyTimePoint);
-  }, [activeTab, loadStats, loadSubmissions, historyTimePoint]);
+    if (activeTab === 'submissions') void loadSubmissions(1);
+  }, [activeTab, loadSubmissions, problemRevision]);
+
+  useEffect(() => {
+    if (!id || activeTab !== 'statistics') return;
+    const controller = new AbortController();
+    void loadStats(controller.signal, historyTimePoint);
+    return () => controller.abort();
+  }, [activeTab, id, loadStats, historyTimePoint, problemRevision]);
 
 
 
@@ -654,8 +715,10 @@ export default function BoardDetailPage() {
       const res = await axios.get<{ code: number; msg?: string; data: { content: string; language: string } }>(`/api/leaderboard/submission/${record.submissionId}/code`, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (res.data.code === 200) {
-        setCodeContent(res.data.data.content || '');
-        setCodeLanguage(res.data.data.language || record.language || '');
+        const content = res.data.data?.content;
+        if (content?.trim()) setCodeContent(content);
+        else setCodeError('这条提交没有附带源代码。');
+        setCodeLanguage(res.data.data?.language || record.language || '');
       } else setCodeError(res.data.msg || '暂时无法查看该提交的代码');
     } catch (error: unknown) {
       if (!controller.signal.aborted) setCodeError(axios.isAxiosError(error) ? (error.response?.data as { msg?: string })?.msg || '暂时无法查看该提交的代码' : '暂时无法查看该提交的代码');
@@ -664,7 +727,7 @@ export default function BoardDetailPage() {
     }
   }, []);
 
-  const { getTriggerProps: getProblemHoverProps, popup: problemPopup } = useBoardProblemHover<RankItem, BoardProblem>({ boardId: id, isTeam: !isPersonalBoard, timePoint: historyTimePoint, scored: board?.type === 'GPLT' || board?.type === 'LANQIAO', revision: processedRows, onViewSubmission: handleViewCode });
+  const { getTriggerProps: getProblemHoverProps, popup: problemPopup } = useBoardProblemHover<RankItem, BoardProblem>({ boardId: id, isTeam: !isPersonalBoard, mobile, timePoint: historyTimePoint, scored: board?.type === 'GPLT' || board?.type === 'LANQIAO', revision: processedRows, onViewSubmission: handleViewCode, onPlayReaction: playReaction });
 
   const onSliderChange = (val: number) => {
     setIsLiveMode(false);
@@ -676,32 +739,27 @@ export default function BoardDetailPage() {
   };
 
   const onSliderAfterChange = (val: number) => {
-    setDisplayTime(val);
     if (!board) return;
+    setIsLiveMode(false);
+    setDisplayTime(val);
     const targetTimeMs = dayjs(board.startTime).add(val, 'second').valueOf();
-    loadData(false, targetTimeMs);
-    if (activeTab === 'statistics') loadStats(targetTimeMs);
-    message.info(`Viewing leaderboard at ${formatDuration(val)}`);
+    setHistoryTimePoint(targetTimeMs);
+    if (!mobile) message.info(`Viewing leaderboard at ${formatDuration(val)}`);
   };
 
   const handleResetLive = () => {
     setIsLiveMode(true);
-    loadData(false);
-    if (activeTab === 'statistics') loadStats();
-    message.success('Back to Live');
+    setHistoryTimePoint(undefined);
+    if (!mobile) message.success('Back to Live');
   };
 
   const handleExportPdf = async () => {
-    if (!board || !boardExportRef.current || pdfExporting || exportLoading) return;
-    if ((board.type === 'GPLT' || board.type === 'LANQIAO') && !gpltGroup) {
-      message.warning('Select a group to view and export the leaderboard');
-      return;
-    }
+    if (!board || !boardExportRef.current || loading || pdfExporting || exportLoading) return;
     setPdfExporting(true);
-    const hide = message.loading('Generating leaderboard PDF...', 0);
+    const hide = message.loading(mobile ? '正在生成榜单 PDF…' : 'Generating leaderboard PDF...', 0);
     try {
-      await exportBoardPdf(boardExportRef.current, formatBoardTitle(board));
-      message.success('PDF exported successfully');
+      await exportBoardPdf(boardExportRef.current, [formatBoardTitle(board), awardGroup?.name].filter(Boolean).join(' · '));
+      message.success(mobile ? '榜单 PDF 已导出' : 'PDF exported successfully');
     } catch (error) {
       console.error(error);
       message.error(error instanceof Error ? error.message : 'PDF export failed. Please try again.');
@@ -712,9 +770,9 @@ export default function BoardDetailPage() {
   };
 
   const handleExport = async () => {
-    if (!board) return;
+    if (!board || loading || exportLoading || pdfExporting) return;
     setExportLoading(true);
-    const hide = message.loading('Exporting leaderboard...', 0);
+    const hide = message.loading(mobile ? '正在导出榜单…' : 'Exporting leaderboard...', 0);
     try {
       const wb = XLSX.utils.book_new();
 
@@ -725,23 +783,65 @@ export default function BoardDetailPage() {
         return '';
       };
       const formatRank = (rank: number) => rank === -1 ? '*' : rank;
-      const fetchBoard = async (scope?: string, group?: string) => {
-        const params: Record<string, string> = {};
-        if (scope) params.scope = scope;
-        if (group) params.group = group;
+      const fetchBoard = async (scope?: 'team' | 'personal') => {
+        const params = { scope, timePoint: historyTimePoint };
         const res = await axios.get<{ code: number; data: BoardVO }>(`/api/leaderboard/${id}`, { params });
-        return res.data.code === 200 ? (res.data.data.rows || []) : [];
+        if (res.data.code !== 200) throw new Error('Failed to load rankings for export');
+        return res.data.data.rows;
       };
 
-      if (board.type === 'XCPC') {
+      const appendScoredSheet = (label: string, entries: RankItem[], personal: boolean) => {
+        const data = entries.map((row, index) => {
+          const item: Record<string, string | number> = {
+            'No.': index + 1,
+            'Rank': formatRank(row.rank),
+            'Institution': row.organization || '',
+            ...(personal ? { 'Name': row.name } : { 'Team': row.name, 'Members': row.members?.replace(/, /g, '、') || '' }),
+            '提交情况': formatBoardSubmissionActivity(row),
+            [personal ? 'Total Score' : 'Score']: row.totalScore ?? 0,
+            'Medal': getAwardName(row.medal)
+          };
+          if (personal && row.memberInfos?.[0]) {
+            item.Name = row.memberInfos[0].name;
+            item['Student ID'] = row.memberInfos[0].numberId;
+          } else if (!personal) {
+            row.memberInfos?.forEach((member, memberIndex) => {
+              item[`Member ${memberIndex + 1} Name`] = member.name;
+              item[`Member ${memberIndex + 1} Student ID`] = member.numberId;
+            });
+          }
+          return item;
+        });
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), label.replaceAll('/', '_'));
+      };
+      const appendUncategorized = (rows: RankItem[], categories: string[], personal: boolean, suffix = '') => {
+        const uncategorized = rows.filter(row => !row.group || !categories.includes(row.group));
+        if (uncategorized.length) appendScoredSheet(`未归类${suffix}`, uncategorized, personal);
+      };
+
+      if (awardGroup) {
+        const rows = rankedRows.map((row, index) => ({
+          'No.': index + 1,
+          'Rank': formatRank(row.rank),
+          'Institution': row.organization || '',
+          [participantLabel]: row.name,
+          ...(!isPersonalBoard && { 'Members': row.members?.replace(/, /g, '、') || '' }),
+          '提交情况': formatBoardSubmissionActivity(row),
+          ...(board.type === 'XCPC'
+            ? { 'Solved': row.solved ?? 0, 'Penalty': row.penalty ?? 0 }
+            : { 'Score': row.totalScore ?? 0 }),
+          'Medal': getAwardName(row.medal)
+        }));
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Award Group');
+      } else if (board.type === 'XCPC') {
         const rows = await fetchBoard();
         const excelData = rows.map((row, index) => {
           const item: Record<string, string | number> = {
             'No.': index + 1,
             'Rank': formatRank(row.rank),
             'Institution': row.organization || '',
-            'Team': row.name,
-            'Members': row.members ? row.members.replace(/, /g, '、') : '',
+            ...(isPersonalBoard ? { 'Name': row.name } : { 'Team': row.name, 'Members': row.members?.replace(/, /g, '、') || '' }),
+            '提交情况': formatBoardSubmissionActivity(row),
             'Solved': row.solved || 0,
             'Penalty': row.penalty || 0,
             'Medal': getAwardName(row.medal)
@@ -754,74 +854,29 @@ export default function BoardDetailPage() {
         });
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(excelData), 'Rank');
       } else if (board.type === 'GPLT') {
-        const groups = ['星芒初绽', '长风破浪', '凌霄问鼎'];
-        for (const group of groups) {
-          const teamRows = await fetchBoard('team', group);
-          const teamData = teamRows.map((row, index) => {
-            const item: Record<string, string | number> = {
-              'No.': index + 1,
-              'Rank': formatRank(row.rank),
-              'Institution': row.organization || '',
-              'Team': row.name,
-              'Members': row.members ? row.members.replace(/, /g, '、') : '',
-              'Score': row.totalScore || 0,
-              'Medal': getAwardName(row.medal)
-            };
-            row.memberInfos?.forEach((member, memberIndex) => {
-              item[`Member ${memberIndex + 1} Name`] = member.name;
-              item[`Member ${memberIndex + 1} Student ID`] = member.numberId;
-            });
-            return item;
-          });
-          XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(teamData), `${group}-Team`);
-
-          const personalRows = await fetchBoard('personal', group);
-          const personalData = personalRows.map((row, index) => {
-            const item: Record<string, string | number> = {
-              'No.': index + 1,
-              'Rank': formatRank(row.rank),
-              'Institution': row.organization || '',
-              'Name': row.name,
-              'Total Score': row.totalScore || 0,
-              'Medal': getAwardName(row.medal)
-            };
-            if (row.memberInfos?.length) {
-              item['Name'] = row.memberInfos[0].name;
-              item['Student ID'] = row.memberInfos[0].numberId;
-            }
-            return item;
-          });
-          XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(personalData), `${group}-Person`);
+        const categories = SCORED_CATEGORIES.GPLT;
+        const [teamRows, personalRows] = await Promise.all([board.isTeam === 1 ? fetchBoard('team') : null, fetchBoard('personal')]);
+        for (const category of categories) {
+          if (teamRows) appendScoredSheet(`${category}-Team`, teamRows.filter(row => row.group === category), false);
+          appendScoredSheet(`${category}-Person`, personalRows.filter(row => row.group === category), true);
         }
+        if (teamRows) appendUncategorized(teamRows, categories, false, '-Team');
+        appendUncategorized(personalRows, categories, true, '-Person');
       } else if (board.type === 'LANQIAO') {
-        const groups = ['C/C++程序设计', 'Python程序设计', 'Java软件开发'];
-        const safeSheetName = (name: string) => name.replace('/', '_');
-        for (const group of groups) {
-          const rows = await fetchBoard('personal', group);
-          const data = rows.map((row, index) => {
-            const item: Record<string, string | number> = {
-              'No.': index + 1,
-              'Rank': formatRank(row.rank),
-              'Institution': row.organization || '',
-              'Name': row.name,
-              'Total Score': row.totalScore || 0,
-              'Medal': getAwardName(row.medal)
-            };
-            if (row.memberInfos?.length) {
-              item['Name'] = row.memberInfos[0].name;
-              item['Student ID'] = row.memberInfos[0].numberId;
-            }
-            return item;
-          });
-          XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), safeSheetName(group));
+        const categories = SCORED_CATEGORIES.LANQIAO;
+        const rows = await fetchBoard();
+        for (const category of categories) {
+          appendScoredSheet(category, rows.filter(row => row.group === category), isPersonalBoard);
         }
+        appendUncategorized(rows, categories, isPersonalBoard);
       }
 
-      XLSX.writeFile(wb, `Contest_Rank_${formatBoardTitle(board) || 'Export'}.xlsx`);
-      message.success('Exported successfully');
+      const exportTitle = [formatBoardTitle(board), awardGroup?.name].filter(Boolean).join('_');
+      XLSX.writeFile(wb, `Contest_Rank_${exportTitle || 'Export'}.xlsx`);
+      message.success(mobile ? '榜单已导出' : 'Exported successfully');
     } catch (error) {
       console.error(error);
-      message.error('Export failed');
+      message.error(mobile ? '榜单导出失败' : 'Export failed');
     } finally {
       hide();
       setExportLoading(false);
@@ -843,10 +898,28 @@ export default function BoardDetailPage() {
   }, [board]);
 
   const submissionColumns = useMemo((): ColumnsType<SubmissionVO> => {
+    const resultButton = (record: SubmissionVO) => (
+      <button type="button" className="board-result-code-trigger" title="查看源代码"
+        aria-label={`${record.status}，查看提交 #${record.submissionId} 的源代码`} onClick={() => handleViewCode(record)}>
+        {renderStatusTag(record.status)}
+      </button>
+    );
+    if (mobile) return [
+      { title: '题目 / 参赛者', key: 'entry', render: (_, record) => <div className="board-mobile-submission">
+        <strong>{record.displayId} · {record.problemName}</strong>
+        <span>{formatSubmissionParticipant(record, isPersonalBoard)}</span>
+        <small>#{record.submissionId} · {dayjs(record.submitTime).format('MM-DD HH:mm:ss')}</small>
+      </div> },
+      { title: '结果', key: 'result', width: '38%', render: (_, record) => <>
+        {resultButton(record)}
+        {board?.type !== 'XCPC' && <div>{record.scoreDisplay ?? record.score}</div>}
+        {record.hasReaction && <Button type="text" size="small" icon={<PlayCircleOutlined />} aria-label="播放录像" onClick={() => playReaction(record)} />}
+      </> }
+    ];
     const cols: ColumnsType<SubmissionVO> = [
       { title: 'ID', dataIndex: 'submissionId', width: 80 },
       { title: 'Problem', width: 200, render: (_, record) => <span className="board-submission-problem">{record.displayId} - {record.problemName}</span> },
-      { title: 'Status', dataIndex: 'status', width: 120, render: renderStatusTag }
+      { title: 'Status', dataIndex: 'status', width: 120, render: (_, record) => resultButton(record) }
     ];
     if (board?.type === 'GPLT' || board?.type === 'LANQIAO') {
       cols.push({
@@ -866,52 +939,98 @@ export default function BoardDetailPage() {
       { title: 'Time', dataIndex: 'time', render: value => value || '-' },
       { title: 'Memory', dataIndex: 'memory', render: value => value ?? '-' },
       { title: 'Date', dataIndex: 'submitTime', width: 160, render: value => dayjs(value).format('YYYY-MM-DD HH:mm:ss') },
-      { title: 'Details', width: 100, render: (_, record) => <Button type="link" size="small" onClick={() => handleViewCode(record)}>View Details</Button> }
+      { title: 'Details', width: 124, render: (_, record) => <>
+        <Button type="link" size="small" onClick={() => handleViewCode(record)}>View Details</Button>
+        {record.hasReaction && <Button type="text" size="small" icon={<PlayCircleOutlined />} aria-label="播放 Reaction" title="播放 Reaction" onClick={() => playReaction(record)} />}
+      </> }
     );
     return cols.map(column => ({ ...column, align: 'center' }));
-  }, [board, handleViewCode, isPersonalBoard, participantLabel]);
+  }, [board, handleViewCode, isPersonalBoard, mobile, participantLabel, playReaction]);
 
   const submissionChart = stats ? {
-    title: { text: 'Submission Status by Problem', left: 'center' },
+    title: { text: mobile ? '各题提交结果' : 'Submission Status by Problem', left: 'center' },
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
     legend: { top: 45 },
     grid: { top: 85, left: '3%', right: '4%', bottom: '3%', containLabel: true },
     xAxis: { type: 'category', data: stats.submissionChart.map(item => item.problemId) },
     yAxis: { type: 'value' },
     series: [
-      { name: 'Passed', type: 'bar', stack: 'total', data: stats.submissionChart.map(item => item.acCount), itemStyle: { color: '#52c41a' } },
-      { name: 'Failed', type: 'bar', stack: 'total', data: stats.submissionChart.map(item => item.waCount), itemStyle: { color: '#ff4d4f' } }
+      { name: mobile ? '通过' : 'Passed', type: 'bar', stack: 'total', data: stats.submissionChart.map(item => item.acCount), itemStyle: { color: '#52c41a' } },
+      { name: mobile ? '未通过' : 'Failed', type: 'bar', stack: 'total', data: stats.submissionChart.map(item => item.waCount), itemStyle: { color: '#ff4d4f' } }
     ]
   } : null;
   const problemPassChart = stats ? {
-    title: { text: 'Accepted Count by Problem (Sorted)', left: 'center' },
+    title: { text: mobile ? '各题通过数' : 'Accepted Count by Problem (Sorted)', left: 'center' },
     tooltip: { trigger: 'axis' },
     xAxis: { type: 'category', data: stats.problemPassChart.map(item => item.problemId) },
     yAxis: { type: 'value' },
     series: [{ data: stats.problemPassChart.map(item => item.passCount), type: 'bar', itemStyle: { color: '#1890ff' }, label: { show: true, position: 'top' } }]
   } : null;
   const teamPassChart = stats ? {
-    title: { text: 'Team Distribution by Solved Count', left: 'center' },
+    title: { text: mobile ? '过题数分布' : 'Team Distribution by Solved Count', left: 'center' },
     tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', name: 'Solved', data: stats.teamPassChart.map(item => item.solvedCount) },
-    yAxis: { type: 'value', name: 'Teams' },
+    xAxis: { type: 'category', name: mobile ? '' : 'Solved', data: stats.teamPassChart.map(item => item.solvedCount) },
+    yAxis: { type: 'value', name: mobile ? '参赛者' : 'Teams' },
     series: [{ data: stats.teamPassChart.map(item => item.teamCount), type: 'bar', itemStyle: { color: '#722ed1' }, label: { show: true, position: 'top' } }]
   } : null;
 
+  const exportDisabled = loading || exportLoading || pdfExporting || !board;
+  const exportItems = [
+    { key: 'excel', label: mobile ? '导出表格' : 'Export Spreadsheet', icon: <FileExcelOutlined />, disabled: exportDisabled },
+    { key: 'pdf', label: mobile ? '导出长图 PDF' : 'Export Long Image', icon: <FilePdfOutlined />, disabled: exportDisabled }
+  ];
+  const canResolve = board?.type === 'XCPC' && board.resolverEnabled;
+  const startResolver = () => {
+    void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+    setResolverOpen(true);
+  };
+  const boardActions = <Dropdown trigger={['click']} menu={{
+    items: mobile ? [
+      { key: 'refresh', label: '刷新榜单', icon: <SyncOutlined /> },
+      ...exportItems,
+      ...(canResolve ? [{ key: 'resolver', label: '开始滚榜', icon: <PlayCircleOutlined /> }] : [])
+    ] : exportItems,
+    onClick: ({ key }) => {
+      if (key === 'refresh') void loadData(false, historyTimePoint);
+      if (key === 'excel') void handleExport();
+      if (key === 'pdf') void handleExportPdf();
+      if (key === 'resolver') startResolver();
+    }
+  }}>{mobile
+    ? <Button icon={<MoreOutlined rotate={90} />} aria-label="榜单操作" />
+    : <Button icon={<ExportOutlined />} loading={exportLoading}>Export Leaderboard <DownOutlined /></Button>}
+  </Dropdown>;
+  const filterCount = Number(!!awardGroup) + Number(filterType !== 'all') + Number(gpltGroup !== 'all') + selectedInstitutions.length + selectedParticipantIds.length;
+  const submissionInfo = currentSubmission && <Descriptions bordered size="small" column={mobile ? 1 : 2}>
+    <Descriptions.Item label={mobile ? '参赛者' : participantLabel}>{formatSubmissionParticipant(currentSubmission, isPersonalBoard)}</Descriptions.Item>
+    <Descriptions.Item label={mobile ? '题目' : 'Problem'}><span className="board-submission-problem">{currentSubmission.displayId} - {currentSubmission.problemName}</span></Descriptions.Item>
+    <Descriptions.Item label={mobile ? '结果' : 'Status'}>{renderStatusTag(currentSubmission.status)}</Descriptions.Item>
+    <Descriptions.Item label={mobile ? '得分' : 'Score'}>{currentSubmission.scoreDisplay || currentSubmission.score}</Descriptions.Item>
+    <Descriptions.Item label={mobile ? '用时' : 'Time'}>{currentSubmission.time || '-'}</Descriptions.Item>
+    <Descriptions.Item label={mobile ? '内存' : 'Memory'}>{currentSubmission.memory || '-'}</Descriptions.Item>
+    <Descriptions.Item label={mobile ? '语言' : 'Language'}>{codeLanguage || '-'}</Descriptions.Item>
+    {currentSubmission.hasReaction && <Descriptions.Item label="Reaction" span={mobile ? 1 : 2}>
+      <Button size="small" icon={<PlayCircleOutlined />} onClick={() => playReaction(currentSubmission)}>播放录像</Button>
+    </Descriptions.Item>}
+    <Descriptions.Item label={mobile ? '提交时间' : 'Date'}>{dayjs(currentSubmission.submitTime).format('YYYY-MM-DD HH:mm:ss')}</Descriptions.Item>
+  </Descriptions>;
+
   return (
-    <ConfigProvider locale={enUS}>
-    <div className="board-page-fit-viewport external-board-centered" ref={boardExportRef} style={{ height: boardFit.height }}>
-    <div className="rank-container" ref={boardContentRef} style={{ width: boardFit.width, maxWidth: 'none', transform: `scale(${boardFit.scale})`, transformOrigin: 'top left' }}>
+    <ConfigProvider locale={mobile ? zhCN : enUS}>
+    <div className="board-page-fit-viewport external-board-centered" ref={boardExportRef} style={mobile ? undefined : { height: boardFit.height }}>
+    <div className="rank-container" ref={boardContentRef} style={mobile ? undefined : { width: boardFit.width, maxWidth: 'none', transform: `scale(${boardFit.scale})`, transformOrigin: 'top left' }}>
       <CustomTableStyles />
       <div className="main-content-box">
         <div className="rank-page-header">
           <div className="rank-page-back">
-            <Button type="link" icon={<ArrowLeftOutlined />} onClick={() => router.push('/contest/board')}>Back</Button>
+            <Button type="link" icon={<ArrowLeftOutlined />} onClick={() => router.push('/contest/board')}>{mobile ? '榜单列表' : 'Back'}</Button>
           </div>
           <div className="rank-page-heading">
             <div className="rank-page-title">
-              <Title level={3}>{board ? formatBoardTitle(board) : 'Loading Contest...'}</Title>
-              {board && (
+              <Title level={3}>{board ? mobile ? board.title : formatBoardTitle(board) : 'Loading Contest...'}</Title>
+              {board && (mobile ? <div className="rank-mobile-status">
+                {[board.sessionName, isLiveMode ? { PENDING: '未开始', RUNNING: '进行中', FROZEN: '封榜中', ENDED: '已结束' }[progressStatus ?? board.status] : `回放 ${formatDuration(displayTime)}`].filter(Boolean).join(' · ')}
+              </div> :
                 <div className="rank-page-meta">
                   <span>ID: <span className="rank-page-meta-id">{board.boardId}</span></span>
                   <span>Type: <span className="rank-page-meta-type">{board.type}</span></span>
@@ -927,7 +1046,7 @@ export default function BoardDetailPage() {
                 <span>{board ? dayjs(board.endTime).format('YYYY-MM-DD HH:mm') : '--:--'}</span>
               </div>
               <div className="rank-page-progress" data-status={progressStatus} data-freeze={board ? hasBoardFreezeWindow(board) : undefined}>
-                <Slider className="contest-slider" disabled={!board || progressStatus === 'PENDING'} aria-label="Contest time replay" min={0} max={totalDuration} value={displayTime} onChange={onSliderChange} onChangeComplete={onSliderAfterChange} tooltip={{ formatter: value => formatDuration(value || 0) }} />
+                <Slider className="contest-slider" disabled={!board || progressStatus === 'PENDING'} ariaLabelForHandle={mobile ? '比赛时间回放' : 'Contest time replay'} ariaValueTextFormatterForHandle={formatDuration} min={0} max={totalDuration} value={displayTime} onChange={onSliderChange} onChangeComplete={onSliderAfterChange} tooltip={{ formatter: value => formatDuration(value || 0) }} />
                 <span className="rank-page-progress-caption" aria-live="polite">
                   {progressStatus && progressStatus !== 'PENDING' ? (isLiveMode ? { PENDING: '', RUNNING: 'Contest Running', FROZEN: 'Contest Frozen', ENDED: 'Contest Ended' }[progressStatus] : `Replay ${formatDuration(displayTime)}`) : ''}
                 </span>
@@ -935,8 +1054,8 @@ export default function BoardDetailPage() {
               </div>
               <div className="rank-page-timeline-bottom">
                 <div className="rank-page-time-progress" data-replay={!isLiveMode}>
-                  <span>{formatDuration(displayTime)}<span className="rank-page-time-progress-total"> / {formatDuration(totalDuration)}</span></span>
-                  {!isLiveMode && <Button type="primary" size="small" icon={<SyncOutlined />} onClick={handleResetLive}>Return to Live</Button>}
+                  {!mobile && <span>{formatDuration(displayTime)}<span className="rank-page-time-progress-total"> / {formatDuration(totalDuration)}</span></span>}
+                  {!isLiveMode && <Button type="primary" size="small" icon={<SyncOutlined />} onClick={handleResetLive}>{mobile ? '返回实时榜' : 'Return to Live'}</Button>}
                 </div>
                 {((board?.type === 'GPLT' && gpltScope === 'personal') || board?.type === 'LANQIAO') && (
                   <div className="rank-page-legend">
@@ -950,7 +1069,7 @@ export default function BoardDetailPage() {
                     ))}
                   </div>
                 )}
-                {board?.type === 'XCPC' && (
+                {board?.type === 'XCPC' && !mobile && (
                   <div className="rank-page-legend">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><div style={{ width: 16, height: 16, background: BOARD_COLORS.firstAc, borderRadius: 3 }} /> First AC</div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><div style={{ width: 16, height: 16, background: BOARD_COLORS.ac, borderRadius: 3 }} /> AC</div>
@@ -982,38 +1101,66 @@ export default function BoardDetailPage() {
               {!board.rows.length && <Empty description="暂无参赛人员" />}
             </div>
           ) : <>
-          <Tabs activeKey={activeTab} onChange={setActiveTab} items={[{ label: 'Leaderboard', key: 'rank' }, { label: 'Submissions', key: 'submissions' }, { label: 'Statistics', key: 'statistics' }]} />
+          <Tabs activeKey={activeTab} onChange={setActiveTab} items={[{ label: mobile ? '排名' : 'Leaderboard', key: 'rank' }, { label: mobile ? '提交记录' : 'Submissions', key: 'submissions' }, { label: mobile ? '统计' : 'Statistics', key: 'statistics' }]} />
 
           {activeTab === 'rank' && (
             <>
-              <div className="rank-page-filters">
+              {mobile && <div className="rank-mobile-toolbar">
+                <Button icon={<FilterOutlined aria-hidden />} aria-expanded={filtersOpen} aria-controls="rank-filters" onClick={() => setFiltersOpen(open => !open)}>筛选{filterCount ? ` (${filterCount})` : ''}<DownOutlined aria-hidden rotate={filtersOpen ? 180 : 0} /></Button>
+                {awardGroup && <span>{awardGroup.name}</span>}
+                {boardActions}
+              </div>}
+              <div className="rank-page-filters" id="rank-filters" hidden={mobile && !filtersOpen}>
                 {(board?.type === 'GPLT' || board?.type === 'LANQIAO') && (
                   <>
-                    <Select getPopupContainer={trigger => trigger.parentElement || trigger} placeholder="Select a group" style={{ width: 180 }} value={gpltGroup} onChange={setGpltGroup} status={!gpltGroup ? 'warning' : ''}>
-                      {board.type === 'GPLT' ? <><Option value="星芒初绽">星芒初绽</Option><Option value="长风破浪">长风破浪</Option><Option value="凌霄问鼎">凌霄问鼎</Option></> : <><Option value="C/C++程序设计">C/C++程序设计</Option><Option value="Python程序设计">Python程序设计</Option><Option value="Java软件开发">Java软件开发</Option></>}
+                    <Select getPopupContainer={trigger => trigger.parentElement || trigger} aria-label="赛项筛选" style={{ width: 180 }} value={gpltGroup} onChange={setGpltGroup}>
+                      <Option value="all">全部赛项</Option>
+                      {SCORED_CATEGORIES[board.type].map(category => <Option key={category} value={category}>{category}</Option>)}
                     </Select>
-                    {board.type === 'GPLT' && <Radio.Group value={gpltScope} onChange={event => setGpltScope(event.target.value)} buttonStyle="solid"><Radio.Button value="team">Team Ranking</Radio.Button><Radio.Button value="personal">Person Ranking</Radio.Button></Radio.Group>}
+                    {board.type === 'GPLT' && board.isTeam === 1 && <Radio.Group value={gpltScope} onChange={event => setGpltScope(event.target.value)} buttonStyle="solid"><Radio.Button value="team">{mobile ? '团队排名' : 'Team Ranking'}</Radio.Button><Radio.Button value="personal">{mobile ? '个人排名' : 'Person Ranking'}</Radio.Button></Radio.Group>}
                   </>
                 )}
-                <Select getPopupContainer={trigger => trigger.parentElement || trigger} value={filterType} onChange={setFilterType} style={{ width: 150 }}>
-                  <Option value="all">All Participants</Option><Option value="official">Official</Option><Option value="star">Unofficial</Option>{board?.type !== 'GPLT' && board?.type !== 'LANQIAO' && <Option value="girl">Female Team</Option>}
+                {!!board?.awardGroups?.length ? <Select<number | 'overall'>
+                  aria-label="奖项排名分组"
+                  style={{ width: 170 }}
+                  getPopupContainer={trigger => trigger.parentElement || trigger}
+                  value={awardGroup?.id ?? 'overall'}
+                  options={[{ value: 'overall', label: board.overallGroupName || '总榜' }, ...board.awardGroups.map(group => ({ value: group.id, label: group.name }))]}
+                  onChange={setAwardGroupId}
+                /> : <span className="rank-overall-group" title={board.overallGroupName || '总榜'}>{board.overallGroupName || '总榜'}</span>}
+                <Select aria-label="参赛类型" getPopupContainer={trigger => trigger.parentElement || trigger} value={filterType} onChange={setFilterType} style={{ width: 150 }}>
+                  <Option value="all">{mobile ? '全部参赛者' : 'All Participants'}</Option><Option value="official">{mobile ? '正式参赛' : 'Official'}</Option><Option value="star">{mobile ? '打星参赛' : 'Unofficial'}</Option>{board.type === 'XCPC' && (!mobile || filterType === 'girl' || board.rows.some(row => row.isGirl)) && <Option value="girl">{mobile ? '女生队伍' : 'Female Team'}</Option>}
                 </Select>
+                <Select<string[]>
+                  mode="multiple"
+                  allowClear
+                  maxTagCount="responsive"
+                  placeholder="选择学校或学院置顶"
+                  aria-label="筛选并置顶学校或学院"
+                  style={{ width: 230 }}
+                  value={selectedInstitutions}
+                  onChange={setSelectedInstitutions}
+                  options={institutionOptions}
+                  showSearch={{ optionFilterProp: 'label' }}
+                  notFoundContent="没有匹配的学校或学院"
+                  getPopupContainer={trigger => trigger.parentElement || trigger}
+                />
                 <Select<number[], ParticipantSearchOption>
                   className="rank-participant-search"
                   mode="multiple"
                   allowClear
                   maxTagCount="responsive"
-                  placeholder={isPersonalBoard ? 'Search name or institution to pin...' : 'Search team or institution to pin...'}
-                  aria-label={isPersonalBoard ? 'Search and pin people by name or institution' : 'Search and pin teams by team name or institution'}
+                  placeholder={isPersonalBoard ? '按姓名搜索选手并置顶' : '按队名搜索队伍并置顶'}
+                  aria-label={isPersonalBoard ? '搜索并置顶选手' : '搜索并置顶队伍'}
                   prefix={<SearchOutlined style={{ color: '#9ca3af' }} />}
                   value={selectedParticipantIds}
                   options={participantOptions}
-                  disabled={!board || loading || ((board.type === 'GPLT' || board.type === 'LANQIAO') && !gpltGroup)}
+                  disabled={!board || loading}
                   showSearch={{
                     searchValue: searchText,
                     onSearch: value => { setSearchText(value); setSearchOpen(true); },
                     autoClearSearchValue: true,
-                    filterOption: (input, option) => !!option && matchesBoardParticipantSearch(option.participant, input)
+                    filterOption: (input, option) => !!option && matchesBoardParticipantSearch({ name: option.participant.name }, input)
                   }}
                   open={searchOpen && !!searchText.trim()}
                   onOpenChange={setSearchOpen}
@@ -1031,49 +1178,38 @@ export default function BoardDetailPage() {
                     </div>
                   )}
                 />
-                <div style={{ flex: 1 }} />
-                <Dropdown
-                  trigger={['click']}
-                  menu={{
-                    items: [
-                      { key: 'excel', label: 'Export Spreadsheet', icon: <FileExcelOutlined />, disabled: exportLoading || pdfExporting || !board },
-                      { key: 'pdf', label: 'Export Long Image', icon: <FilePdfOutlined />, disabled: exportLoading || pdfExporting || !board }
-                    ],
-                    onClick: ({ key }) => { if (key === 'pdf') void handleExportPdf(); else void handleExport(); }
-                  }}
-                >
-                  <Button icon={<ExportOutlined />} loading={exportLoading}>Export Leaderboard <DownOutlined /></Button>
-                </Dropdown>
-                {board?.type === 'XCPC' && board.resolverEnabled && <Button icon={<PlayCircleOutlined />} onClick={() => { void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {}); setResolverOpen(true); }}>Start Resolver</Button>}
-                <Button type="text" icon={<SyncOutlined />} onClick={() => loadData(false)}>Refresh</Button>
+                {!mobile && <><div style={{ flex: 1 }} />{boardActions}
+                {canResolve && <Button icon={<PlayCircleOutlined />} onClick={startResolver}>Start Resolver</Button>}
+                <Button type="text" icon={<SyncOutlined />} onClick={() => loadData(false, historyTimePoint)}>Refresh</Button>
+                </>}
               </div>
-              {(board?.type === 'GPLT' || board?.type === 'LANQIAO') && !gpltGroup ? <Empty description="Select a group to view the leaderboard" style={{ margin: '40px 0' }} /> : board && <ExternalBoardStandings rows={processedRows} problems={board.problems} isTeam={!isPersonalBoard} scored={board.type !== 'XCPC'} showSummary={board.type !== 'GPLT' || isPersonalBoard} getProblemHoverProps={getProblemHoverProps} />}
+              {awardGroup && !processedRows.length ? <Empty description="当前筛选下没有该组参赛者" style={{ margin: '40px 0' }} /> : board && <ExternalBoardStandings key={mobile ? 'mobile' : 'desktop'} mobile={mobile} rows={processedRows} problems={board.problems} isTeam={!isPersonalBoard} scored={board.type !== 'XCPC'} showProblemScores={board.type !== 'GPLT' || isPersonalBoard} awardGroupName={awardGroup?.name} awardGroups={board.awardGroups} categories={board.type !== 'XCPC' && gpltGroup === 'all' && !awardGroup ? SCORED_CATEGORIES[board.type] : undefined} getProblemHoverProps={getProblemHoverProps} />}
             </>
           )}
 
           {activeTab === 'submissions' && (
             <div ref={submissionsViewRef}>
-              <div className="board-submission-filters" style={{ padding: '0 0 12px 0', display: 'flex', gap: 12, alignItems: 'center', marginBottom: 12, flexWrap: 'nowrap' }}>
-                <Select getPopupContainer={trigger => trigger.parentElement || trigger} placeholder="Problem" allowClear style={{ width: 140 }} value={subProblemId} onChange={setSubProblemId}>{board?.problems.map(problem => <Option key={problem.id} value={problem.id}>{problem.id}. {problem.name}</Option>)}</Select>
-                <Select getPopupContainer={trigger => trigger.parentElement || trigger} placeholder="Status" allowClear style={{ width: 140 }} value={subStatus} onChange={setSubStatus}>{['Accepted', 'Wrong Answer', 'Time Exceeded', 'Runtime Error', 'Compile Error', 'Pending'].map(status => <Option key={status} value={status}>{status}</Option>)}</Select>
-                <Input placeholder="Search..." prefix={<SearchOutlined />} value={subKeyword} onChange={event => setSubKeyword(event.target.value)} style={{ width: 240 }} />
-                <Button type="primary" icon={<SyncOutlined />} onClick={() => { void loadSubmissions(1); }}>Refresh</Button>
+              <div className="board-submission-filters" style={mobile ? undefined : { padding: '0 0 12px 0', display: 'flex', gap: 12, alignItems: 'center', marginBottom: 12, flexWrap: 'nowrap' }}>
+                <Select aria-label="提交题目" getPopupContainer={trigger => trigger.parentElement || trigger} placeholder={mobile ? '题目' : 'Problem'} allowClear style={{ width: 140 }} value={subProblemId} onChange={setSubProblemId}>{board?.problems.map(problem => <Option key={problem.id} value={problem.id}>{problem.id}. {problem.name}</Option>)}</Select>
+                <Select aria-label="提交结果" getPopupContainer={trigger => trigger.parentElement || trigger} placeholder={mobile ? '结果' : 'Status'} allowClear style={{ width: 140 }} value={subStatus} onChange={setSubStatus}>{['Accepted', 'Wrong Answer', 'Time Exceeded', 'Runtime Error', 'Compile Error', 'Pending'].map(status => <Option key={status} value={status}>{status}</Option>)}</Select>
+                <Input aria-label="搜索提交记录" placeholder={mobile ? '搜索提交' : 'Search...'} prefix={<SearchOutlined />} value={subKeyword} onChange={event => setSubKeyword(event.target.value)} style={{ width: 240 }} />
+                <Button type="primary" icon={<SyncOutlined />} onClick={() => { void loadSubmissions(1); }}>{mobile ? '刷新' : 'Refresh'}</Button>
               </div>
-              <Table className="board-submissions-table" dataSource={submissions} rowKey="submissionId" size="small" pagination={{ current: subPage, total: subTotal, pageSize: 20, onChange: loadSubmissions }} columns={submissionColumns} />
+              <Table className="board-submissions-table" dataSource={submissions} rowKey="submissionId" size="small" pagination={{ current: subPage, total: subTotal, pageSize: 20, ...(mobile ? { simple: true, showSizeChanger: false } : {}), onChange: loadSubmissions }} columns={submissionColumns} />
             </div>
           )}
 
           {activeTab === 'statistics' && (
-            <div style={{ padding: '16px 0' }}>
+            <div className="board-statistics" style={{ padding: '16px 0' }}>
               {statsLoading && !stats ? <div style={{ textAlign: 'center', padding: 50 }}><Spin /></div> : stats ? (
                 <>
-                  <Row gutter={16} style={{ marginBottom: 32 }}>
-                    <Col span={6}><Card><Statistic title="Problems" value={stats.problemCount} prefix={<SolutionOutlined />} /></Card></Col>
-                    <Col span={6}><Card><Statistic title="Organizations" value={stats.organizationCount} prefix={<BankOutlined />} /></Card></Col>
-                    <Col span={6}><Card><Statistic title="Participants" value={stats.participantCount} prefix={<TeamOutlined />} /></Card></Col>
-                    <Col span={6}><Card><Statistic title="Total Submissions" value={stats.totalSubmissions} prefix={<NumberOutlined />} /></Card></Col>
+                  <Row gutter={mobile ? [8, 8] : 16} style={{ marginBottom: mobile ? 12 : 32 }}>
+                    <Col span={mobile ? 12 : 6}><Card><Statistic title={mobile ? '题目' : 'Problems'} value={stats.problemCount} prefix={<SolutionOutlined />} /></Card></Col>
+                    <Col span={mobile ? 12 : 6}><Card><Statistic title={mobile ? '学校 / 组织' : 'Organizations'} value={stats.organizationCount} prefix={<BankOutlined />} /></Card></Col>
+                    <Col span={mobile ? 12 : 6}><Card><Statistic title={mobile ? '参赛者' : 'Participants'} value={stats.participantCount} prefix={<TeamOutlined />} /></Card></Col>
+                    <Col span={mobile ? 12 : 6}><Card><Statistic title={mobile ? '总提交数' : 'Total Submissions'} value={stats.totalSubmissions} prefix={<NumberOutlined />} /></Card></Col>
                   </Row>
-                  <Row gutter={[24, 24]}>
+                  <Row gutter={mobile ? [0, 12] : [24, 24]}>
                     <Col span={24}>{submissionChart && <Card variant="borderless">{<ReactECharts option={submissionChart} style={{ height: 400 }} />}</Card>}</Col>
                     <Col span={24}>{problemPassChart && <Card variant="borderless">{<ReactECharts option={problemPassChart} style={{ height: 400 }} />}</Card>}</Col>
                     <Col span={24}>{teamPassChart && <Card variant="borderless">{<ReactECharts option={teamPassChart} style={{ height: 400 }} />}</Card>}</Col>
@@ -1086,25 +1222,25 @@ export default function BoardDetailPage() {
         </div>
       </div>
 
-      {resolverOpen && board && <BoardResolver boardId={id} unfrozen={!!board.unfrozen} onClose={() => { void closeResolver(); }} />}
+      {resolverOpen && board && <BoardResolver boardId={id} unfrozen={!!board.unfrozen} compact={mobile || (viewportSize.width <= 960 && viewportSize.height <= 540)} onClose={() => { void closeResolver(); }} />}
       {problemPopup}
 
-      <Modal transitionName="" rootClassName="external-board-modal board-submission-detail-modal board-desktop-modal" style={desktopModalStyle(900, viewportSize)} title={`提交记录 #${currentSubmission?.submissionId || ''}`} open={codeModalOpen} onCancel={() => { submissionCodeRequest.current?.abort(); setCodeModalOpen(false); }} width={900} footer={null} centered>
-        <div className="board-submission-info">
-          {currentSubmission && (
-            <Descriptions bordered size="small" column={2}>
-              <Descriptions.Item label={participantLabel}>{formatSubmissionParticipant(currentSubmission, isPersonalBoard)}</Descriptions.Item>
-              <Descriptions.Item label="Problem"><span className="board-submission-problem">{currentSubmission.displayId} - {currentSubmission.problemName}</span></Descriptions.Item>
-              <Descriptions.Item label="Status">{renderStatusTag(currentSubmission.status)}</Descriptions.Item>
-              <Descriptions.Item label="Score">{currentSubmission.scoreDisplay || currentSubmission.score}</Descriptions.Item>
-              <Descriptions.Item label="Time">{currentSubmission.time || '-'}</Descriptions.Item>
-              <Descriptions.Item label="Memory">{currentSubmission.memory || '-'}</Descriptions.Item>
-              <Descriptions.Item label="Language">{codeLanguage || '-'}</Descriptions.Item>
-              <Descriptions.Item label="Date">{dayjs(currentSubmission.submitTime).format('YYYY-MM-DD HH:mm:ss')}</Descriptions.Item>
-            </Descriptions>
-          )}
-        </div>
-        <Spin spinning={codeLoading}>{codeError ? <Alert type="info" showIcon title={codeError} /> : <SubmissionCodeBlock code={codeContent} language={codeLanguage} />}</Spin>
+      <Modal transitionName="" rootClassName={`external-board-modal board-submission-detail-modal ${mobile ? 'board-mobile-code-modal' : 'board-desktop-modal'}`} style={mobile ? undefined : desktopModalStyle(900, viewportSize)} title={`源代码 · 提交 #${currentSubmission?.submissionId || ''}`} open={codeModalOpen} onCancel={() => { submissionCodeRequest.current?.abort(); setCodeModalOpen(false); }} width={900} footer={null} centered destroyOnHidden>
+        {mobile ? <>
+          {currentSubmission && <div className="board-code-context"><strong>{currentSubmission.displayId} · {currentSubmission.problemName}</strong>{renderStatusTag(currentSubmission.status)}</div>}
+          <details className="board-code-metadata" key={currentSubmission?.submissionId}><summary>提交详情</summary>{submissionInfo}</details>
+        </> : <div className="board-submission-info">{submissionInfo}</div>}
+        {codeLoading ? <div className="board-problem-loading" role="status"><Spin size="small" />正在读取源代码</div>
+          : codeError ? <Alert type="info" showIcon title={codeError} /> : <SubmissionCodeBlock code={codeContent} language={codeLanguage} />}
+      </Modal>
+      <Modal title={`Reaction · 提交 #${reaction?.submissionId || ''}`} open={reaction !== null} onCancel={() => setReaction(null)}
+        width={560} centered destroyOnHidden rootClassName="external-board-modal"
+        footer={reactionUrl && <Button href={`${reactionUrl}?download=true`} icon={<DownloadOutlined />}>下载录像</Button>}>
+        {reaction && <>
+          {reactionError && <Alert type="error" showIcon title="录像暂时无法播放，请刷新提交记录后重试。" />}
+          <video key={reactionUrl} src={reactionUrl} controls autoPlay playsInline onError={() => setReactionError(true)}
+            style={{ display: 'block', width: '100%', maxHeight: '68dvh', background: '#000', borderRadius: 8 }} />
+        </>}
       </Modal>
     </div>
     </div>

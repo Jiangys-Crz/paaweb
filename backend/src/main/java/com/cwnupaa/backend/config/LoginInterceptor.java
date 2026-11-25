@@ -132,6 +132,8 @@ public class LoginInterceptor implements HandlerInterceptor {
         // Resolver authentication is its per-board password, checked by the service.
         if ("POST".equalsIgnoreCase(method) && uri.matches("/leaderboard/[0-9]+/resolver")) return true;
 
+        if ("HEAD".equalsIgnoreCase(method) && uri.matches("/leaderboard/[0-9]+/reactions/[0-9]+")) return true;
+
         boolean isAdminPath = isAdministrativePath(uri);
 
         if ("GET".equalsIgnoreCase(method) && "/user/me".equals(uri)) return true;

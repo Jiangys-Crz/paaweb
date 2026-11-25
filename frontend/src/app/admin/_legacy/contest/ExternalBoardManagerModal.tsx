@@ -98,10 +98,11 @@ export default function ExternalBoardManagerModal({ open, eventId, eventName, ev
             { title: '外榜 ID', dataIndex: 'boardId', width: 100 },
             { title: '外榜场次', dataIndex: 'name' },
             { title: '状态', dataIndex: 'externalOpen', width: 100, render: value => <Tag color={value ? 'green' : 'default'}>{value ? '已开放' : '未开放'}</Tag> },
-            { title: '操作', width: eventType === 'XCPC' ? 310 : 220, render: (_, board) => <Space wrap>
+            { title: '操作', width: eventType === 'XCPC' ? 360 : 280, render: (_, board) => <Space wrap>
               <Button icon={<EditOutlined />} size="small" onClick={() => { setConfigMode('board'); setEditingId(board.boardId); }}>外榜配置</Button>
               {eventType === 'XCPC' && <Button size="small" onClick={() => { setConfigMode('resolver'); setEditingId(board.boardId); }}>滚榜配置</Button>}
-              <Popconfirm title={`删除外榜“${board.name}”？`} description="将同时删除该外榜的题目和提交记录，无法恢复。比赛和其他外榜不受影响。" okText="删除" cancelText="取消" okButtonProps={{ danger: true }} onConfirm={() => remove(board.boardId)}>
+              <Button size="small" href={`/admin/contest/boards/${board.boardId}/balloons`}>气球分发</Button>
+              <Popconfirm title={`删除外榜“${board.name}”？`} description="将同时删除该外榜的题目、提交记录、Reaction 录像和气球任务，无法恢复。比赛和其他外榜不受影响。" okText="删除" cancelText="取消" okButtonProps={{ danger: true }} onConfirm={() => remove(board.boardId)}>
                 <Button danger size="small" icon={<DeleteOutlined />}>删除</Button>
               </Popconfirm>
             </Space> },

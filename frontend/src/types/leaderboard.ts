@@ -2,6 +2,7 @@ export interface ExternalBoardConfig {
   configSection?: 'board' | 'resolver';
   boardId: number;
   name: string;
+  overallGroupName?: string;
   eventId: number;
   isExternalOpen: boolean;
   isUnfrozen: boolean;
@@ -28,6 +29,7 @@ export interface ExternalBoardConfig {
 
 export interface BoardProblemConfig {
   displayId: string; 
+  color?: string | null;
   name: string;      
   score: number;
   timeLimit?: number;   
@@ -39,6 +41,7 @@ export interface BoardVO {
     eventId: number;
     title: string;
     sessionName?: string;
+    overallGroupName?: string;
     type: 'XCPC' | 'GPLT' | 'LANQIAO'; 
     status: 'PENDING' | 'RUNNING' | 'FROZEN' | 'ENDED';
     unfrozen?: boolean;
@@ -49,6 +52,7 @@ export interface BoardVO {
     isTeam?: number; 
     problems: {
         id: string;
+        color?: string | null;
         name: string;
         score: number;
         timeLimit?: number;
@@ -66,6 +70,13 @@ export interface BoardVO {
         minScore?: number;
     }[];
     rows: RankItem[];
+    awardGroups?: BoardAwardGroup[];
+}
+
+export interface BoardAwardGroup {
+  id: number;
+  name: string;
+  standings: { itemId: number; rank: number; medal?: RankItem['medal'] | null }[];
 }
 
 export interface BoardProblemInfo {
@@ -82,6 +93,7 @@ export interface MemberInfo {
 }
 
 export interface RankItem {
+  submitted?: boolean;
   rank: number;
   itemId: number; 
   name: string;   
@@ -134,6 +146,7 @@ export interface BoardStats {
 }
 
 export interface SubmissionVO {
+    hasReaction?: boolean;
     submissionId: number; 
     displayId: string;   
     problemName: string;

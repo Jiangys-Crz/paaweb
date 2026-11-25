@@ -62,6 +62,8 @@ public class WebConfig implements WebMvcConfigurer {
                         "/certificate/grant/public/**",
                         "/certificate/grant/guest/**",
                         "/error",
+                        "/board/*/balloons",
+                        "/board/*/balloons/**",
                         "/external/board/**", // Allow external crawler access without login session
                         "/external/**" // Allow all external API
                 );

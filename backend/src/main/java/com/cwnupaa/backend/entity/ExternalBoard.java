@@ -12,6 +12,7 @@ public class ExternalBoard {
     private Long boardId;
     private Long eventId;
     private String name;
+    private String overallGroupName;
     @TableField("is_external_open")
     private Boolean externalOpen;
     @TableField("is_unfrozen")

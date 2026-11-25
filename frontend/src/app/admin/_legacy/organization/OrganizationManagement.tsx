@@ -6,6 +6,7 @@ import { PlusOutlined, EditOutlined, DeleteOutlined, UploadOutlined, InfoCircleO
 import axios from 'axios';
 import ImportPreview, { ImportPreviewData } from '../components/ImportPreview';
 import { downloadExcelTemplate, readExcelRows, rowsToTsv } from '@/utils/excelImport';
+import { boundedTableStyles } from '@/utils/tableLayout';
 
 const IMPORT_HEADERS = ['学校名称', '学院名称', '专业名称'];
 
@@ -236,8 +237,8 @@ const OrganizationManagement: React.FC = () => {
         <Breadcrumb.Item>组织管理</Breadcrumb.Item>
       </Breadcrumb>
 
-      <Row gutter={16}>
-        <Col span={8}>
+      <Row gutter={[16, 16]}>
+        <Col xs={24} lg={8}>
           <Card 
             title="学校列表" 
             extra={
@@ -258,7 +259,7 @@ const OrganizationManagement: React.FC = () => {
               rowKey="universityId"
               pagination={false}
               size="small"
-              scroll={{ y: 450 }} 
+              styles={boundedTableStyles(490)}
               columns={[
                 { title: '名称', dataIndex: 'universityName' },
                 {
@@ -287,7 +288,7 @@ const OrganizationManagement: React.FC = () => {
           </Card>
         </Col>
 
-        <Col span={8}>
+        <Col xs={24} lg={8}>
           <Card 
             title={`学院列表 ${selectedUni ? `(${selectedUni.universityName})` : ''}`} 
             extra={<Button type="primary" size="small" disabled={!selectedUni} icon={<PlusOutlined />} onClick={() => openModal('school')}>添加</Button>}
@@ -305,7 +306,7 @@ const OrganizationManagement: React.FC = () => {
                   rowKey="schoolId"
                   pagination={false}
                   size="small"
-                  scroll={{ y: 450 }}
+                  styles={boundedTableStyles(490)}
                   columns={[
                     { title: '学院名称', dataIndex: 'schoolName' },
                     {
@@ -334,7 +335,7 @@ const OrganizationManagement: React.FC = () => {
           </Card>
         </Col>
 
-        <Col span={8}>
+        <Col xs={24} lg={8}>
           <Card 
             title={`专业列表 ${selectedSchool ? `(${selectedSchool.schoolName})` : ''}`} 
             extra={<Button type="primary" size="small" disabled={!selectedSchool} icon={<PlusOutlined />} onClick={() => openModal('major')}>添加</Button>}
@@ -352,7 +353,7 @@ const OrganizationManagement: React.FC = () => {
                   rowKey="majorId"
                   pagination={false}
                   size="small"
-                  scroll={{ y: 450 }}
+                  styles={boundedTableStyles(490)}
                   columns={[
                     { title: '专业名称', dataIndex: 'majorName' },
                     { title: '学制', dataIndex: 'schoolingYears', width: 60, render: (val) => `${val}Y` },

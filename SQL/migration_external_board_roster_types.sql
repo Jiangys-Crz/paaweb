@@ -1,0 +1,2 @@
+ALTER TABLE public.external_board_participant ADD COLUMN IF NOT EXISTS is_girl BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.external_board_participant ADD COLUMN IF NOT EXISTS is_star BOOLEAN NOT NULL DEFAULT FALSE;

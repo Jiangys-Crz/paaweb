@@ -3,6 +3,7 @@ package com.cwnupaa.backend.controller;
 import com.cwnupaa.backend.entity.Users;
 import com.cwnupaa.backend.mapper.UserMapper;
 import com.cwnupaa.backend.service.AccountSecurityService;
+import com.cwnupaa.backend.service.IdentityReviewDecisionService;
 import com.cwnupaa.backend.service.SecurityAuditService;
 import com.cwnupaa.backend.vo.UserProfileVO;
 import org.junit.jupiter.api.Test;
@@ -16,11 +17,13 @@ class AdminTargetProtectionTests {
     private final UserMapper users = mock(UserMapper.class);
     private final AccountSecurityService sessions = mock(AccountSecurityService.class);
     private final SecurityAuditService audit = mock(SecurityAuditService.class);
+    private final IdentityReviewDecisionService identityReviews = mock(IdentityReviewDecisionService.class);
     private final AdminUserController controller = new AdminUserController();
     AdminTargetProtectionTests() {
         ReflectionTestUtils.setField(controller, "userMapper", users);
         ReflectionTestUtils.setField(controller, "accountSecurityService", sessions);
         ReflectionTestUtils.setField(controller, "securityAuditService", audit);
+        ReflectionTestUtils.setField(controller, "identityReviewDecisionService", identityReviews);
     }
     private Users target(String role, String account) {
         var target = new Users(); target.setUserId(1L); target.setRole(role); target.setUserAccount(account); target.setEmail("old@example.invalid");
@@ -50,7 +53,7 @@ class AdminTargetProtectionTests {
     @Test void identityAuditCannotBeUsedAgainstRootOrHigherLevelAccounts() {
         var root = target("supper_admin", "admin"); root.setAccountStatus("pending");
         assertThat(controller.auditAuth(java.util.Map.of("userId", 1L, "pass", true, "reason", "checked"), operator("stu_admin", List.of("manage_user", "manage_user_status"))).getCode()).isEqualTo(403);
-        verify(users, never()).updateById(any(Users.class));
+        verifyNoInteractions(identityReviews);
     }
     @Test void authorizationUsesTheLockedCurrentRoleRatherThanAStaleUnprivilegedSnapshot() {
         Users stale = target("student", "user");

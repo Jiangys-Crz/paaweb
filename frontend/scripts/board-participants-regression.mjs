@@ -24,6 +24,25 @@ assert.deepEqual(select('all'), participants);
 assert.ok(select('girl').every(row => select('official').includes(row)));
 console.log('Board female participants remain a subset of official participants.');
 
+const overallStar = { itemId: 20, name: '组别参评队伍', rank: -1, isStar: true, group: 'star', medal: undefined, problemStatus: {} };
+const groupOfficial = api.withAwardGroupStanding(overallStar, { itemId: 20, rank: 1, medal: 'Gold' });
+assert.equal(groupOfficial.rank, 1);
+assert.equal(groupOfficial.isStar, false);
+assert.equal(groupOfficial.medal, 'Gold');
+assert.equal(api.getBoardParticipantKind(groupOfficial), 'official', 'Group eligibility overrides the overall star category.');
+assert.ok(api.matchesBoardParticipantType(groupOfficial, 'official'));
+const groupGirl = api.withAwardGroupStanding({ ...overallStar, isGirl: true }, { itemId: 20, rank: 2 });
+assert.equal(api.getBoardParticipantKind(groupGirl), 'girl');
+assert.equal(groupGirl.medal, undefined);
+const groupStar = api.withAwardGroupStanding({ ...groupOfficial, medal: 'Gold' }, { itemId: 20, rank: -1 });
+assert.equal(api.getBoardParticipantKind(groupStar), 'star', 'An overall official participant may be excluded in one award group.');
+assert.equal(groupStar.medal, undefined);
+assert.equal(api.withAwardGroupStanding({ ...groupOfficial, group: '星芒初绽' }, { itemId: 20, rank: 1 }).group, '星芒初绽');
+assert.equal(api.withAwardGroupStanding({ ...groupOfficial, group: '星芒初绽' }, { itemId: 20, rank: -1 }).group, '星芒初绽', 'Group exclusion keeps the contest category available to exports.');
+assert.equal(api.withAwardGroupStanding({ ...groupOfficial, group: 'Python程序设计' }, { itemId: 20, rank: -1 }).group, 'Python程序设计');
+assert.equal(overallStar.isStar, true, 'Projecting group eligibility preserves the overall row.');
+console.log('Award-group eligibility and medals override overall flags independently.');
+
 const boardRows = [
   { itemId: 11, rank: 1, name: '同名队伍', organization: 'Alpha University', members: 'Hidden Member', solved: 5 },
   { itemId: 12, rank: -1, name: '同名队伍', organization: 'Beta University', isStar: true, solved: 4 },
@@ -65,4 +84,15 @@ assert.equal(refreshed[0].rank, 1, 'Pinned rows use the latest rank after refres
 assert.equal(refreshed[0].solved, 6, 'Pinned rows use the latest score after refresh.');
 assert.equal(refreshed[0].boardPosition, 1);
 assert.equal(refreshed.filter(row => row.itemId === 13).length, 2);
+const importedRow = { itemId: -1, rank: 4, name: '校外导入队伍', organization: 'Alpha University' };
+const groupRows = [...boardRows, importedRow];
+const schoolPins = api.boardParticipantsAtInstitutions(groupRows, ['Alpha University']);
+assert.deepEqual(schoolPins, [11, -1]);
+const withSchoolPins = api.buildBoardDisplayRows(groupRows, [13, -1, ...schoolPins]);
+assert.deepEqual(withSchoolPins.filter(row => row.isPinned).map(row => [row.itemId, row.rank]), [[11, 1], [13, 2], [-1, 4]]);
+assert.equal(withSchoolPins.filter(row => !row.isPinned).length, groupRows.length);
+assert.equal(api.formatBoardSubmissionActivity({ submitted: true, solved: 0, problemStatus: {} }), '有提交', 'A compile error can leave every score cell empty.');
+assert.equal(api.formatBoardSubmissionActivity({ submitted: true, problemStatus: { A: { status: 'PENDING' } } }), '有提交');
+assert.equal(api.formatBoardSubmissionActivity({ submitted: false, problemStatus: {} }), '未提交');
+assert.equal(api.formatBoardSubmissionActivity({ problemStatus: {} }), '未知', 'Older responses cannot distinguish empty scores from no submissions.');
 console.log('Board search and multiple pinned rows preserve identities, original standings, and refreshed results.');

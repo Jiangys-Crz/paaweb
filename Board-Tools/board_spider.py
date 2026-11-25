@@ -48,6 +48,7 @@ class HydroClient(ApiClient):
             for item in data:
                 problems.append({
                     "display_id": item.get("problem_id"),
+                    "source_problem_id": item.get("source_problem_id"),
                     "title": item.get("problem_name"),
                     "score": item.get("problem_score", 100),
                     "time_limit": item.get("time"),
@@ -56,7 +57,7 @@ class HydroClient(ApiClient):
             return problems
         except Exception as e:
             logging.error(f"Hydro fetch problems error: {e}")
-            return []
+            return None
 
     def format_submit_time(self, t):
         if not t:
@@ -107,6 +108,7 @@ class HydroClient(ApiClient):
             for item in data:
                 submissions.append({
                     "rid": str(item.get("rid")),
+                    "source_problem_id": item.get("source_problem_id"),
                     "status": item.get("status"),
                     "score": item.get("score"),
                     "problem": item.get("problem"), # Hydro returns problem name usually
@@ -139,17 +141,21 @@ class XcpcClient(ApiClient):
             data = resp.json()
             problems = []
             for item in data:
-                problems.append({
+                problem = {
                     "display_id": item.get("displayId"),
+                    "source_problem_id": item.get("source_problem_id"),
                     "title": item.get("name"),
                     "score": item.get("score", 100), # Default 100 if missing
                     "time_limit": item.get("time"),
                     "memory_limit": item.get("memory")
-                })
+                }
+                if "color" in item:
+                    problem["color"] = item["color"]
+                problems.append(problem)
             return problems
         except Exception as e:
             logging.error(f"XCPC fetch problems error: {e}")
-            return []
+            return None
 
     def format_submit_time(self, t):
         if not t:
@@ -191,6 +197,7 @@ class XcpcClient(ApiClient):
             for item in data:
                 submissions.append({
                     "rid": str(item.get("rid")),
+                    "source_problem_id": item.get("source_problem_id"),
                     "status": item.get("status"),
                     "score": item.get("score"),
                     "problem": item.get("problem"),
@@ -359,20 +366,16 @@ class SpiderApp:
                 # 1. Fetch & Send Problems
                 logging.info("正在获取题目信息...")
                 problems = self.client.fetch_problems()
-                if problems:
-                    logging.info(f"获取到 {len(problems)} 个题目，正在发送...")
-                    self.send_to_backend(problems, "problems", config)
-                else:
-                    logging.warning("未获取到题目或题目列表为空")
-
-                # 2. Fetch & Send Submissions
-                logging.info("正在获取提交记录...")
-                submissions = self.client.fetch_submissions()
-                if submissions:
-                    logging.info(f"获取到 {len(submissions)} 条提交记录，正在发送...")
-                    self.send_to_backend(submissions, "submissions", config)
-                else:
-                    logging.info("未获取到提交记录")
+                if problems is None:
+                    logging.warning("题目获取失败，本轮跳过同步")
+                elif self.send_to_backend(problems, "problems", config) and problems:
+                    logging.info("正在获取提交记录...")
+                    submissions = self.client.fetch_submissions()
+                    if submissions:
+                        logging.info(f"获取到 {len(submissions)} 条提交记录，正在发送...")
+                        self.send_to_backend(submissions, "submissions", config)
+                    else:
+                        logging.info("未获取到提交记录")
 
                 logging.info(f"本轮同步完成，休眠 {config['interval']} 秒...")
             except Exception as e:
@@ -392,6 +395,9 @@ class SpiderApp:
             data_type: data
         }
         
+        if data_type == "problems":
+            payload["full_snapshot"] = True
+
         # Strategy:
         # 1. If user provided /api suffix, respect it.
         # 2. Else, try /api/external/... (Nginx proxy usually)
@@ -416,12 +422,14 @@ class SpiderApp:
                 res_json = resp.json()
                 if res_json.get('code') == 200:
                     logging.info(f"[{data_type}] 推送成功: {res_json.get('data')}")
+                    return True
                 else:
                     logging.error(f"[{data_type}] 推送业务失败: {res_json.get('msg')}")
             else:
                 logging.error(f"[{data_type}] 推送HTTP失败: {resp.status_code} {resp.text[:200]}")
         except Exception as e:
             logging.error(f"[{data_type}] 推送网络错误: {e}")
+        return False
 
 if __name__ == "__main__":
     root = tk.Tk()

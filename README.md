@@ -207,6 +207,8 @@ bash scripts/reset-admin-password.sh
 | `SPRING_MAIL_SSL_ENABLED` | `false`；例如使用 465 隐式 TLS 时改为 `true` |
 | `SPRING_MAIL_STARTTLS_ENABLED` | `true`；按服务商要求配置 |
 | `HYDRO_BASE_URL` | 默认空；可选 Hydro 站点地址 |
+| `CERTIFICATE_EXTERNAL_TOKEN_SECRET` | 证书文件短期令牌签名密钥。生产建议至少 32 个随机字符，多实例使用相同密钥 |
+| `CERTIFICATE_EXTERNAL_PUBLIC_BASE_URL` | 证书文件链接对外 API 根地址（含 `/api`），留空时根据请求生成 |
 | `NEXT_PUBLIC_SCHOOL_OJ_URL` | 默认空；前端学校 OJ 跳转地址，修改后需要重新构建前端 |
 | `QQ_BOT_IMAGE_HOSTS` | 默认空；额外允许机器人读取图片的 HTTPS 主机，多个主机用逗号分隔；站点自身主机自动允许 |
 | `CRAWLER_SERVICE_URL` | `http://localhost:8000`；可选练习统计采集服务地址；Compose 不内置该服务 |
@@ -523,9 +525,15 @@ docker compose config --quiet
 
 外榜支持 XCPC、天梯赛和蓝桥杯，提供响应式题格、按排名排列的搜索置顶、悬浮提交详情和完整长图 PDF 导出。外榜名称按“比赛名称 - 场次”显示；场次可填写正式赛、热身赛或自定义文字。滚榜开场以比赛名称为主标题、场次为副标题。
 
-外榜与滚榜分别配置。XCPC 的滚榜在每个外榜中独立开启，可设置密码、封榜时间、播放间隔、队伍照片、中央赛事封面、学校/学院 LOGO 和奖项。默认显示冠军、亚军、季军及“最佳女队 Best Female”，均可调整；打星队伍不计正式名次。滚榜仅替换中央赛事图片，保留标题和 ICPC Tools 署名。按下空格可推进，Shift+Q 退出；完整键位见滚榜帮助。状态色统一为一血 `#1B5E20`、封榜 `#1447E6`、AC `#4CAF50`、WA `#D32F2F`。
+外榜与滚榜分别配置。XCPC 的滚榜在每个外榜中独立开启，可设置密码、封榜时间、播放间隔、队伍照片、中央赛事封面、学校/学院 LOGO 和奖项。默认显示冠军、亚军、季军及“最佳女队 Best Female”，均可调整；打星队伍不计正式名次。滚榜开场使用中央赛事图片、平台版本和 ICPC Tools Resolver 署名。桌面可按空格推进、Shift+Q 退出，手机可用底部按钮控制播放。状态色统一为一血 `#1B5E20`、封榜 `#1447E6`、AC `#4CAF50`、WA `#D32F2F`。
 
 报名指导老师保持选填，提示“选填指导老师（可填班主任）”，多位老师通过“添加”逐个录入。报名结束后不可取消报名；名单公示复用外榜参赛者卡片。后台 Excel 导出读取全部筛选结果，不受列表每页 100 条的限制。批量邮件可按“学校＋学号”粘贴或导入 Excel，收件地址取自站内账号已绑定邮箱；导入后仍需确认发送。
+
+外榜支持导入独立的个人或团队名单，按「学校＋学号」更新已有参赛者，并按组别设置评奖资格和名额。XCPC 滚榜可依次揭晓总榜和各评奖组别。外榜还支持 Reaction 录像、按题目颜色分发气球、分发员账号和手机拍摄滚榜照片。题单按稳定的来源题目 ID 同步，保留改题号前的历史提交。推送格式见 [多外榜与推送接口](docs/多外榜与推送接口.md) 和 [XCPC Next 比赛系统 API](docs/XCPC-Next比赛系统API.md)。
+
+在「接口管理」可为外部 API Key 独立授予「证书信息读取」和「CP Tracker数据获取」。证书接口按学校和学号查询，文件链接有效期为 15 分钟。Tracker 接口提供刷题概览、提交分页、按时间段统计首次通过题数及 OJ 账号绑定信息。学校 OJ 的题目链接使用 `HYDRO_BASE_URL`。接口示例见 [证书查询 API](docs/证书信息查询API.md)。
+
+在「系统配置 → 实名认证 AI 审核」可配置兼容 Chat Completions 的视觉模型。启用后，待审学生材料会进入队列，接口错误最多重试 5 次；管理员也可从待审队列发起审核。请按部署要求配置服务地址、模型和 API Key。
 
 ### 已有部署升级
 
@@ -540,7 +548,21 @@ for migration in \
   migration_resolver_playback.sql \
   migration_resolver_settings.sql \
   migration_external_board_session_names.sql \
-  migration_signup_advisor_format.sql
+  migration_signup_advisor_format.sql \
+  migration_external_app_permissions.sql \
+  migration_external_certificate_api.sql \
+  migration_external_board_roster.sql \
+  migration_external_board_roster_types.sql \
+  migration_external_board_award_groups.sql \
+  migration_external_board_roster_management.sql \
+  migration_external_board_roster_photos.sql \
+  migration_external_board_reactions_balloons.sql \
+  migration_external_board_problem_sync.sql \
+  migration_external_board_problem_color.sql \
+  migration_balloon_runner_accounts.sql \
+  migration_external_board_score_precision.sql \
+  migration_identity_review.sql \
+  migration_identity_review_retries.sql
 do
   docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "SQL/$migration"
 done
@@ -560,7 +582,7 @@ python3 scripts/check-public-release.py
 cd frontend
 npm ci
 npm run test:resolver
-node scripts/resolver-awards-regression.mjs
+npm run test:board-participants
 node scripts/award-team-selection-regression.mjs
 ```
 

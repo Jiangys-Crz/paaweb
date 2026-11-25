@@ -8,6 +8,7 @@ public class ChartScopeVO {
     private List<String> timeLabels;
 
     private List<Integer> timeValues;
+    private List<int[]> timeDifficultyValues;
 
     public List<Integer> getDifficultyDistribution() {
         return difficultyDistribution;
@@ -31,5 +32,13 @@ public class ChartScopeVO {
 
     public void setTimeValues(List<Integer> timeValues) {
         this.timeValues = timeValues;
+    }
+
+    public List<int[]> getTimeDifficultyValues() {
+        return timeDifficultyValues;
+    }
+
+    public void setTimeDifficultyValues(List<int[]> timeDifficultyValues) {
+        this.timeDifficultyValues = timeDifficultyValues;
     }
 }

@@ -6,7 +6,8 @@ import com.cwnupaa.backend.mapper.AdminPermissionsMapper;
 import com.cwnupaa.backend.service.AccountSecurityService;
 import com.cwnupaa.backend.service.AuthStateChangeService;
 import com.cwnupaa.backend.vo.UserProfileVO;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -14,9 +15,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 class ResolverParticipantAuthorizationTests {
-    private static final String ROUTE = "/leaderboard/admin/7/resolver/participants";
-
-    @Test void finalResultsRequireContestManagementPermission() throws Exception {
+    @ParameterizedTest
+    @CsvSource({
+            "GET, /leaderboard/admin/7/resolver/participants",
+            "GET, /leaderboard/admin/7/resolver/photos/export",
+            "GET, /leaderboard/admin/7/resolver/capture",
+            "GET, /leaderboard/admin/7/resolver/capture/thumbnails/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
+            "POST, /leaderboard/admin/7/resolver/capture/11",
+            "POST, /leaderboard/admin/7/resolver/capture/-21"
+    })
+    void resolverManagementRoutesRequireContestPermission(String method, String route) throws Exception {
         var interceptor = new LoginInterceptor();
         var accountSecurity = mock(AccountSecurityService.class);
         var permissions = mock(AdminPermissionsMapper.class);
@@ -25,14 +33,14 @@ class ResolverParticipantAuthorizationTests {
         ReflectionTestUtils.setField(interceptor, "authStateChangeService", mock(AuthStateChangeService.class));
 
         var anonymous = new MockHttpServletResponse();
-        assertThat(interceptor.preHandle(new MockHttpServletRequest("GET", ROUTE), anonymous, new Object())).isFalse();
+        assertThat(interceptor.preHandle(new MockHttpServletRequest(method, route), anonymous, new Object())).isFalse();
         assertThat(anonymous.getStatus()).isEqualTo(401);
         assertThat(anonymous.getContentAsString()).doesNotContain("participants", "solved", "penalty");
 
         var dbUser = new Users(); dbUser.setUserId(2L); dbUser.setRole("student"); dbUser.setAccountStatus("normal");
         when(accountSecurity.validateSession(any())).thenReturn(dbUser);
         var sessionUser = new UserProfileVO(); sessionUser.setUserId(2L); sessionUser.setRole("student"); sessionUser.setAccountStatus("normal");
-        var request = new MockHttpServletRequest("GET", ROUTE); request.getSession().setAttribute("user", sessionUser);
+        var request = new MockHttpServletRequest(method, route); request.getSession().setAttribute("user", sessionUser);
         var student = new MockHttpServletResponse();
         assertThat(interceptor.preHandle(request, student, new Object())).isFalse();
         assertThat(student.getStatus()).isEqualTo(403);

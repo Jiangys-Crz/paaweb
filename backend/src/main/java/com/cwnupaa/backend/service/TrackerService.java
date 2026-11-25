@@ -37,6 +37,7 @@ import java.util.stream.Collectors;
 @Service
 public class TrackerService {
 
+    static final ZoneId TRACKER_ZONE = ZoneId.of("Asia/Shanghai");
     private static final Logger log = LoggerFactory.getLogger(TrackerService.class);
 
     private final OjUserAccountMapper ojUserAccountMapper;
@@ -84,12 +85,14 @@ public class TrackerService {
         List<OjPracticeRecord> allRecords = practiceRecordMapper.selectList(new QueryWrapper<OjPracticeRecord>().eq("user_id", userId));
 
         TrackerDashboardVO vo = new TrackerDashboardVO();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(TRACKER_ZONE);
 
         vo.setTotalSolved((long) allRecords.size());
         vo.setLast7DaysSolved(countAfter(allRecords, now.minusDays(7)));
         vo.setLast30DaysSolved(countAfter(allRecords, now.minusDays(30)));
         vo.setLastYearSolved(countAfter(allRecords, now.minusYears(1)));
+        LocalDateTime yearStart = now.toLocalDate().withDayOfYear(1).atStartOfDay();
+        vo.setThisYearSolved(allRecords.stream().filter(record -> !record.getAcTime().isBefore(yearStart)).count());
 
         vo.setPlatformStats(calculatePlatformStats(allRecords));
 
@@ -144,32 +147,27 @@ public class TrackerService {
 
     private ChartScopeVO calculateChartScope(List<OjPracticeRecord> allRecords, int days, LocalDateTime now) {
         LocalDateTime start = now.minusDays(days);
-        List<OjPracticeRecord> scopeRecords = allRecords.stream().filter(r -> r.getAcTime().isAfter(start)).collect(Collectors.toList());
         ChartScopeVO vo = new ChartScopeVO();
-        int[] diffCounts = new int[10];
-        for (OjPracticeRecord r : scopeRecords) {
-            diffCounts[getDifficultyIndex(parseDifficulty(r.getProblemDifficulty()))]++;
-        }
-        List<Integer> diffList = new ArrayList<>();
-        for (int c : diffCounts) diffList.add(c);
-        vo.setDifficultyDistribution(diffList);
-        Map<String, Integer> timeMap = new LinkedHashMap<>();
-        DateTimeFormatter fmt;
+        Map<String, int[]> timeMap = new LinkedHashMap<>();
         boolean byMonth = days > 31;
+        DateTimeFormatter fmt = DateTimeFormatter.ofPattern(byMonth ? "yyyy-MM" : "MM-dd");
         if (byMonth) {
-            fmt = DateTimeFormatter.ofPattern("yyyy-MM");
-            for (int i = 11; i >= 0; i--) timeMap.put(now.minusMonths(i).format(fmt), 0);
+            for (int i = 11; i >= 0; i--) timeMap.put(now.minusMonths(i).format(fmt), new int[10]);
         } else {
-            fmt = DateTimeFormatter.ofPattern("MM-dd");
-            for (int i = days - 1; i >= 0; i--) timeMap.put(now.minusDays(i).format(fmt), 0);
+            for (int i = days - 1; i >= 0; i--) timeMap.put(now.minusDays(i).format(fmt), new int[10]);
         }
-        for (OjPracticeRecord r : scopeRecords) {
-            String key = r.getAcTime().format(fmt);
-            if (!byMonth && days > 31) key = r.getAcTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"));
-            if (timeMap.containsKey(key)) timeMap.put(key, timeMap.get(key) + 1);
+        int[] diffCounts = new int[10];
+        for (OjPracticeRecord record : allRecords) {
+            if (!record.getAcTime().isAfter(start)) continue;
+            int difficultyIndex = getDifficultyIndex(parseDifficulty(record.getProblemDifficulty()));
+            diffCounts[difficultyIndex]++;
+            int[] timeCounts = timeMap.get(record.getAcTime().format(fmt));
+            if (timeCounts != null) timeCounts[difficultyIndex]++;
         }
+        vo.setDifficultyDistribution(Arrays.stream(diffCounts).boxed().toList());
         vo.setTimeLabels(new ArrayList<>(timeMap.keySet()));
-        vo.setTimeValues(new ArrayList<>(timeMap.values()));
+        vo.setTimeValues(timeMap.values().stream().map(counts -> Arrays.stream(counts).sum()).toList());
+        vo.setTimeDifficultyValues(new ArrayList<>(timeMap.values()));
         return vo;
     }
 
@@ -199,7 +197,7 @@ public class TrackerService {
         return result;
     }
 
-    private int parseDifficulty(String diffStr) {
+    static int parseDifficulty(String diffStr) {
         if (diffStr == null || diffStr.trim().isEmpty() || "N/A".equalsIgnoreCase(diffStr)) return -1;
         try {
             return Integer.parseInt(diffStr);
@@ -417,7 +415,7 @@ public class TrackerService {
 
                 Object timeObj = subMap.get("solve_time");
                 long solveTime = (timeObj instanceof Number) ? ((Number) timeObj).longValue() : 0L;
-                record.setAcTime(LocalDateTime.ofInstant(Instant.ofEpochSecond(solveTime), ZoneId.systemDefault()));
+                record.setAcTime(LocalDateTime.ofInstant(Instant.ofEpochSecond(solveTime), TRACKER_ZONE));
 
                 if (subMap.containsKey("tags") && subMap.get("tags") instanceof List) {
                     record.setProblemTag(String.join(",", (List<String>) subMap.get("tags")));

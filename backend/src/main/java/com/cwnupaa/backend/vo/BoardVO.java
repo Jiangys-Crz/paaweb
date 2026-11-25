@@ -1,5 +1,7 @@
 package com.cwnupaa.backend.vo;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -12,6 +14,9 @@ public class BoardVO {
     private Long eventId;
     private String title;
     private String sessionName;
+    private String overallGroupName = "总榜";
+    public String getOverallGroupName() { return overallGroupName; }
+    public void setOverallGroupName(String name) { overallGroupName = name; }
     public String getSessionName() { return sessionName; }
     public void setSessionName(String value) { sessionName = value; }
     private String type;
@@ -28,6 +33,16 @@ public class BoardVO {
 
     private List<ProblemInfo> problems;
     private List<RankItemVO> rows;
+    private List<AwardGroup> awardGroups = List.of();
+
+    public record AwardGroup(Long id, String name, List<AwardStanding> standings,
+                             @JsonIgnore GroupAwardOptions options) {}
+    public record AwardStanding(Long itemId, int rank, String medal) {}
+    public record GroupAwardOptions(boolean podium, boolean bestFemale, boolean firstToSolve,
+                                    boolean solvedCount, boolean customAwards) {}
+
+    public List<AwardGroup> getAwardGroups() { return awardGroups; }
+    public void setAwardGroups(List<AwardGroup> awardGroups) { this.awardGroups = awardGroups; }
 
     public Long getEventId() {
         return eventId;
@@ -120,6 +135,7 @@ public class BoardVO {
     public static class ProblemInfo {
         private String id;
         private String name;
+        private String color;
         private Integer score;
         private Integer timeLimit;
         private Integer memoryLimit;
@@ -150,6 +166,9 @@ public class BoardVO {
         public void setName(String name) {
             this.name = name;
         }
+
+        public String getColor() { return color; }
+        public void setColor(String color) { this.color = color; }
 
         public Integer getScore() {
             return score;

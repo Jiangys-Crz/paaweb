@@ -16,7 +16,9 @@
 .resolver-award-field-value { padding:.5cqh 0 0; color:#f1f5fb; text-align:center; font-size:3.55cqh; font-weight:700; line-height:1.25; text-shadow:0 1px 3px #0b1220; }
 .resolver-award-field.prominent .resolver-award-field-value { font-size:4.45cqh; }
 .resolver-award-prizes { border:0; }
+.resolver-award-group-name { width:100%; color:inherit; opacity:.78; text-align:center; font-size:1.8cqh; margin:0; letter-spacing:.04em; }
 .resolver-award-plaque { position:relative; display:flex; justify-content:center; align-items:center; margin-top:.35cqh; padding:1cqh .7cqh; border:1px solid #40526b; border-radius:4px; box-shadow:inset 0 0 0 3px rgba(255,255,255,.035); color:#cbd6e4; background:#1b2a3e; text-align:center; font-size:3.8cqh; line-height:1.1; font-weight:700; }
+.resolver-award-plaque-content { position:relative; z-index:1; width:100%; display:flex; flex-direction:column; align-items:center; gap:.35cqh; }
 .resolver-award-plaque-text { width:100%; position:relative; z-index:1; }
 .resolver-award-plaque-ornament { position:absolute; inset:5px; width:calc(100% - 10px); height:calc(100% - 10px); color:inherit; opacity:.3; pointer-events:none; }
 .resolver-award-plaque::after { content:""; position:absolute; inset:4px; border:1px solid currentColor; border-radius:3px; opacity:.18; pointer-events:none; }
@@ -42,8 +44,10 @@
 .resolver-group-view { background:#0b1220; color:#f0f4fb; }
 .resolver-group-title { position:absolute; top:0; left:0; right:0; overflow:hidden; border-bottom:1px solid currentColor; text-align:center; white-space:nowrap; font-size:var(--resolver-group-title); font-weight:bold; line-height:1.08; }
 .resolver-group-title.photo-title { height:var(--resolver-group-header); }
+.resolver-group-name { padding:.55cqh 2cqh .3cqh; font-size:2.5cqh; color:#9eafc4; }
 .resolver-group-list-window { position:absolute; left:0; right:0; bottom:0; overflow:hidden; }
 .resolver-group-list { position:absolute; left:0; right:0; top:100%; }
+.resolver-group-view.ranked-list .resolver-group-list { top:0; }
 .resolver-group-list-row { display:flex; align-items:center; justify-content:center; height:var(--resolver-group-row); gap:8px; padding:0 20px; white-space:nowrap; font-size:var(--resolver-group-font); font-weight:400; }
 .resolver-group-list-row[class*="selected-"] { color:rgba(92,138,231,.941); }
 .resolver-group-list-row.selected-FTS { color:#60d29d; }
@@ -60,3 +64,33 @@
 
 .resolver-photo-tile>.resolver-award-visual { width:100%; height:100%; }
 .resolver-photo-tile .resolver-medal-illustration { width:65%; height:88%; }
+
+.resolver-compact .resolver-award-view {
+  grid-template-columns:minmax(0, 1fr);
+  grid-template-rows:minmax(0, .85fr) minmax(0, 1fr);
+}
+.resolver-compact .resolver-award-panel { display:block; min-height:0; padding:10px 14px 14px; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; }
+.resolver-compact .resolver-award-watermark { width:72px; max-height:72px; left:auto; right:12px; top:10px; transform:none; opacity:.14; }
+.resolver-compact .resolver-award-fields { display:flex; flex-direction:column; overflow:visible; }
+.resolver-compact .resolver-award-field { display:grid; grid-template-columns:4.3em minmax(0, 1fr); align-items:baseline; gap:4px 10px; padding:7px 0; font-size:13px; }
+.resolver-compact .resolver-award-field-heading { font-size:13px; line-height:1.4; letter-spacing:normal; }
+.resolver-compact .resolver-award-field-heading span:last-child, .resolver-compact .resolver-award-stats small { display:none; }
+.resolver-compact .resolver-award-field-value, .resolver-compact .resolver-award-field.prominent .resolver-award-field-value { padding:0; text-align:left; font-size:16px; line-height:1.4; }
+.resolver-compact .resolver-award-panel .resolver-overflow, .resolver-compact .resolver-award-panel .resolver-overflow-text { width:auto; white-space:normal; overflow-wrap:anywhere; animation:none; transform:none; }
+.resolver-compact .resolver-award-field.resolver-award-prizes { order:-1; border-bottom:1px solid #33445b; padding:0 0 9px; }
+.resolver-compact .resolver-award-group-name { margin:0; font-size:13px; text-align:center; }
+.resolver-compact .resolver-award-plaque-content { gap:2px; align-items:center; }
+.resolver-compact .resolver-award-plaque { grid-column:1/-1; min-height:34px; margin:0; padding:6px 12px; font-size:19px; }
+.resolver-compact .resolver-award-stats { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0, 1fr); margin-top:10px; }
+.resolver-compact .resolver-award-stats > div { display:grid; align-content:center; justify-content:start; gap:3px; min-height:48px; border:0; padding:6px 9px; }
+.resolver-compact .resolver-award-stats span { font-size:12px; }
+.resolver-compact .resolver-award-stats strong, .resolver-compact .resolver-award-stats-value { max-width:100%; text-align:left; font-size:18px; }
+.resolver-compact .resolver-group-title { font-size:clamp(18px, 5.6vw, 28px); }
+.resolver-compact .resolver-group-name { padding:6px 8px 2px; font-size:14px; }
+.resolver-compact .resolver-group-list-row { justify-content:flex-start; padding:0 12px; font-size:clamp(15px, 4.2vw, 19px); }
+.resolver-compact .resolver-group-photos { justify-content:safe center; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; }
+.resolver-compact .resolver-photo-row { flex:none; }
+.resolver-compact .resolver-photo-caption { min-height:24px; font-size:12px; }
+@media (orientation:landscape) {
+  .resolver-compact .resolver-award-view { grid-template-columns:minmax(0, 1fr) minmax(0, 1.15fr); grid-template-rows:minmax(0, 1fr); }
+}

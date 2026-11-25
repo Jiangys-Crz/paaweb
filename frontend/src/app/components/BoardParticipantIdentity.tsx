@@ -18,12 +18,13 @@ export function BoardParticipantMarkers({ row }: { row: Pick<Participant, 'isSta
   return <>{(row.isGirl || row.group === 'girl') && <span className="board-participant-marker" role="img" aria-label="女生队伍">👧</span>}{isUnofficial(row) && <span className="board-participant-marker" role="img" aria-label="打星参赛">⭐</span>}</>;
 }
 
-function ParticipantDetails({ row, isTeam }: Props) {
+export function BoardParticipantDetails({ row, isTeam, awardGroups }: Props & { awardGroups?: string[] }) {
   const unofficial = isUnofficial(row);
   const fields = [
     ['学校/组织', 'School / Org', row.organization || '—'],
     [isTeam ? '参赛队伍编号' : '参赛者编号', isTeam ? 'Team ID' : 'Participant ID', String(row.itemId)],
     [isTeam ? '队名' : '姓名', isTeam ? 'Team name' : 'Name', row.name],
+    ...(awardGroups?.length ? [['排名分组', 'Ranking group', awardGroups.join('、')]] : []),
     ['指导老师', 'Coach', coachName(row)],
     [isTeam ? '队伍成员' : '选手', isTeam ? 'Members' : 'Participant', memberNames(row) || (isTeam ? '无' : row.name)],
   ];
@@ -44,7 +45,7 @@ export function BoardParticipantWatermark({ row }: { row: Pick<Participant, 'org
 
 export function BoardParticipantMetadata({ row, isTeam }: Props) {
   const members = memberNames(row) || (isTeam ? '无' : row.name);
-  return <Popover trigger={['hover', 'focus']} placement="topLeft" arrow={false} content={<ParticipantDetails row={row} isTeam={isTeam} />} mouseEnterDelay={.15}>
+  return <Popover trigger={['hover', 'focus']} placement="topLeft" arrow={false} content={<BoardParticipantDetails row={row} isTeam={isTeam} />} mouseEnterDelay={.15}>
     <button type="button" className="board-participant-details-trigger" aria-label={`查看${row.name}的${isTeam ? '队伍' : '参赛者'}详情`}>
       <span className="board-participant-meta" aria-label={`指导老师：${coachName(row)}`}><UserOutlined aria-hidden /><span>{coachName(row)}</span></span>
       <span className="board-participant-meta" aria-label={`${isTeam ? '队伍成员' : '选手'}：${members}`}><TeamOutlined aria-hidden /><span>{members}</span></span>

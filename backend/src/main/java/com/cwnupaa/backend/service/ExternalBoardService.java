@@ -1,6 +1,7 @@
 package com.cwnupaa.backend.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cwnupaa.backend.dto.ExternalBoardConfigDTO;
 import com.cwnupaa.backend.dto.ResolverSettingsDTO;
@@ -22,6 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.dao.DuplicateKeyException;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -34,6 +37,8 @@ import java.util.stream.Collectors;
 @Service
 public class ExternalBoardService {
     private static final Set<String> LANQIAO_ZERO_VERDICTS = Set.of("CE", "COMPILE ERROR", "COMPILATION ERROR", "WAITING", "QUEUEING", "JUDGING", "COMPILING", "PENDING");
+    private static final int DEFAULT_PROBLEM_SCORE = 100;
+    private static final BigDecimal PERCENT_MAXIMUM = BigDecimal.valueOf(100);
 
     private final ObjectMapper jsonMapper = new ObjectMapper();
     @Autowired
@@ -61,6 +66,9 @@ public class ExternalBoardService {
     @Autowired
     private ResolverEngineService resolverEngineService;
     @Autowired private UniversityMapper universityMapper;
+    @Autowired private BoardReactionService boardReactionService;
+    @Autowired private ExternalBoardRosterService externalBoardRosterService;
+    @Autowired private ExternalBoardAwardGroupService externalBoardAwardGroupService;
 
     private ExternalBoard requireBoard(Long boardId) {
         ExternalBoard board = boardId == null ? null : externalBoardMapper.selectById(boardId);
@@ -115,6 +123,12 @@ public class ExternalBoardService {
         lockBoard(boardId);
         // Foreign keys cascade only this board's problems and submissions.
         externalBoardMapper.deleteById(boardId);
+        boardReactionService.deleteBoardAfterCommit(boardId);
+    }
+
+    public void cleanUpEventReactionsAfterCommit(Long eventId) {
+        externalBoardMapper.selectList(new QueryWrapper<ExternalBoard>().eq("event_id", eventId).select("board_id"))
+                .forEach(board -> boardReactionService.deleteBoardAfterCommit(board.getBoardId()));
     }
 
     public ExternalBoardSummaryVO boardInfo(Long boardId) {
@@ -134,6 +148,7 @@ public class ExternalBoardService {
         query.orderByDesc("board_id");
         List<ExternalBoard> boards = externalBoardMapper.selectList(query);
         if (boards.isEmpty()) return List.of();
+        Map<Long, Long> importedCounts = externalBoardRosterService.participantCounts(boards.stream().map(ExternalBoard::getBoardId).toList());
         Map<Long, Event> events = eventMapper.selectBatchIds(boards.stream().map(ExternalBoard::getEventId).distinct().toList())
                 .stream().collect(Collectors.toMap(Event::getEventId, e -> e));
         Map<Long, Long> counts = new HashMap<>();
@@ -148,10 +163,69 @@ public class ExternalBoardService {
             BeanUtils.copyProperties(board, vo);
             vo.setEventName(event.getName());
             vo.setSignupCount(counts.computeIfAbsent(event.getEventId(), key -> Integer.valueOf(1).equals(event.getIsTeam())
-                    ? signupTeamMapper.countApproved(key) : signupPersonalMapper.countApproved(key)));
+                    ? signupTeamMapper.countApproved(key) : signupPersonalMapper.countApproved(key))
+                    + importedCounts.getOrDefault(board.getBoardId(), 0L));
             result.add(vo);
         }
+        if (publicOnly) sortPublicBoards(result);
         return result;
+    }
+
+    /**
+     * 外榜列表与比赛报名列表保持同样的“未结束在前、已结束在后”结构：
+     * 未开始的按实际开始时间升序（最近要开始的在最上面），进行中的紧随其后；
+     * 已结束的放在最后，按实际开始时间倒序排列。
+     */
+    private void sortPublicBoards(List<ExternalBoardSummaryVO> boards) {
+        LocalDateTime now = LocalDateTime.now();
+        boards.sort((first, second) -> comparePublicBoards(first, second, now));
+    }
+
+    private int comparePublicBoards(ExternalBoardSummaryVO first, ExternalBoardSummaryVO second, LocalDateTime now) {
+        int firstPhase = boardPhase(first, now);
+        int secondPhase = boardPhase(second, now);
+        if (firstPhase != secondPhase) return Integer.compare(firstPhase, secondPhase);
+
+        if (firstPhase == 2) {
+            int compared = compareNullableDesc(boardStart(first), boardStart(second));
+            if (compared != 0) return compared;
+            compared = compareNullableDesc(boardEnd(first), boardEnd(second));
+            if (compared != 0) return compared;
+        } else {
+            int compared = compareNullableAsc(boardStart(first), boardStart(second));
+            if (compared != 0) return compared;
+        }
+        return Long.compare(second.getBoardId(), first.getBoardId());
+    }
+
+    private static int boardPhase(ExternalBoardSummaryVO board, LocalDateTime now) {
+        LocalDateTime start = boardStart(board);
+        LocalDateTime end = boardEnd(board);
+        if (end != null && now.isAfter(end)) return 2;
+        if (start != null && now.isBefore(start)) return 0;
+        return 1;
+    }
+
+    private static LocalDateTime boardStart(ExternalBoardSummaryVO board) {
+        return board.getActualStartTime() != null ? board.getActualStartTime() : board.getEventStart();
+    }
+
+    private static LocalDateTime boardEnd(ExternalBoardSummaryVO board) {
+        return board.getActualEndTime() != null ? board.getActualEndTime() : board.getEventEnd();
+    }
+
+    private static int compareNullableAsc(LocalDateTime first, LocalDateTime second) {
+        if (first == null && second == null) return 0;
+        if (first == null) return 1;
+        if (second == null) return -1;
+        return first.compareTo(second);
+    }
+
+    private static int compareNullableDesc(LocalDateTime first, LocalDateTime second) {
+        if (first == null && second == null) return 0;
+        if (first == null) return 1;
+        if (second == null) return -1;
+        return second.compareTo(first);
     }
 
     // A competition contributes to rating once, using its earliest open board.
@@ -174,6 +248,7 @@ public class ExternalBoardService {
         if (rankUnavailable) {
             Map<Long,RankItemVO> roster=new LinkedHashMap<>();
             prepareParticipantInfo(event,roster,false);
+            roster.putAll(externalBoardRosterService.rankRows(boardId, isTeamEvent(event), false, false));
             rows=new ArrayList<>(roster.values());
             enrichOrganizations(rows,getConfig(boardId).getOrganizationDisplay());
             rows.sort(Comparator.comparing(row -> row.getName()==null ? "" : row.getName()));
@@ -192,14 +267,45 @@ public class ExternalBoardService {
         return Map.of("rankUnavailable", rankUnavailable, "participants", participants);
     }
 
+    public record CaptureParticipant(String id, String name, String members, String organization,
+                                     String seatNumber, List<String> seats, String thumbnailUrl) {}
+
+    public record CaptureRoster(String eventName, String boardName, boolean team, String organizationDisplay,
+                                List<CaptureParticipant> participants) {}
+
+    private record CaptureSeats(String primary, List<String> all) {}
+
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public CaptureRoster captureRoster(Long boardId) {
+        ExternalBoard board = requireBoard(boardId);
+        Event event = resolverPhotoService.photoEvent(boardId);
+        boolean team = isTeamEvent(event);
+        String display = organizationDisplay(board);
+        Map<Long, RankItemVO> roster = new LinkedHashMap<>();
+        Map<Long, CaptureSeats> seats = new HashMap<>();
+        prepareParticipantInfo(event, roster, false, seats);
+        roster.putAll(externalBoardRosterService.rankRows(boardId, team, false, false));
+        var rows = new ArrayList<>(roster.values());
+        enrichOrganizations(rows, display);
+        Map<Long, String> thumbnails = resolverPhotoService.captureThumbnails(boardId);
+        var participants = rows.stream().map(row -> {
+            CaptureSeats assigned = seats.get(row.getItemId());
+            return new CaptureParticipant(row.getItemId().toString(), row.getName(), row.getMembers(),
+                    row.getOrganization(), assigned == null ? null : assigned.primary(), assigned == null ? List.of() : assigned.all(),
+                    thumbnails.get(row.getItemId()));
+        }).toList();
+        return new CaptureRoster(event.getName(), board.getName(), team, display, participants);
+    }
+
     public ExternalBoardConfigDTO getConfig(Long boardId) {
         ExternalBoard board = requireBoard(boardId);
         ExternalBoardConfigDTO dto = new ExternalBoardConfigDTO();
         BeanUtils.copyProperties(board, dto);
+        dto.setOverallGroupName(StringUtils.hasText(board.getOverallGroupName()) ? board.getOverallGroupName() : "总榜");
         dto.setExternalOpen(board.getExternalOpen());
         dto.setUnfrozen(board.getUnfrozen());
         dto.setFreezeTime(board.getFreezeTime());
-        dto.setOrganizationDisplay("university".equals(board.getOrganizationDisplay()) ? "university" : "school");
+        dto.setOrganizationDisplay(organizationDisplay(board));
         try {
             dto.setResolverSettings(StringUtils.hasText(board.getResolverSettings())
                     ? jsonMapper.readValue(board.getResolverSettings(), ResolverSettingsDTO.class) : new ResolverSettingsDTO());
@@ -219,16 +325,9 @@ public class ExternalBoardService {
         } catch (JsonProcessingException e) {
             dto.setMedalConfig(new ExternalBoardConfigDTO.MedalConfig());
         }
-        List<EventProblem> problems = eventProblemMapper.selectList(new QueryWrapper<EventProblem>().eq("board_id", boardId).orderByAsc("display_id"));
-        dto.setProblems(problems.stream().map(p -> {
-            ExternalBoardConfigDTO.ProblemConfig pc = new ExternalBoardConfigDTO.ProblemConfig();
-            pc.setDisplayId(p.getDisplayId());
-            pc.setName(p.getProblem());
-            pc.setScore(p.getScore());
-            pc.setTimeLimit(p.getTimeLimit());
-            pc.setMemoryLimit(p.getMemoryLimit());
-            return pc;
-        }).collect(Collectors.toList()));
+        var problems = eventProblemMapper.selectActiveBoardProblems(boardId);
+        problems.forEach(problem -> problem.setScore(problemMaximum(problem.getScore())));
+        dto.setProblems(problems);
         return dto;
     }
 
@@ -244,6 +343,12 @@ public class ExternalBoardService {
         // Separate editors update disjoint fields under the same board lock.
         if (updateBoard) {
             board.setName(validateBoardName(dto.getName()));
+            if (dto.getOverallGroupName() != null) {
+                String name = dto.getOverallGroupName().strip();
+                if (name.length() > 100 || name.chars().anyMatch(Character::isISOControl))
+                    throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "总榜名称最多 100 个字符，须为单行文字");
+                board.setOverallGroupName(name.isEmpty() ? "总榜" : name);
+            }
             if (dto.getOrganizationDisplay() != null) {
                 if (!Set.of("school", "university").contains(dto.getOrganizationDisplay()))
                     throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "组织显示方式无效");
@@ -272,8 +377,11 @@ public class ExternalBoardService {
                         signupPersonalMapper.selectList(new QueryWrapper<SignupPersonal>().eq("event_id", event.getEventId()).eq("status", "approved"))
                                 .forEach(s -> approved.add(s.getUserId()));
                     }
+                    if (settings.getAwards().getCustomAwards().stream().flatMap(a -> a.getParticipantIds().stream()).anyMatch(id -> id < 0)) {
+                        approved.addAll(externalBoardRosterService.participantIds(board.getBoardId()));
+                    }
                     if (settings.getAwards().getCustomAwards().stream().flatMap(a -> a.getParticipantIds().stream()).anyMatch(id -> !approved.contains(id)))
-                        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "自定义奖项只能选择当前赛事已通过报名的参赛者");
+                        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "自定义奖项只能选择当前赛事已通过报名或已导入本外榜的参赛者");
                 }
                 try { board.setResolverSettings(jsonMapper.writeValueAsString(settings)); }
                 catch (JsonProcessingException e) { throw new IllegalArgumentException("滚榜设置无效", e); }
@@ -313,27 +421,11 @@ public class ExternalBoardService {
         }
         externalBoardMapper.updateById(board);
         if (updateBoard && dto.getProblems() != null) {
-            for (ExternalBoardConfigDTO.ProblemConfig pc : dto.getProblems()) {
-                if (pc.getDisplayId() == null || pc.getDisplayId().trim().isEmpty()) continue;
-                EventProblem ep = eventProblemMapper.selectOne(new QueryWrapper<EventProblem>().eq("board_id", board.getBoardId()).eq("display_id", pc.getDisplayId()));
-                if (ep != null) {
-                    ep.setProblem(pc.getName());
-                    ep.setScore(pc.getScore());
-                    ep.setTimeLimit(pc.getTimeLimit());
-                    ep.setMemoryLimit(pc.getMemoryLimit());
-                    eventProblemMapper.updateById(ep);
-                } else {
-                    ep = new EventProblem();
-                    ep.setEventId(board.getEventId());
-                    ep.setBoardId(board.getBoardId());
-                    ep.setDisplayId(pc.getDisplayId());
-                    ep.setProblem(pc.getName());
-                    ep.setScore(pc.getScore());
-                    ep.setTimeLimit(pc.getTimeLimit());
-                    ep.setMemoryLimit(pc.getMemoryLimit());
-                    eventProblemMapper.insert(ep);
-                }
-            }
+            var problems = dto.getProblems().stream()
+                    .map(pc -> new ProblemUpdate(problemDisplayId(pc.getDisplayId()), problemTitle(pc.getName()), null,
+                            pc.getScore(), pc.getTimeLimit(), pc.getMemoryLimit(), false, null))
+                    .toList();
+            synchronizeProblems(board.getBoardId(), board.getEventId(), problems, false);
         }
     }
 
@@ -351,7 +443,7 @@ public class ExternalBoardService {
 
         Long userId = null;
         Long signupTeamId = null;
-        String cleanAccount = contestAccount != null ? contestAccount.trim() : "";
+        String cleanAccount = contestAccount != null ? contestAccount.strip() : "";
         if (cleanAccount.isEmpty()) return false;
 
         if (event.getIsTeam() == 1) {
@@ -368,19 +460,17 @@ public class ExternalBoardService {
             }
             if (!matched) {
                 SignupTeam team = signupTeamMapper.selectOne(new QueryWrapper<SignupTeam>().eq("event_id", eventId).eq("contest_account", cleanAccount).eq("status", "approved"));
-                if (team != null) {
-                    signupTeamId = team.getSignupId();
-                    matched = true;
-                }
+                if (team != null) signupTeamId = team.getSignupId();
             }
-            if (!matched) return false;
         } else {
             SignupPersonal personal = signupPersonalMapper.selectOne(new QueryWrapper<SignupPersonal>().eq("event_id", eventId).eq("contest_account", cleanAccount).eq("status", "approved"));
             if (personal != null) userId = personal.getUserId();
-            else return false;
         }
+        ExternalBoardRosterService.AccountMatch imported = userId == null && signupTeamId == null
+                ? externalBoardRosterService.accounts(boardId).get(cleanAccount) : null;
+        if (userId == null && signupTeamId == null && imported == null) return false;
 
-        EventProblem ep = eventProblemMapper.selectOne(new QueryWrapper<EventProblem>().eq("board_id", boardId).and(w -> w.eq("problem", problemCode).or().eq("display_id", problemCode)));
+        EventProblem ep = eventProblemMapper.selectOne(new QueryWrapper<EventProblem>().eq("board_id", boardId).eq("active", true).and(w -> w.eq("problem", problemCode).or().eq("display_id", problemCode)));
         if (ep == null) return false;
 
         SubmitRecord record = new SubmitRecord();
@@ -388,12 +478,17 @@ public class ExternalBoardService {
         record.setBoardId(boardId);
         record.setUserId(userId);
         record.setSignupTeamId(signupTeamId);
+        if (imported != null) {
+            record.setExternalParticipantId(imported.participantId());
+            record.setExternalMemberId(imported.memberId());
+        }
+        record.setProblemRelationId(ep.getRelationId());
         record.setProblemId(ep.getDisplayId());
         record.setProblemName(ep.getProblem());
         record.setResult(status);
-        record.setScore(score != null ? score : 0);
-        record.setCodeContent(code);
-        record.setLanguage(lang);
+        record.setScore(score == null ? BigDecimal.ZERO : BigDecimal.valueOf(score));
+        record.setCodeContent(Objects.requireNonNullElse(code, ""));
+        record.setLanguage(Objects.requireNonNullElse(lang, ""));
         record.setSubmitTime(submitTime != null ? submitTime : LocalDateTime.now());
         record.setTimeUsage(timeUsage);
         record.setMemoryUsage(memoryUsage);
@@ -430,13 +525,21 @@ public class ExternalBoardService {
         final boolean isUnfrozen = Boolean.TRUE.equals(event.getUnfrozen());
 
         Map<String, Integer> problemMaxScores = new HashMap<>();
-        eventProblemMapper.selectList(new QueryWrapper<EventProblem>().eq("board_id", boardId)).forEach(ep -> problemMaxScores.put(ep.getDisplayId(), ep.getScore()));
+        eventProblemMapper.selectList(new QueryWrapper<EventProblem>().eq("board_id", boardId).eq("active", true))
+                .forEach(ep -> problemMaxScores.put(ep.getDisplayId(), problemMaximum(ep.getScore())));
 
         QueryWrapper<SubmitRecord> query = new QueryWrapper<>();
         query.eq("board_id", boardId);
         constrainBoardRecords(query, event);
-        if (signupTeamId != null) query.eq("signup_team_id", signupTeamId);
-        if (userId != null) query.eq("user_id", userId);
+        if (signupTeamId != null) {
+            if (signupTeamId < 0 && signupTeamId != Long.MIN_VALUE) query.eq("external_participant_id", -signupTeamId);
+            else query.eq("signup_team_id", signupTeamId);
+        }
+        if (userId != null) {
+            if (userId < 0 && userId != Long.MIN_VALUE) {
+                query.eq(isTeamEvent(event) && "GPLT".equals(event.getType()) ? "external_member_id" : "external_participant_id", -userId);
+            } else query.eq("user_id", userId);
+        }
         if (timePoint != null) {
             query.le("submit_time", LocalDateTime.ofInstant(Instant.ofEpochMilli(timePoint), ZoneId.systemDefault()));
         }
@@ -463,13 +566,14 @@ public class ExternalBoardService {
                 }
             }
             final List<Long> finalSignupTeamIds = signupTeamIds.stream().filter(Objects::nonNull).distinct().collect(Collectors.toList());
-            if (userIds.isEmpty() && finalSignupTeamIds.isEmpty()) query.apply("1=0");
-            else query.and(w -> {
-                if (!userIds.isEmpty()) w.in("user_id", userIds);
-                if (!finalSignupTeamIds.isEmpty()) {
-                    if (!userIds.isEmpty()) w.or();
-                    w.in("signup_team_id", finalSignupTeamIds);
-                }
+            query.and(w -> {
+                w.apply("""
+                        EXISTS (SELECT 1 FROM external_board_participant p
+                            JOIN external_board_participant_member m ON m.participant_id = p.participant_id
+                            WHERE p.participant_id = submit_record.external_participant_id AND (p.name LIKE {0} OR m.name LIKE {0}))
+                        """, "%" + keyword + "%");
+                if (!userIds.isEmpty()) w.or().in("user_id", userIds);
+                if (!finalSignupTeamIds.isEmpty()) w.or().in("signup_team_id", finalSignupTeamIds);
             });
         }
         query.orderByDesc("submit_time");
@@ -479,9 +583,14 @@ public class ExternalBoardService {
 
         Set<Long> uids = new HashSet<>();
         Set<Long> signupTeamIds = new HashSet<>();
+        Set<Long> importedIds = new HashSet<>();
+        Set<Long> importedMemberIds = new HashSet<>();
+        boolean teamEvent = isTeamEvent(event);
         recordPage.getRecords().forEach(r -> {
             if (r.getUserId() != null) uids.add(r.getUserId());
             if (r.getSignupTeamId() != null) signupTeamIds.add(r.getSignupTeamId());
+            if (r.getExternalParticipantId() != null) importedIds.add(r.getExternalParticipantId());
+            if (teamEvent && r.getExternalMemberId() != null) importedMemberIds.add(r.getExternalMemberId());
         });
 
         Map<Long, String> userNames = new HashMap<>();
@@ -490,7 +599,12 @@ public class ExternalBoardService {
             userMapper.selectBatchIds(uids).forEach(u -> userNames.put(u.getUserId(), u.getRealName()));
         if (!signupTeamIds.isEmpty())
             signupTeamMapper.selectBatchIds(signupTeamIds).forEach(t -> teamNames.put(t.getSignupId(), t.getTeamName()));
+        Map<Long, String> importedNames = importedIds.isEmpty() ? Map.of() : externalBoardRosterService.participantNames(boardId, importedIds);
+        Map<Long, String> importedMemberNames = importedMemberIds.isEmpty() ? Map.of() : externalBoardRosterService.memberNames(boardId, importedMemberIds);
 
+        Set<Long> reactions = canPublishReaction(event)
+                ? boardReactionService.available(recordPage.getRecords().stream().map(SubmitRecord::getSubmitRecordId).toList())
+                : Set.of();
         List<BoardSubmissionVO> vos = recordPage.getRecords().stream().map(r -> {
             BoardSubmissionVO vo = new BoardSubmissionVO();
             vo.setSubmissionId(r.getSubmitRecordId());
@@ -498,6 +612,13 @@ public class ExternalBoardService {
             vo.setProblemName(r.getProblemName());
             vo.setUserName(r.getUserId() != null ? userNames.getOrDefault(r.getUserId(), "Unknown") : "");
             vo.setTeamName(r.getSignupTeamId() != null ? teamNames.getOrDefault(r.getSignupTeamId(), "") : "");
+            if (r.getExternalParticipantId() != null) {
+                String importedName = importedNames.getOrDefault(r.getExternalParticipantId(), "");
+                if (teamEvent) {
+                    vo.setTeamName(importedName);
+                    if (r.getExternalMemberId() != null) vo.setUserName(importedMemberNames.getOrDefault(r.getExternalMemberId(), ""));
+                } else vo.setUserName(importedName);
+            }
             if (StringUtils.isEmpty(vo.getUserName()) && !StringUtils.isEmpty(vo.getTeamName()))
                 vo.setUserName(vo.getTeamName());
             vo.setLanguage(r.getLanguage());
@@ -512,11 +633,11 @@ public class ExternalBoardService {
                 vo.setTime("-");
                 vo.setMemory("-");
             } else {
+                vo.setHasReaction(reactions.contains(r.getSubmitRecordId()));
                 vo.setStatus(r.getResult());
                 vo.setScore(r.getScore());
-                int max = problemMaxScores.getOrDefault(r.getProblemId(), 100);
-                int real = "LANQIAO".equals(event.getType()) ? lanqiaoScore(r, max)
-                        : (int) Math.ceil((r.getScore() != null ? r.getScore() : 0) * max / 100.0);
+                int max = problemMaxScores.getOrDefault(r.getProblemId(), DEFAULT_PROBLEM_SCORE);
+                int real = scaledScore(r, max, event.getType());
                 vo.setScoreDisplay(real + "/" + max);
                 vo.setTime(r.getTimeUsage() != null ? r.getTimeUsage() + " ms" : "-");
                 vo.setMemory(r.getMemoryUsage() != null ? r.getMemoryUsage() + " KB" : "-");
@@ -530,10 +651,33 @@ public class ExternalBoardService {
         return res;
     }
 
+    private boolean canPublishReaction(Event event) {
+        LocalDateTime end = event.getActualEndTime() != null ? event.getActualEndTime() : event.getEventEnd();
+        return Boolean.TRUE.equals(event.getUnfrozen()) && end != null && !LocalDateTime.now().isBefore(end);
+    }
+
+    public String reactionFilename(Long boardId, Long submissionId) {
+        Event event = requirePublicEvent(boardId);
+        if (!canPublishReaction(event))
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "比赛结束并解除封榜后可播放 Reaction");
+        QueryWrapper<SubmitRecord> query = new QueryWrapper<SubmitRecord>().select("rid")
+                .eq("board_id", boardId).eq("submit_record_id", submissionId);
+        constrainBoardRecords(query, event);
+        SubmitRecord submission = submitRecordMapper.selectOne(query);
+        if (submission == null || submission.getRid() == null)
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "提交记录不存在");
+        return BoardReactionService.downloadFilename(submission.getRid());
+    }
+
     public Map<String, String> getSubmissionCode(Long submissionId) {
         SubmitRecord r = submitRecordMapper.selectById(submissionId);
         if (r == null) throw new RuntimeException("Record not found");
         Event event = requirePublicEvent(r.getBoardId());
+        if (r.getProblemRelationId() != null) {
+            EventProblem problem = eventProblemMapper.selectById(r.getProblemRelationId());
+            if (problem == null || !Boolean.TRUE.equals(problem.getActive()))
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "题目已从外榜移除");
+        }
 
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime endTime = event.getActualEndTime() != null ? event.getActualEndTime() : event.getEventEnd();
@@ -570,6 +714,7 @@ public class ExternalBoardService {
         vo.setBoardId(boardId);
         vo.setTitle(event.getName());
         vo.setSessionName(config.getName());
+        if (StringUtils.hasText(config.getOverallGroupName())) vo.setOverallGroupName(config.getOverallGroupName());
         vo.setIsTeam(event.getIsTeam());
         vo.setUnfrozen(Boolean.TRUE.equals(event.getUnfrozen()));
         vo.setResolverEnabled(Boolean.TRUE.equals(config.getResolverEnabled()));
@@ -598,6 +743,7 @@ public class ExternalBoardService {
             BoardVO.ProblemInfo pi = new BoardVO.ProblemInfo();
             pi.setId(p.getDisplayId());
             pi.setName(p.getName());
+            pi.setColor(p.getColor());
             pi.setScore(p.getScore());
             pi.setTimeLimit(p.getTimeLimit());
             pi.setMemoryLimit(p.getMemoryLimit());
@@ -635,6 +781,21 @@ public class ExternalBoardService {
         }
 
         enrichOrganizations(rows, config.getOrganizationDisplay());
+
+        List<RankItemVO> overallRows = rows;
+        boolean xcpc = "XCPC".equals(type);
+        String awardScope = "GPLT".equals(type) && "personal".equalsIgnoreCase(scope) ? "personal" : "team";
+        vo.setAwardGroups(externalBoardAwardGroupService.listPublic(boardId, awardScope).stream()
+                .map(group -> {
+                    var awards = group.awards();
+                    return new BoardVO.AwardGroup(group.id(), group.name(),
+                            ExternalBoardAwardStandings.project(overallRows, group.participantIds(), group.rankingParticipantIds(), xcpc,
+                                    awards.showMedals() ? group.gold() : 0, awards.showMedals() ? group.silver() : 0,
+                                    awards.showMedals() ? group.bronze() : 0),
+                            new BoardVO.GroupAwardOptions(awards.showPodium(), awards.bestFemaleTeam(),
+                                    awards.firstToSolve(), awards.solvedCount(), awards.customAwards()));
+                })
+                .toList());
 
         if (StringUtils.hasText(groupFilter) && !"all".equals(groupFilter)) {
             rows = rows.stream().filter(r -> groupFilter.equals(r.getGroup())).collect(Collectors.toList());
@@ -697,7 +858,9 @@ public class ExternalBoardService {
         Set<Long> participantIds=full.getRows().stream().map(RankItemVO::getItemId).collect(Collectors.toSet());
         Set<String> problemIds=full.getProblems().stream().map(BoardVO.ProblemInfo::getId).collect(Collectors.toSet());
         List<Map<String,Object>> submissions = new ArrayList<>();
-        for (SubmitRecord record : submitRecordMapper.selectList(new QueryWrapper<SubmitRecord>().eq("board_id",boardId).ge("submit_time",start).le("submit_time",end).orderByAsc("submit_time","submit_record_id"))) {
+        var resolverRecords = new QueryWrapper<SubmitRecord>().eq("board_id", boardId).orderByAsc("submit_time", "submit_record_id");
+        constrainBoardRecords(resolverRecords, event);
+        for (SubmitRecord record : submitRecordMapper.selectList(resolverRecords)) {
             Long id=getParticipantId(event,record);
             if(id==null || !participantIds.contains(id) || !problemIds.contains(record.getProblemId())) continue;
             Map<String,Object> submission=new LinkedHashMap<>();
@@ -767,19 +930,17 @@ public class ExternalBoardService {
 
         Map<String, int[]> problemSubStats = new HashMap<>();
         for (ExternalBoardConfigDTO.ProblemConfig p : problems) problemSubStats.put(p.getDisplayId(), new int[]{0, 0});
+        Map<String, Integer> maximums = problemMaximums(config);
+        boolean scored = "GPLT".equals(type) || "LANQIAO".equals(type);
 
         for (SubmitRecord r : records) {
             if (!problemSubStats.containsKey(r.getProblemId())) continue;
             int[] counts = problemSubStats.get(r.getProblemId());
 
             boolean isAccepted;
-            if ("GPLT".equals(type) || "LANQIAO".equals(type)) {
-                Integer maxScore = 0;
-                for (ExternalBoardConfigDTO.ProblemConfig p : problems)
-                    if (p.getDisplayId().equals(r.getProblemId())) maxScore = p.getScore();
-                int real = "LANQIAO".equals(type) ? lanqiaoScore(r, maxScore)
-                        : (int) Math.ceil((r.getScore() != null ? r.getScore() : 0) * maxScore / 100.0);
-                isAccepted = (real >= maxScore);
+            if (scored) {
+                int maximum = maximums.getOrDefault(r.getProblemId(), DEFAULT_PROBLEM_SCORE);
+                isAccepted = maximum > 0 && scaledScore(r, maximum, type) >= maximum;
             } else {
                 isAccepted = isAc(r.getResult());
             }
@@ -803,14 +964,12 @@ public class ExternalBoardService {
 
         for (RankItemVO r : rankList) {
             int solved = 0;
-            if ("GPLT".equals(type) || "LANQIAO".equals(type)) {
+            if (scored) {
                 if (r.getProblemStatus() != null) {
                     for (Map.Entry<String, RankItemVO.ProblemStatus> en : r.getProblemStatus().entrySet()) {
                         Integer s = en.getValue().getScore();
-                        Integer max = 0;
-                        for (ExternalBoardConfigDTO.ProblemConfig p : problems)
-                            if (p.getDisplayId().equals(en.getKey())) max = p.getScore();
-                        if (s != null && s >= max) solved++;
+                        Integer max = maximums.get(en.getKey());
+                        if (s != null && max != null && max > 0 && s >= max) solved++;
                     }
                 }
             } else {
@@ -829,20 +988,47 @@ public class ExternalBoardService {
         return stats;
     }
 
-    private int lanqiaoScore(SubmitRecord record, int maximum) {
-        String verdict = record.getResult() == null ? "" : record.getResult().trim().toUpperCase(Locale.ROOT).replace('_', ' ');
-        if (LANQIAO_ZERO_VERDICTS.contains(verdict)) return 0;
-        return (int) Math.round((record.getScore() == null ? 0 : record.getScore()) * (maximum / 100.0));
+    private static int problemMaximum(Integer score) {
+        return score == null ? DEFAULT_PROBLEM_SCORE : score;
+    }
+
+    private static Map<String, Integer> problemMaximums(ExternalBoardConfigDTO config) {
+        Map<String, Integer> maximums = new HashMap<>();
+        for (var problem : config.getProblems()) maximums.put(problem.getDisplayId(), problemMaximum(problem.getScore()));
+        return maximums;
+    }
+
+    private static int scaledScore(SubmitRecord record, int maximum, String type) {
+        boolean lanqiao = "LANQIAO".equals(type);
+        boolean gplt = "GPLT".equals(type);
+        if (lanqiao && LANQIAO_ZERO_VERDICTS.contains(scoringVerdict(record))) return 0;
+        if (gplt && isCompileError(record)) return 0;
+        BigDecimal achieved = Objects.requireNonNullElse(record.getScore(), BigDecimal.ZERO);
+        BigDecimal possible = PERCENT_MAXIMUM;
+        if ((lanqiao || gplt) && record.getRawScore() != null && record.getRawMaxScore() != null && record.getRawMaxScore().signum() > 0) {
+            achieved = record.getRawScore();
+            possible = record.getRawMaxScore();
+        }
+        return achieved.max(BigDecimal.ZERO).min(possible).multiply(BigDecimal.valueOf(maximum))
+                .divide(possible, 0, lanqiao ? RoundingMode.HALF_UP : RoundingMode.CEILING).intValueExact();
+    }
+
+    private static String scoringVerdict(SubmitRecord record) {
+        return Objects.requireNonNullElse(record.getResult(), "").trim().toUpperCase(Locale.ROOT).replace('_', ' ');
+    }
+
+    private static boolean isCompileError(SubmitRecord record) {
+        return switch (scoringVerdict(record)) {
+            case "CE", "COMPILE ERROR", "COMPILATION ERROR" -> true;
+            default -> false;
+        };
     }
 
     private List<RankItemVO> calculateLanqiaoRank(Event event, List<SubmitRecord> records, ExternalBoardConfigDTO config, boolean isAdmin) {
-        Map<String, Integer> maxScores = new HashMap<>();
-        if (config.getProblems() != null) {
-            for (ExternalBoardConfigDTO.ProblemConfig p : config.getProblems())
-                maxScores.put(p.getDisplayId(), p.getScore());
-        }
+        Map<String, Integer> maxScores = problemMaximums(config);
         Map<Long, RankItemVO> rankMap = new HashMap<>();
         prepareParticipantInfo(event, rankMap, isAdmin);
+        rankMap.putAll(externalBoardRosterService.rankRows(config.getBoardId(), isTeamEvent(event), false, isAdmin));
         Map<Long, Map<String, Integer>> finalScores = new HashMap<>();
         Map<Long, Map<String, Long>> finalTimes = new HashMap<>();
 
@@ -867,8 +1053,8 @@ public class ExternalBoardService {
             Map<String, Integer> pScores = finalScores.get(id);
             Map<String, Long> pTimes = finalTimes.get(id);
             
-            int max = maxScores.getOrDefault(r.getProblemId(), 100);
-            int realScore = lanqiaoScore(r, max);
+            int max = maxScores.getOrDefault(r.getProblemId(), DEFAULT_PROBLEM_SCORE);
+            int realScore = scaledScore(r, max, "LANQIAO");
             
             long currentMillis = Duration.between(start, r.getSubmitTime()).toMillis();
             if (currentMillis < 0) currentMillis = 0;
@@ -902,11 +1088,12 @@ public class ExternalBoardService {
     }
 
     private List<RankItemVO> calculateGPLTPersonalRank(Event event, List<SubmitRecord> records, ExternalBoardConfigDTO config, LocalDateTime nowLimit, boolean isAdmin) {
-        Map<String, Integer> maxScores = new HashMap<>();
-        config.getProblems().forEach(p -> maxScores.put(p.getDisplayId(), p.getScore()));
+        Map<String, Integer> maxScores = problemMaximums(config);
 
         Map<Long, RankItemVO> rankMap = new HashMap<>();
-        prepareGPLTParticipants(event, rankMap, isAdmin);
+        if (isTeamEvent(event)) prepareGPLTParticipants(event, rankMap, isAdmin);
+        else prepareParticipantInfo(event, rankMap, isAdmin);
+        rankMap.putAll(externalBoardRosterService.rankRows(config.getBoardId(), isTeamEvent(event), true, isAdmin));
 
         Map<Long, Map<String, Integer>> userBestScores = new HashMap<>();
         Map<Long, Map<String, Long>> userBestTimes = new HashMap<>();
@@ -918,20 +1105,19 @@ public class ExternalBoardService {
         boolean isUnfrozen = Boolean.TRUE.equals(event.getUnfrozen());
 
         for (SubmitRecord r : records) {
-            Long uid = r.getUserId();
+            Long uid = getGPLTPersonalParticipantId(event, r);
             if (uid == null || !rankMap.containsKey(uid)) continue;
             rankMap.get(uid).setHasSubmission(true);
             if (!isUnfrozen && r.getSubmitTime().isAfter(freezeTime)) continue;
-            if ("Compile Error".equals(r.getResult()) || "CE".equals(r.getResult())) continue;
+            if (isCompileError(r)) continue;
 
             userBestScores.putIfAbsent(uid, new HashMap<>());
             userBestTimes.putIfAbsent(uid, new HashMap<>());
             Map<String, Integer> pMap = userBestScores.get(uid);
             Map<String, Long> tMap = userBestTimes.get(uid);
 
-            int problemMax = maxScores.getOrDefault(r.getProblemId(), 100);
-            int raw = r.getScore() != null ? r.getScore() : 0;
-            int real = (int) Math.ceil(raw * problemMax / 100.0);
+            int problemMax = maxScores.getOrDefault(r.getProblemId(), DEFAULT_PROBLEM_SCORE);
+            int real = scaledScore(r, problemMax, "GPLT");
             
             long currentMillis = Duration.between(start, r.getSubmitTime()).toMillis();
             if (currentMillis < 0) currentMillis = 0;
@@ -974,6 +1160,7 @@ public class ExternalBoardService {
 
     private List<RankItemVO> calculateGPLTTeamRank(Event event, List<SubmitRecord> records, ExternalBoardConfigDTO config, LocalDateTime nowLimit, boolean isAdmin) {
         List<RankItemVO> personalRanks = calculateGPLTPersonalRank(event, records, config, nowLimit, isAdmin);
+        if (!isTeamEvent(event)) return personalRanks;
         Map<Long, RankItemVO> teamMap = new HashMap<>();
         List<SignupTeam> teams = signupTeamMapper.selectList(new QueryWrapper<SignupTeam>().eq("event_id", event.getEventId()).eq("status", "approved"));
 
@@ -993,7 +1180,7 @@ public class ExternalBoardService {
         }
 
         Map<Long, List<SignupTeamDetail>> signupDetailsMap = allDetails.stream().collect(Collectors.groupingBy(SignupTeamDetail::getSignupTeamId));
-        Set<Long> submittedTeamIds = records.stream().map(SubmitRecord::getSignupTeamId)
+        Set<Long> submittedTeamIds = records.stream().map(record -> getParticipantId(event, record))
                 .filter(Objects::nonNull).collect(Collectors.toSet());
         for (SignupTeam s : teams) {
             List<String> names = new ArrayList<>();
@@ -1037,6 +1224,12 @@ public class ExternalBoardService {
         for (SignupTeamDetail std : allDetails) {
             userSignupMap.put(std.getUserId(), std.getSignupTeamId());
         }
+        Map<Long, RankItemVO> importedTeams = externalBoardRosterService.rankRows(config.getBoardId(), isTeamEvent(event), false, isAdmin);
+        importedTeams.forEach((id, row) -> {
+            row.setHasSubmission(submittedTeamIds.contains(id));
+            row.getMemberIds().forEach(memberId -> userSignupMap.put(memberId, id));
+        });
+        teamMap.putAll(importedTeams);
 
         for (RankItemVO p : personalRanks) {
             Long tid = userSignupMap.get(p.getItemId());
@@ -1076,6 +1269,7 @@ public class ExternalBoardService {
     private List<RankItemVO> calculateXCPCRank(Event event, List<SubmitRecord> records, ExternalBoardConfigDTO config, boolean isAdmin) {
         Map<Long, RankItemVO> rankMap = new HashMap<>();
         prepareParticipantInfo(event, rankMap, isAdmin);
+        rankMap.putAll(externalBoardRosterService.rankRows(config.getBoardId(), isTeamEvent(event), false, isAdmin));
 
         LocalDateTime start = event.getActualStartTime() != null ? event.getActualStartTime() : event.getEventStart();
         LocalDateTime freezeTime = event.getFreezeTime();
@@ -1425,6 +1619,11 @@ public class ExternalBoardService {
     }
 
     private void constrainBoardRecords(QueryWrapper<SubmitRecord> query, Event event) {
+        query.apply("""
+                EXISTS (SELECT 1 FROM event_problem ep WHERE ep.board_id = submit_record.board_id AND ep.active = TRUE
+                    AND (ep.relation_id = submit_record.problem_relation_id
+                        OR (submit_record.problem_relation_id IS NULL AND ep.display_id = submit_record.problem_id)))
+                """);
         // Cancelled runs are retractions, not a latest zero-point CE run.
         if ("LANQIAO".equals(event.getType())) query.and(w -> w.isNull("result").or().ne("result", "Cancelled"));
         if (!isXcpc(event)) return;
@@ -1435,7 +1634,22 @@ public class ExternalBoardService {
     }
 
     private Long getParticipantId(Event event, SubmitRecord record) {
-        return Integer.valueOf(1).equals(event.getIsTeam()) ? record.getSignupTeamId() : record.getUserId();
+        if (record.getExternalParticipantId() != null) return -record.getExternalParticipantId();
+        return isTeamEvent(event) ? record.getSignupTeamId() : record.getUserId();
+    }
+
+    private Long getGPLTPersonalParticipantId(Event event, SubmitRecord record) {
+        if (record.getExternalParticipantId() == null) return record.getUserId();
+        Long importedId = isTeamEvent(event) ? record.getExternalMemberId() : record.getExternalParticipantId();
+        return importedId == null ? null : -importedId;
+    }
+
+    private boolean isTeamEvent(Event event) {
+        return Integer.valueOf(1).equals(event.getIsTeam());
+    }
+
+    private String organizationDisplay(ExternalBoard board) {
+        return "university".equals(board.getOrganizationDisplay()) ? "university" : "school";
     }
 
     /** Resolve all participants together, so logo lookup does not add a query per row. */
@@ -1467,7 +1681,7 @@ public class ExternalBoardService {
     private void enrichOrganizations(List<RankItemVO> rows, String display) {
         Set<Long> ids = rows.stream().map(RankItemVO::getMemberIds).filter(Objects::nonNull)
                 .filter(members -> !members.isEmpty()).map(members -> members.get(0))
-                .filter(Objects::nonNull).collect(Collectors.toSet());
+                .filter(id -> id != null && id > 0).collect(Collectors.toSet());
         if (ids.isEmpty()) return;
         List<Users> users = userMapper.selectBatchIds(ids);
         if (users == null || users.isEmpty()) return;
@@ -1535,6 +1749,11 @@ public class ExternalBoardService {
     }
 
     private void prepareParticipantInfo(Event event, Map<Long, RankItemVO> rankMap, boolean isAdmin) {
+        prepareParticipantInfo(event, rankMap, isAdmin, null);
+    }
+
+    private void prepareParticipantInfo(Event event, Map<Long, RankItemVO> rankMap, boolean isAdmin,
+                                        Map<Long, CaptureSeats> captureSeats) {
         boolean isTeam = Integer.valueOf(1).equals(event.getIsTeam());
         if (isTeam) {
             List<SignupTeam> signups = signupTeamMapper.selectList(new QueryWrapper<SignupTeam>().eq("event_id", event.getEventId()).eq("status", "approved"));
@@ -1565,6 +1784,16 @@ public class ExternalBoardService {
                 List<String> mNames = new ArrayList<>();
                 List<RankItemVO.MemberInfo> memberInfos = new ArrayList<>();
                 List<SignupTeamDetail> ds = detailsMap.getOrDefault(s.getSignupId(), new ArrayList<>());
+
+                if (captureSeats != null) {
+                    var assigned = new LinkedHashSet<String>();
+                    String primary = StringUtils.hasText(s.getSeatNumber()) ? s.getSeatNumber().strip() : null;
+                    if (primary != null) assigned.add(primary);
+                    for (SignupTeamDetail detail : ds) {
+                        if (StringUtils.hasText(detail.getSeatNumber())) assigned.add(detail.getSeatNumber().strip());
+                    }
+                    captureSeats.put(s.getSignupId(), new CaptureSeats(primary, List.copyOf(assigned)));
+                }
 
                 for (int i = 0; i < ds.size(); i++) {
                     SignupTeamDetail d = ds.get(i);
@@ -1604,6 +1833,10 @@ public class ExternalBoardService {
             Map<Long, Users> userInfo = new HashMap<>();
             if (!userIds.isEmpty()) userMapper.selectBatchIds(userIds).forEach(u -> userInfo.put(u.getUserId(), u));
             for (SignupPersonal s : signups) {
+                if (captureSeats != null && StringUtils.hasText(s.getSeatNumber())) {
+                    String seat = s.getSeatNumber().strip();
+                    captureSeats.put(s.getUserId(), new CaptureSeats(seat, List.of(seat)));
+                }
                 RankItemVO v = new RankItemVO();
                 v.setItemId(s.getUserId());
                 v.setMemberIds(Collections.singletonList(s.getUserId()));
@@ -1731,20 +1964,7 @@ public class ExternalBoardService {
                 continue;
             }
 
-            boolean isTie = false;
-            if (prevOfficial != null) {
-                if (isXCPC) {
-                    Long itemPenalty = item.getPenaltyMillis() != null ? item.getPenaltyMillis() : item.getPenalty() * 60 * 1000;
-                    Long prevPenalty = prevOfficial.getPenaltyMillis() != null ? prevOfficial.getPenaltyMillis() : prevOfficial.getPenalty() * 60 * 1000;
-                    isTie = Objects.equals(item.getSolved(), prevOfficial.getSolved()) && Objects.equals(itemPenalty, prevPenalty);
-                } else {
-                    Long itemPenalty = item.getPenaltyMillis() != null ? item.getPenaltyMillis() : 0L;
-                    Long prevPenalty = prevOfficial.getPenaltyMillis() != null ? prevOfficial.getPenaltyMillis() : 0L;
-                    isTie = Objects.equals(item.getTotalScore(), prevOfficial.getTotalScore()) && Objects.equals(itemPenalty, prevPenalty);
-                }
-            }
-
-            if (isTie) {
+            if (prevOfficial != null && ExternalBoardAwardStandings.sameStanding(item, prevOfficial, isXCPC)) {
                 item.setRank(prevOfficial.getRank());
             } else {
                 item.setRank(currentRank);
@@ -1757,66 +1977,164 @@ public class ExternalBoardService {
 
     // ========== 以下为新增的批量处理代码 ========== //
 
-    @Transactional
-    public int processExternalProblemsBatch(Long boardId, List<Map<String, Object>> problems) {
-        lockBoard(boardId);
-        Event event = boardEvent(boardId);
-        Long eventId = event.getEventId();
-        if (problems == null || problems.isEmpty()) return 0;
-        
-        int count = 0;
-        for (Map<String, Object> p : problems) {
-            String displayId = (String) p.get("display_id");
-            if (displayId == null || displayId.trim().isEmpty()) continue;
-            
-            String title = (String) p.get("title");
-            Integer score = 100; // Default to 100
-            if (p.containsKey("score") && p.get("score") != null) {
-                try {
-                    score = Integer.parseInt(String.valueOf(p.get("score")));
-                } catch (NumberFormatException e) {
-                    // ignore, keep default 100
-                }
-            }
-            
-            Integer timeLimit = null;
-            if (p.containsKey("time_limit") && p.get("time_limit") != null) {
-                 try {
-                    timeLimit = Integer.parseInt(String.valueOf(p.get("time_limit")));
-                } catch (NumberFormatException e) {}
-            }
-            
-            Integer memoryLimit = null;
-             if (p.containsKey("memory_limit") && p.get("memory_limit") != null) {
-                 try {
-                    memoryLimit = Integer.parseInt(String.valueOf(p.get("memory_limit")));
-                } catch (NumberFormatException e) {}
-            }
+    private record ProblemUpdate(String displayId, String title, String sourceId, Integer score, Integer timeLimit,
+                                 Integer memoryLimit, boolean colorProvided, String sourceColor) {}
 
-            EventProblem ep = eventProblemMapper.selectOne(new QueryWrapper<EventProblem>()
-                    .eq("board_id", boardId)
-                    .eq("display_id", displayId));
-            
-            if (ep != null) {
-                ep.setProblem(title);
-                ep.setScore(score);
-                if (timeLimit != null) ep.setTimeLimit(timeLimit);
-                if (memoryLimit != null) ep.setMemoryLimit(memoryLimit);
-                eventProblemMapper.updateById(ep);
-            } else {
-                ep = new EventProblem();
-                ep.setEventId(eventId);
-                ep.setBoardId(boardId);
-                ep.setDisplayId(displayId);
-                ep.setProblem(title);
-                ep.setScore(score);
-                ep.setTimeLimit(timeLimit);
-                ep.setMemoryLimit(memoryLimit);
-                eventProblemMapper.insert(ep);
-            }
-            count++;
+    @Transactional
+    public int processExternalProblemsBatch(Long boardId, List<Map<String, Object>> problems, boolean fullSnapshot) {
+        lockBoard(boardId);
+        var board = requireBoard(boardId);
+        var incoming = problems.stream().map(item -> {
+            if (item == null) throw new IllegalArgumentException("题目列表中存在空项");
+            return new ProblemUpdate(problemDisplayId(item.get("display_id")), problemTitle(item.get("title")),
+                    sourceProblemId(item.get("source_problem_id")), readProblemInt(item.get("score"), null),
+                    readProblemInt(item.get("time_limit"), null), readProblemInt(item.get("memory_limit"), null),
+                    item.containsKey("color"), sourceProblemColor(item.get("color")));
+        }).toList();
+        synchronizeProblems(boardId, board.getEventId(), incoming, fullSnapshot);
+        return incoming.size();
+    }
+
+    private void synchronizeProblems(Long boardId, Long eventId, List<ProblemUpdate> incoming, boolean fullSnapshot) {
+        Set<String> displayIds = new HashSet<>();
+        Set<String> sourceIds = new HashSet<>();
+        for (ProblemUpdate item : incoming) {
+            if (!displayIds.add(item.displayId())) throw new IllegalArgumentException("题号重复：" + item.displayId());
+            if (item.sourceId() != null && !sourceIds.add(item.sourceId())) throw new IllegalArgumentException("来源题目 ID 重复：" + item.sourceId());
         }
-        return count;
+
+        List<EventProblem> stored = eventProblemMapper.selectList(new QueryWrapper<EventProblem>().eq("board_id", boardId));
+        List<EventProblem> active = stored.stream().filter(p -> Boolean.TRUE.equals(p.getActive())).toList();
+        Map<String, EventProblem> bySource = new HashMap<>();
+        for (EventProblem problem : stored)
+            if (problem.getSourceProblemId() != null) bySource.put(problem.getSourceProblemId(), problem);
+
+        Map<ProblemUpdate, EventProblem> matches = new HashMap<>();
+        Set<Long> matched = new HashSet<>();
+        for (ProblemUpdate item : incoming) {
+            EventProblem problem = item.sourceId() == null ? null : bySource.get(item.sourceId());
+            if (problem != null) {
+                matches.put(item, problem);
+                matched.add(problem.getRelationId());
+            }
+        }
+        if (fullSnapshot) {
+            var titleCounts = incoming.stream().collect(Collectors.groupingBy(ProblemUpdate::title, Collectors.counting()));
+            for (ProblemUpdate item : incoming) {
+                if (!matches.containsKey(item) && titleCounts.get(item.title()) == 1)
+                    matchLegacyProblem(active, matches, matched, item, p -> item.title().equals(p.getProblem()));
+            }
+        }
+        for (ProblemUpdate item : incoming) {
+            if (!matches.containsKey(item))
+                matchLegacyProblem(active, matches, matched, item, p -> item.displayId().equals(p.getDisplayId()));
+        }
+
+        if (!fullSnapshot && active.stream().anyMatch(p -> displayIds.contains(p.getDisplayId()) && !matched.contains(p.getRelationId())))
+            throw new IllegalArgumentException("题号已被其他题目使用，请推送完整题目列表");
+
+        if (fullSnapshot) {
+            for (EventProblem problem : active) {
+                if (matched.contains(problem.getRelationId())) continue;
+                // Bind old imports before this number can be reused by another problem.
+                updateSubmissionProblem(boardId, problem, problem.getDisplayId(), problem.getProblem());
+                eventProblemMapper.update(null, new UpdateWrapper<EventProblem>().eq("relation_id", problem.getRelationId()).set("active", false));
+            }
+        }
+        for (ProblemUpdate item : incoming) {
+            EventProblem problem = matches.get(item);
+            if (problem == null) {
+                problem = new EventProblem();
+                problem.setBoardId(boardId);
+                problem.setEventId(eventId);
+                problem.setScore(DEFAULT_PROBLEM_SCORE);
+            } else {
+                boolean changed = !Objects.equals(problem.getDisplayId(), item.displayId()) || !Objects.equals(problem.getProblem(), item.title());
+                if (changed) updateSubmissionProblem(boardId, problem, item.displayId(), item.title());
+                if (!changed && Boolean.TRUE.equals(problem.getActive())
+                        && (item.sourceId() == null || Objects.equals(problem.getSourceProblemId(), item.sourceId()))
+                        && (!item.colorProvided() || Objects.equals(problem.getSourceColor(), item.sourceColor()))
+                        && (item.score() == null || Objects.equals(problem.getScore(), item.score()))
+                        && (item.timeLimit() == null || Objects.equals(problem.getTimeLimit(), item.timeLimit()))
+                        && (item.memoryLimit() == null || Objects.equals(problem.getMemoryLimit(), item.memoryLimit()))) continue;
+            }
+            problem.setDisplayId(item.displayId());
+            problem.setProblem(item.title());
+            problem.setActive(true);
+            if (item.sourceId() != null) problem.setSourceProblemId(item.sourceId());
+            if (item.colorProvided()) problem.setSourceColor(item.sourceColor());
+            if (item.score() != null) problem.setScore(item.score());
+            if (item.timeLimit() != null) problem.setTimeLimit(item.timeLimit());
+            if (item.memoryLimit() != null) problem.setMemoryLimit(item.memoryLimit());
+            if (problem.getRelationId() == null) eventProblemMapper.insert(problem);
+            else eventProblemMapper.updateById(problem);
+        }
+    }
+
+    private void matchLegacyProblem(List<EventProblem> active, Map<ProblemUpdate, EventProblem> matches, Set<Long> matched,
+                                    ProblemUpdate item, java.util.function.Predicate<EventProblem> same) {
+        var candidates = active.stream().filter(p -> !matched.contains(p.getRelationId()) && same.test(p)
+                && (item.sourceId() == null || p.getSourceProblemId() == null)).limit(2).toList();
+        if (candidates.size() == 1) {
+            var problem = candidates.getFirst();
+            matches.put(item, problem);
+            matched.add(problem.getRelationId());
+        }
+    }
+
+    private void updateSubmissionProblem(Long boardId, EventProblem problem, String displayId, String title) {
+        var query = new UpdateWrapper<SubmitRecord>().eq("board_id", boardId)
+                .and(w -> {
+                    w.eq("problem_relation_id", problem.getRelationId());
+                    if (Boolean.TRUE.equals(problem.getActive()))
+                        w.or(legacy -> legacy.isNull("problem_relation_id").eq("problem_id", problem.getDisplayId()));
+                })
+                .set("problem_relation_id", problem.getRelationId()).set("problem_id", displayId).set("problem_name", title);
+        submitRecordMapper.update(null, query);
+    }
+
+    private static String problemDisplayId(Object raw) {
+        String id = raw instanceof String text ? text.trim() : raw instanceof Number ? raw.toString() : "";
+        if (id.isEmpty() || id.length() > 10) throw new IllegalArgumentException("题号须为 1–10 个字符");
+        return id;
+    }
+
+    private static String problemTitle(Object raw) {
+        if (!(raw instanceof String title) || title.isBlank() || title.length() > 200)
+            throw new IllegalArgumentException("题目名称须为 1–200 个字符");
+        return title;
+    }
+
+    private static String sourceProblemId(Object raw) {
+        if (raw == null) return null;
+        String id = raw instanceof String text ? text.trim() : raw instanceof Number ? raw.toString() : "";
+        if (id.isEmpty() || id.length() > 200) throw new IllegalArgumentException("来源题目 ID 无效");
+        return id;
+    }
+
+    private static String sourceProblemColor(Object raw) {
+        if (raw == null || raw instanceof String text && text.isBlank()) return null;
+        if (!(raw instanceof String text) || !EventProblem.BALLOON_COLOR.matcher(text.trim()).matches())
+            throw new IllegalArgumentException("题目颜色须为 #RRGGBB");
+        return text.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static Integer readProblemInt(Object raw, Integer fallback) {
+        if (raw != null) {
+            try { return new BigDecimal(raw.toString()).intValueExact(); }
+            catch (NumberFormatException | ArithmeticException ignored) {}
+        }
+        return fallback;
+    }
+
+    private static BigDecimal readSubmissionScore(Object value) {
+        if (value == null) return null;
+        try {
+            BigDecimal score = new BigDecimal(value.toString().strip());
+            return score.precision() <= 32 && Math.abs((long) score.scale()) <= 16 ? score : null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     @Transactional
@@ -1827,13 +2145,22 @@ public class ExternalBoardService {
 
         // 1. 缓存该赛事所有的题目信息，避免循环查库
         List<EventProblem> problems = eventProblemMapper.selectList(new QueryWrapper<EventProblem>().eq("board_id", boardId));
-        Map<String, EventProblem> problemMap = new HashMap<>();
+        Map<Long, EventProblem> problemsByRelation = new HashMap<>();
+        Map<String, EventProblem> problemsBySource = new HashMap<>();
+        Map<String, EventProblem> problemsByLabel = new HashMap<>();
+        Map<String, EventProblem> problemsByTitle = new HashMap<>();
+        Set<String> repeatedTitles = new HashSet<>();
         for (EventProblem ep : problems) {
-            problemMap.put(ep.getDisplayId(), ep);
-            problemMap.put(ep.getProblem(), ep);
+            problemsByRelation.put(ep.getRelationId(), ep);
+            if (ep.getSourceProblemId() != null) problemsBySource.put(ep.getSourceProblemId(), ep);
+            if (Boolean.TRUE.equals(ep.getActive())) {
+                problemsByLabel.put(ep.getDisplayId(), ep);
+                if (problemsByTitle.put(ep.getProblem(), ep) != null) repeatedTitles.add(ep.getProblem());
+            }
         }
+        repeatedTitles.forEach(problemsByTitle::remove);
 
-        // 2. 只读取当前补传批次的身份字段，避免反复载入整场历史代码。
+        // 2. 只读取当前补传批次的身份和时间，避免反复载入历史代码。
         Map<String, SubmitRecord> existingRecords = new HashMap<>();
         List<String> incomingIds = submissions.stream().map(p -> p.get("rid"))
                 .filter(String.class::isInstance).map(String.class::cast).filter(StringUtils::hasText)
@@ -1842,7 +2169,8 @@ public class ExternalBoardService {
             List<String> ids = incomingIds.subList(offset, Math.min(incomingIds.size(), offset + 256));
             List<SubmitRecord> matches = submitRecordMapper.selectList(new QueryWrapper<SubmitRecord>()
                     .eq("board_id", boardId).in("rid", ids)
-                    .select("submit_record_id", "rid", "user_id", "signup_team_id"));
+                    .select("submit_record_id", "rid", "user_id", "signup_team_id",
+                            "external_participant_id", "external_member_id", "problem_relation_id", "submit_time"));
             for (SubmitRecord r : matches) {
                 if (StringUtils.hasText(r.getRid())) existingRecords.put(r.getRid(), r);
             }
@@ -1857,7 +2185,7 @@ public class ExternalBoardService {
                     .eq("event_id", eventId).eq("status", "approved"));
             for (SignupTeam st : signupTeams) {
                 if (StringUtils.hasText(st.getContestAccount())) {
-                    accountSignupTeamIdMap.put(st.getContestAccount().trim(), st.getSignupId());
+                    accountSignupTeamIdMap.put(st.getContestAccount().strip(), st.getSignupId());
                 }
             }
             List<Long> signupTeamIds = signupTeams.stream().map(SignupTeam::getSignupId).collect(Collectors.toList());
@@ -1866,8 +2194,8 @@ public class ExternalBoardService {
                         .in("signup_team_id", signupTeamIds));
                 for (SignupTeamDetail d : details) {
                     if (StringUtils.hasText(d.getContestAccount())) {
-                        accountUserIdMap.put(d.getContestAccount().trim(), d.getUserId());
-                        accountSignupTeamIdMap.put(d.getContestAccount().trim(), d.getSignupTeamId());
+                        accountUserIdMap.put(d.getContestAccount().strip(), d.getUserId());
+                        accountSignupTeamIdMap.put(d.getContestAccount().strip(), d.getSignupTeamId());
                     }
                 }
             }
@@ -1876,10 +2204,12 @@ public class ExternalBoardService {
                     .eq("event_id", eventId).eq("status", "approved"));
             for (SignupPersonal p : personals) {
                 if (StringUtils.hasText(p.getContestAccount())) {
-                    accountUserIdMap.put(p.getContestAccount().trim(), p.getUserId());
+                    accountUserIdMap.put(p.getContestAccount().strip(), p.getUserId());
                 }
             }
         }
+
+        Map<String, ExternalBoardRosterService.AccountMatch> importedAccounts = externalBoardRosterService.accounts(boardId);
 
         DateTimeFormatter formatter = new java.time.format.DateTimeFormatterBuilder()
                 .appendPattern("yyyy-MM-dd HH:mm:ss")
@@ -1907,60 +2237,79 @@ public class ExternalBoardService {
                 record.setRid(rid);
             }
 
-            String cleanAccount = contestAccount != null ? contestAccount.trim() : "";
-            
-            Long userId = null;
-            Long signupTeamId = null;
-            
-            if (!cleanAccount.isEmpty()) {
-                userId = accountUserIdMap.get(cleanAccount);
-                signupTeamId = accountSignupTeamIdMap.get(cleanAccount);
-            }
-            
-            if (isUpdate) {
+            String cleanAccount = contestAccount != null ? contestAccount.strip() : "";
+            Long userId = accountUserIdMap.get(cleanAccount);
+            Long signupTeamId = accountSignupTeamIdMap.get(cleanAccount);
+            Long importedId = record.getExternalParticipantId();
+            if (importedId != null) {
+                userId = null;
+                signupTeamId = null;
+            } else if (isUpdate) {
                 if (userId == null) userId = record.getUserId();
                 if (signupTeamId == null) signupTeamId = record.getSignupTeamId();
             }
+            if (importedId == null && userId == null && signupTeamId == null) {
+                ExternalBoardRosterService.AccountMatch imported = importedAccounts.get(cleanAccount);
+                if (imported != null) {
+                    importedId = imported.participantId();
+                    record.setExternalParticipantId(importedId);
+                    record.setExternalMemberId(imported.memberId());
+                }
+            }
+            if (importedId == null && (isTeamEvent(event) ? signupTeamId == null : userId == null)) continue;
 
-            if (Integer.valueOf(1).equals(event.getIsTeam()) && signupTeamId == null) continue;
-            if (!Integer.valueOf(1).equals(event.getIsTeam()) && userId == null) continue;
+            String sourceId = sourceProblemId(payload.get("source_problem_id"));
+            EventProblem ep;
+            if (record.getProblemRelationId() != null) {
+                ep = problemsByRelation.get(record.getProblemRelationId());
+                if (ep == null || (sourceId != null && !sourceId.equals(ep.getSourceProblemId()))) continue;
+            } else {
+                ep = sourceId != null ? problemsBySource.get(sourceId) : problemsByLabel.getOrDefault(problem, problemsByTitle.get(problem));
+                if (ep == null || !Boolean.TRUE.equals(ep.getActive())) continue;
+            }
 
-            EventProblem ep = problemMap.get(problem);
-            if (ep == null) continue;
-
-            Integer score = 0;
-            try {
-                score = Integer.parseInt(String.valueOf(payload.get("score")));
-            } catch (Exception ignored) {}
+            BigDecimal score = readSubmissionScore(payload.get("score"));
+            BigDecimal rawScore = readSubmissionScore(payload.get("raw_score"));
+            BigDecimal rawMaximum = readSubmissionScore(payload.get("raw_max_score"));
+            boolean hasRawScore = rawScore != null && rawMaximum != null && rawMaximum.signum() > 0;
 
             String code = (String) payload.get("code");
             String lang = (String) payload.get("language");
+            // New rows need non-null source columns. For rejudges, null leaves the stored source intact.
+            if (!isUpdate) {
+                code = Objects.requireNonNullElse(code, "");
+                lang = Objects.requireNonNullElse(lang, "");
+            }
 
             Integer timeUsage = parseTimeOrMemory(String.valueOf(payload.get("runtime")));
             Integer memoryUsage = parseTimeOrMemory(String.valueOf(payload.get("memory")));
 
-            LocalDateTime submitTime = LocalDateTime.now();
+            LocalDateTime submitTime = record.getSubmitTime();
             String submitTimeStr = (String) payload.get("submit_time");
             if (submitTimeStr != null && !submitTimeStr.trim().isEmpty()) {
                 try {
                     submitTime = LocalDateTime.parse(submitTimeStr.trim(), formatter);
                 } catch (Exception ignored) {}
             }
+            if (submitTime == null) submitTime = LocalDateTime.now();
 
             record.setEventId(eventId);
             record.setBoardId(boardId);
             record.setUserId(userId);
             record.setSignupTeamId(signupTeamId);
+            record.setProblemRelationId(ep.getRelationId());
             record.setProblemId(ep.getDisplayId());
             record.setProblemName(ep.getProblem());
             record.setResult(status);
-            record.setScore(score != null ? score : 0);
+            record.setScore(Objects.requireNonNullElse(score, BigDecimal.ZERO));
+            record.setRawScore(hasRawScore ? rawScore : null);
+            record.setRawMaxScore(hasRawScore ? rawMaximum : null);
             record.setCodeContent(code);
             record.setLanguage(lang);
             record.setSubmitTime(submitTime);
             record.setTimeUsage(timeUsage);
             record.setMemoryUsage(memoryUsage);
-            record.setCodeLength(code != null ? code.length() : 0);
+            record.setCodeLength(code != null ? code.length() : null);
 
             if (isUpdate) {
                 submitRecordMapper.updateById(record);

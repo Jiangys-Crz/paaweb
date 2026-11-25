@@ -59,7 +59,7 @@ public class ResolverSettingsDTO {
                 throw invalid("自定义奖项名称须为 1 至 100 个字符");
             if (award.displayMode == null || !Set.of("detail", "list", "photos").contains(award.displayMode)) throw invalid("自定义奖项展示方式无效");
             if (award.participantIds == null || award.participantIds.isEmpty() || award.participantIds.size() > 500
-                    || award.participantIds.stream().anyMatch(id -> id == null || id <= 0)
+                    || award.participantIds.stream().anyMatch(id -> id == null || id == 0 || id == Long.MIN_VALUE)
                     || new HashSet<>(award.participantIds).size() != award.participantIds.size())
                 throw invalid("每个自定义奖项须指定 1 至 500 个不重复参赛者");
         }

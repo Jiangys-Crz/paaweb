@@ -110,13 +110,13 @@ class ExternalAppPermissionTests {
         app.setExternalLoginEnabled(false); app.setExternalBoardEnabled(true);
         var rows = List.<Map<String, Object>>of(Map.of("id", "example"));
         when(boardService.processExternalSubmissionsBatch(1L, rows)).thenReturn(1);
-        when(boardService.processExternalProblemsBatch(1L, rows)).thenReturn(1);
+        when(boardService.processExternalProblemsBatch(1L, rows, true)).thenReturn(1);
         assertThat(board.receiveSubmissionsBatch(1L, Map.of("api_key", "ak_test", "submissions", rows)).getCode()).isEqualTo(200);
         assertThat(board.receiveProblemsBatch(1L, Map.of("api_key", "ak_test", "problems", rows)).getCode()).isEqualTo(200);
         assertThat(users.externalLogin(login("password")).getCode()).isEqualTo(403);
         assertThat(users.externalSendCode(sendCode()).getCode()).isEqualTo(403);
         verify(boardService).processExternalSubmissionsBatch(1L, rows);
-        verify(boardService).processExternalProblemsBatch(1L, rows);
+        verify(boardService).processExternalProblemsBatch(1L, rows, true);
         verifyNoInteractions(userMapper, emailService);
     }
 

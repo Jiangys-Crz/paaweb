@@ -29,3 +29,14 @@ assert.ok(narrow.statusFontSize * 4.2 <= narrow.cubeWidth, 'Submission count and
 assert.ok(narrow.problemFontSize <= narrow.statusFontSize);
 const wide = api.getResolverLayout(1080, 21, 1920, 13);
 assert.ok(wide.statusFontSize > narrow.statusFontSize * 1.5, 'Full display keeps large text.');
+
+for (const [width, height, problemCount] of [[360, 741, 13], [320, 509, 13], [844, 331, 13], [320, 509, 100], [360, 741, 0]]) {
+  const phone = api.getResolverLayout(height, 30, width, problemCount, true);
+  assert.ok(phone.cubeWidth >= 45, 'A phone tile must fit its submission count and minutes.');
+  assert.ok(phone.problemColumns * phone.cubeWidth + (phone.problemColumns - 1) * 4 <= width - 16 + 1e-6);
+  assert.ok(phone.visibleRows >= 1 && phone.visibleRows * phone.rowHeight <= height - 30);
+  if (problemCount === 13) {
+    const gridHeight = Math.ceil(problemCount / phone.problemColumns) * (phone.cubeHeight + 4);
+    assert.ok(phone.cubeTop + gridHeight <= phone.rowHeight, 'All thirteen problems fit in each team row.');
+  }
+}
