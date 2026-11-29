@@ -106,6 +106,7 @@ interface RatingHistoryItem {
 
 interface ProfilePageClientProps {
   userId: string;
+  openIdPhotoEditor?: boolean;
 }
 
 const roleMap: Record<string, string> = {
@@ -144,7 +145,7 @@ const rankColor = (rank?: string) => {
   return '#1677ff';
 };
 
-const ProfilePageClient = ({ userId }: ProfilePageClientProps) => {
+const ProfilePageClient = ({ userId, openIdPhotoEditor }: ProfilePageClientProps) => {
   const router = useRouter();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [honors, setHonors] = useState<HonorItem[]>([]);
@@ -156,6 +157,11 @@ const ProfilePageClient = ({ userId }: ProfilePageClientProps) => {
 
   // Only the authenticated owner's response contains accountStatus.
   const isOwnProfile = Number(user?.userId) === Number(userId) && user?.accountStatus !== undefined;
+
+  const closeEditor = () => {
+    setEditOpen(false);
+    if (openIdPhotoEditor) router.replace(`/profile/${userId}`, { scroll: false });
+  };
 
   const boundAccounts = useMemo(() => {
     if (!user) return [];
@@ -341,10 +347,11 @@ const ProfilePageClient = ({ userId }: ProfilePageClientProps) => {
               </section>
               {isOwnProfile && (
                 <EditProfileModal
-                  open={editOpen}
-                  onCancel={() => setEditOpen(false)}
+                  open={editOpen || !!openIdPhotoEditor}
+                  focusIdPhoto={openIdPhotoEditor}
+                  onCancel={closeEditor}
                   onSuccess={() => {
-                    setEditOpen(false);
+                    closeEditor();
                     setRefreshKey(key => key + 1);
                   }}
                   userData={user}

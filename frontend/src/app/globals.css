@@ -2092,31 +2092,12 @@ a {
 
 .id-photo-edit-panel {
   display: grid;
-  grid-template-columns: 140px minmax(0, 1fr);
-  gap: 18px;
-  align-items: center;
+  gap: 12px;
+  justify-items: start;
   padding: 16px;
   border-radius: 12px;
   border: 1px solid rgba(120, 180, 220, 0.22);
   background: rgba(247, 252, 255, 0.72);
-}
-
-.id-photo-preview {
-  width: 120px;
-  height: 160px;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  border-radius: 8px;
-  border: 1px solid rgba(120, 180, 220, 0.28);
-  background: #fff;
-  color: #7890a2;
-}
-
-.id-photo-actions {
-  display: grid;
-  gap: 12px;
-  justify-items: start;
 }
 
 .modal-action-row {

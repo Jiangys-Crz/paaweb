@@ -24,6 +24,7 @@ import {
 import {
   ArrowLeftOutlined,
   DownloadOutlined,
+  IdcardOutlined,
   PaperClipOutlined,
   SmileOutlined,
   TeamOutlined,
@@ -38,7 +39,6 @@ import { readStoredUser } from '@/utils/auth';
 import { contestTypeText } from '@/utils/contestDisplay';
 import ActivityLayout from '../../ContestNav';
 import MarkdownContent from '../../../components/content/MarkdownContent';
-import SignupIdPhoto from './SignupIdPhoto';
 
 const { Title } = Typography;
 
@@ -207,7 +207,6 @@ export default function SignupDetailPage() {
   const eventEnded = data ? !now.isBefore(data.eventEnd) : false;
   const signupStatus = String(signupInfo?.status || 'none');
   const signed = signupStatus === 'approved' || signupStatus === 'pending';
-  const myMemberInfo = previewMembers(signupInfo).find(member => String(member.userId) === String(user?.userId));
   const signupButtonText = data
     ? signupEnded
       ? '已结束'
@@ -308,12 +307,11 @@ export default function SignupDetailPage() {
                 )}
               </div>
               {user?.userId && signed && (
-                <SignupIdPhoto
-                  key={user.userId}
-                  userId={user.userId}
-                  photoUrl={myMemberInfo?.idPhotoUrl ? String(myMemberInfo.idPhotoUrl) : undefined}
-                  onUploaded={refresh}
-                />
+                <div className="signup-action-zone" style={{ marginTop: 16 }}>
+                  <Button icon={<IdcardOutlined />} onClick={() => router.push(`/profile/${user.userId}?edit=id-photo`)}>
+                    修改证件照
+                  </Button>
+                </div>
               )}
             </Card>
           )}

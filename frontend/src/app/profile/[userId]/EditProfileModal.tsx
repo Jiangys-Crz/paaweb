@@ -9,7 +9,6 @@ import {
   Col,
   Divider,
   Form,
-  Image,
   Input,
   Modal,
   Row,
@@ -35,7 +34,7 @@ import {
 } from '@ant-design/icons';
 import axios from 'axios';
 import { md5 } from 'js-md5';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { refreshAuth } from '@/utils/auth';
 import { describeRequestError } from '@/utils/errorMessage';
 import { IDENTITY_PROOF_AI_NOTICE, IDENTITY_PROOF_GUIDANCE, useIdentityReview } from '@/hooks/useIdentityReview';
@@ -81,6 +80,7 @@ interface DictionaryItem {
 
 interface EditProfileModalProps {
   open: boolean;
+  focusIdPhoto?: boolean;
   onCancel: () => void;
   onSuccess: () => void;
   userData: UserData;
@@ -89,7 +89,7 @@ interface EditProfileModalProps {
 type SecurityMode = 'password' | 'email' | 'account';
 type EmailIdentityMethod = 'password' | 'email';
 
-const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileModalProps) => {
+const EditProfileModal = ({ open, focusIdPhoto, onCancel, onSuccess, userData }: EditProfileModalProps) => {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('profile');
@@ -97,7 +97,8 @@ const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileMo
   const [emailIdentityMethod, setEmailIdentityMethod] = useState<EmailIdentityMethod>('password');
   const [avatarUrl, setAvatarUrl] = useState(userData.avatarUrl);
   const [avatarFileId, setAvatarFileId] = useState<string | number | undefined>(userData.avatarFileId);
-  const [idPhotoUrl, setIdPhotoUrl] = useState(userData.idPhotoUrl);
+  const idPhotoSection = useRef<HTMLDivElement>(null);
+  const hasIdPhoto = !!(userData.idPhotoFileId || userData.idPhotoUrl);
   const [idPhotoUploading, setIdPhotoUploading] = useState(false);
   const [authFileId, setAuthFileId] = useState<string | number | null>(null);
   const [authFileReady, setAuthFileReady] = useState(false);
@@ -144,7 +145,6 @@ const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileMo
     });
     setAvatarUrl(userData.avatarUrl);
     setAvatarFileId(userData.avatarFileId);
-    setIdPhotoUrl(userData.idPhotoUrl);
     setActiveTab('profile');
     setSecurityMode('password');
     setEmailIdentityMethod('password');
@@ -279,9 +279,6 @@ const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileMo
             params: { fileId: uploadRes.data.data }
           });
           if (bindRes.data.code === 200) {
-            const reader = new FileReader();
-            reader.onload = event => setIdPhotoUrl(String(event.target?.result || ''));
-            reader.readAsDataURL(file);
             message.success('证件照已上传');
             onSuccess();
           } else {
@@ -468,6 +465,12 @@ const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileMo
     <Modal
       open={open}
       onCancel={onCancel}
+      afterOpenChange={visible => {
+        if (visible && focusIdPhoto) {
+          idPhotoSection.current?.scrollIntoView({ block: 'nearest' });
+          idPhotoSection.current?.focus({ preventScroll: true });
+        }
+      }}
       footer={null}
       width="min(1120px, 96vw)"
       className="profile-edit-modal"
@@ -507,28 +510,19 @@ const EditProfileModal = ({ open, onCancel, onSuccess, userData }: EditProfileMo
                   </Row>
 
                   <Divider>证件照</Divider>
-                  <div className="id-photo-edit-panel">
-                    <div className="id-photo-preview">
-                      {idPhotoUrl ? (
-                        <Image src={idPhotoUrl} alt="证件照" width={120} height={160} style={{ objectFit: 'cover' }} />
-                      ) : (
-                        <span>未上传</span>
-                      )}
-                    </div>
-                    <div className="id-photo-actions">
-                      <Alert
-                        type={idPhotoUrl ? 'success' : 'warning'}
-                        showIcon
-                        message={idPhotoUrl ? '证件照已上传，如需更换可重新上传。' : '请上传 3:4 证件照，报名和参赛证明将使用此照片。'}
-                      />
-                      <ImgCrop rotationSlider aspect={3 / 4} quality={0.92} modalTitle="裁剪证件照">
-                        <Upload showUploadList={false} beforeUpload={handleUploadIdPhoto} disabled={idPhotoUploading} accept="image/png,image/jpeg">
-                          <Button className="bits-ghost-button" icon={<IdcardOutlined />} loading={idPhotoUploading}>
-                            上传证件照
-                          </Button>
-                        </Upload>
-                      </ImgCrop>
-                    </div>
+                  <div ref={idPhotoSection} tabIndex={-1} role="group" aria-label="证件照" className="id-photo-edit-panel">
+                    <Alert
+                      type={hasIdPhoto ? 'success' : 'warning'}
+                      showIcon
+                      message={hasIdPhoto ? '证件照已上传，如需更换可重新上传。' : '请上传 3:4 证件照，报名和参赛证明将使用此照片。'}
+                    />
+                    <ImgCrop rotationSlider aspect={3 / 4} quality={0.92} modalTitle="裁剪证件照">
+                      <Upload showUploadList={false} beforeUpload={handleUploadIdPhoto} disabled={idPhotoUploading} accept="image/png,image/jpeg">
+                        <Button className="bits-ghost-button" icon={<IdcardOutlined />} loading={idPhotoUploading}>
+                          {hasIdPhoto ? '更换证件照' : '上传证件照'}
+                        </Button>
+                      </Upload>
+                    </ImgCrop>
                   </div>
 
                   <Divider>
