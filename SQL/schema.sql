@@ -116,6 +116,8 @@ CREATE TABLE public.certificate_issue (
     level_scope character varying(20),
     team_name character varying(200),
     award_name character varying(200) NOT NULL,
+    award_name_en character varying(200),
+    custom_fields text,
     issue_date date NOT NULL,
     status character varying(20) DEFAULT 'active'::character varying NOT NULL,
     template_schema_snapshot text,

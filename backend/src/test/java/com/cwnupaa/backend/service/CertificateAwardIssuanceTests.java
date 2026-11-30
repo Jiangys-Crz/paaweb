@@ -1,6 +1,9 @@
 package com.cwnupaa.backend.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.cwnupaa.backend.entity.CertificateIssue;
+import com.cwnupaa.backend.mapper.CertificateIssueMapper;
 import com.cwnupaa.backend.mapper.CertificateTypeMapper;
 import com.cwnupaa.backend.mapper.UserMapper;
 import com.cwnupaa.backend.vo.CertificateImportResultVO;
@@ -29,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import static com.cwnupaa.backend.service.CertificateExcelImportServiceTests.workbook;
+import static com.cwnupaa.backend.service.CertificateExcelImportServiceTests.workbookWithHeaders;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -39,6 +43,7 @@ import static org.mockito.Mockito.when;
 @MockBean({EmailService.class, UserMapper.class})
 class CertificateAwardIssuanceTests {
     @Autowired private CertificateExcelImportService service;
+    @Autowired private CertificateIssueMapper issues;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private UserMapper users;
     @Autowired private PlatformTransactionManager transactions;
@@ -57,7 +62,8 @@ class CertificateAwardIssuanceTests {
                     issue_id BIGSERIAL PRIMARY KEY, certificate_type_id BIGINT NOT NULL,
                     template_file_id BIGINT, certificate_no VARCHAR(100) NOT NULL UNIQUE,
                     certificate_kind INTEGER NOT NULL, level_scope VARCHAR(20), team_name VARCHAR(200),
-                    award_name VARCHAR(200) NOT NULL, issue_date DATE NOT NULL, status VARCHAR(20) NOT NULL,
+                    award_name VARCHAR(200) NOT NULL, award_name_en VARCHAR(200), custom_fields TEXT,
+                    issue_date DATE NOT NULL, status VARCHAR(20) NOT NULL,
                     template_schema_snapshot TEXT, created_by BIGINT, created_at TIMESTAMP, revoked_at TIMESTAMP)
                 """);
         jdbc.execute("""
@@ -114,6 +120,21 @@ class CertificateAwardIssuanceTests {
         assertThat(count("certificate_issue")).isEqualTo(2);
         assertThat(count("certificate_issue_member")).isEqualTo(4);
         assertThat(count("certificate_grant")).isEqualTo(4);
+    }
+
+    @Test
+    void storesBilingualAwardsAndCustomFieldsWithTheIssuedTeamCertificate() throws Exception {
+        var file = workbookWithHeaders(new String[]{"队伍名称", "队员1姓名", "项目", "队员1学号", "队员1学校",
+                        "奖项中文名", "奖项英文名", "编号", "zdy"},
+                new String[]{"算法队", "张三", "算法 A", "001", "示例大学", "一等奖", "First Prize", "T-1", "<name> \"A\""});
+
+        service.issue(2L, file, 9L);
+
+        var issue = issues.selectOne(new QueryWrapper<CertificateIssue>().eq("certificate_no", "T-1"));
+        assertThat(issue.getAwardName()).isEqualTo("一等奖");
+        assertThat(issue.getAwardNameEn()).isEqualTo("First Prize");
+        assertThat(issue.getCustomFields()).containsOnlyKeys("项目", "zdy")
+                .containsEntry("项目", "算法 A").containsEntry("zdy", "<name> \"A\"");
     }
 
     @Test

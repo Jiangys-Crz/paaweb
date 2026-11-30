@@ -29,6 +29,27 @@ const { Header, Content, Footer, Sider } = Layout;
 type MenuItem = Required<MenuProps>['items'][number];
 
 const ALLOWED_ROLES = ['supper_admin', 'super_admin', 'stu_admin', 'department', 'school_admin'];
+const certificateWorkspaceLabels: Record<string, string> = {
+  new: '新建证书模板',
+  edit: '编辑证书模板',
+  issue: '发放证书',
+  records: '发放记录',
+  'identity-review': '历史归属确认',
+};
+
+function workspaceBreadcrumbs(pathname: string): Array<{ label: string; href?: string }> {
+  const certificate = pathname.match(/^\/admin\/certificate-grant\/(new|identity-review|[1-9]\d*\/(?:edit|issue|records|identity-review))\/?$/);
+  if (certificate) return [{ label: certificateWorkspaceLabels[certificate[1].split('/').pop()!] }];
+
+  const boards = pathname.match(/^(\/admin\/contest\/[1-9]\d*\/external-boards)(?:\/(new|[1-9]\d*\/(?:settings|resolver)))?\/?$/);
+  if (!boards) return [];
+  const [, boardsRoute, action] = boards;
+  if (!action) return [{ label: '外榜管理' }];
+  return [
+    { label: '外榜管理', href: boardsRoute },
+    { label: action === 'new' ? '新建外榜' : action.endsWith('/resolver') ? '滚榜设置' : '外榜配置' },
+  ];
+}
 
 /**
  * 后台准入判断。身份状态与角色都以服务端返回并缓存到本地的快照为准，
@@ -335,7 +356,7 @@ const AdminLayoutClient = ({ children }: { children: React.ReactNode }) => {
     '/admin/contest/category': '赛事类别',
     '/admin/certificate': '证书审核',
     '/admin/certificate/weights': '荣誉权重',
-    '/admin/certificate-grant': '发放记录',
+    '/admin/certificate-grant': '证书发放',
     '/admin/certificate-stats': '证书统计',
     '/admin/users': '用户列表',
     '/admin/oj-accounts': 'OJ账号管理',
@@ -367,6 +388,7 @@ const AdminLayoutClient = ({ children }: { children: React.ReactNode }) => {
     if (pathname.startsWith('/admin/school/organization')) return ['/admin/school/organization'];
     if (pathname.startsWith('/admin/contest/category')) return ['/admin/contest/category'];
     if (pathname.startsWith('/admin/contest/')) return ['/admin/contest'];
+    if (pathname.startsWith('/admin/certificate-grant/')) return ['/admin/certificate-grant'];
     if (pathname.startsWith('/admin/content/showcase-background')) return ['/admin/content/showcase-background'];
     if (pathname.startsWith('/admin/content/honors')) return ['/admin/content/honors'];
     if (pathname.startsWith('/admin/content/association')) return ['/admin/content/association'];
@@ -375,7 +397,9 @@ const AdminLayoutClient = ({ children }: { children: React.ReactNode }) => {
     return [pathname];
   };
 
-  const selectedRoute = getSelectedKeys()[0];
+  const [selectedRoute] = getSelectedKeys();
+  const workspaceTrail = workspaceBreadcrumbs(location.pathname);
+  const isWorkspace = workspaceTrail.length > 0;
   const logicalSection = (() => {
     if (selectedRoute.startsWith('/admin/content/')) return { label: '内容展示', href: selectedRoute };
     if (selectedRoute.startsWith('/admin/system/') || selectedRoute === '/admin/app-key' || selectedRoute === '/admin/qq-bot') return { label: '系统配置', href: selectedRoute };
@@ -389,11 +413,14 @@ const AdminLayoutClient = ({ children }: { children: React.ReactNode }) => {
     : location.pathname.endsWith('/publish') ? '发布'
     : location.pathname.includes('/signups/') ? '报名管理'
     : null;
+  const selectedLabel = breadcrumbNameMap[selectedRoute] || selectedRoute.split('/').pop();
   const breadcrumbItems = [
     { title: <Link href="/admin/dashboard">首页</Link> },
     ...(logicalSection ? [{ title: <Link href={logicalSection.href}>{logicalSection.label}</Link> }] : []),
-    { title: breadcrumbNameMap[selectedRoute] || selectedRoute.split('/').pop() },
-    ...(actionLabel ? [{ title: actionLabel }] : []),
+    { title: isWorkspace ? <Link href={selectedRoute}>{selectedLabel}</Link> : selectedLabel },
+    ...(isWorkspace
+      ? workspaceTrail.map(({ label, href }) => ({ title: href ? <Link href={href}>{label}</Link> : label }))
+      : actionLabel ? [{ title: actionLabel }] : []),
   ];
 
   return (
@@ -419,7 +446,7 @@ const AdminLayoutClient = ({ children }: { children: React.ReactNode }) => {
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflowY: 'auto', scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
           <Menu 
             theme="dark" 
-            defaultSelectedKeys={getSelectedKeys()} 
+            defaultOpenKeys={isWorkspace ? [selectedRoute === '/admin/certificate-grant' ? 'certificate-management' : 'content-publish'] : undefined}
             mode="inline" 
             items={menuItems} 
             onClick={(e) => {
@@ -432,7 +459,7 @@ const AdminLayoutClient = ({ children }: { children: React.ReactNode }) => {
         </div>
       </Sider>
       <Layout
-        className="admin-main-layout"
+        className={isWorkspace ? 'admin-main-layout admin-workspace-layout' : 'admin-main-layout'}
         style={{
           marginLeft: isMobile || collapsed ? 0 : 200,
           minHeight: '100vh',
@@ -457,9 +484,9 @@ const AdminLayoutClient = ({ children }: { children: React.ReactNode }) => {
             </Space>
           </Dropdown>
         </Header>
-        <Content className="admin-content-shell" style={{ margin: '16px 16px' }}>
+        <Content className={isWorkspace ? 'admin-content-shell admin-workspace-content' : 'admin-content-shell'} style={{ margin: '16px 16px' }}>
           <Breadcrumb style={{ margin: '0 0 16px 0' }} items={[{ title: <Link href="/admin">Admin</Link> }, ...breadcrumbItems]} />
-          <div className="admin-content-panel" style={{ padding: 24, minHeight: 360, background: colorBgContainer, borderRadius: 8 }}>
+          <div className={isWorkspace ? 'admin-content-panel admin-workspace-panel' : 'admin-content-panel'} style={{ padding: 24, minHeight: 360, background: colorBgContainer, borderRadius: 8 }}>
             {children}
           </div>
         </Content>

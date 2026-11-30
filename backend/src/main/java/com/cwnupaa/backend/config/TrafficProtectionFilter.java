@@ -33,6 +33,7 @@ import java.util.regex.Pattern;
 public class TrafficProtectionFilter extends OncePerRequestFilter {
     private static final Pattern SAFE_IP = Pattern.compile("^[0-9A-Fa-f:.]{2,45}$");
     private static final int MAX_TRACKED_CLIENTS = 50_000;
+    private static final String TEMPLATE_PREVIEW_IMAGE_PATH = "/certificate/grant/template/preview-image";
 
     private final Cache<String, TokenBucket> buckets = Caffeine.newBuilder()
             .maximumSize(MAX_TRACKED_CLIENTS)
@@ -43,6 +44,7 @@ public class TrafficProtectionFilter extends OncePerRequestFilter {
     // 普通文件上传和 multipart 导入共享同一组槽位，全站最多同时处理 30 路。
     private final Semaphore uploadSlots = new Semaphore(30, true);
     private final Semaphore pdfSlots = new Semaphore(200, true);
+    private final Semaphore templatePreviewImageSlots = new Semaphore(4, true);
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
@@ -99,6 +101,7 @@ public class TrafficProtectionFilter extends OncePerRequestFilter {
         if (isLogin(path)) return new LimitRule("login", 200, 60, Duration.ofMinutes(1));
         if (isVerificationCode(path)) return new LimitRule("verification-code", 200, 60, Duration.ofMinutes(1));
         if (isUpload(request)) return new LimitRule("upload", 60, 60, Duration.ofMinutes(1));
+        if (TEMPLATE_PREVIEW_IMAGE_PATH.equals(path)) return new LimitRule("template-preview-image", 120, 120, Duration.ofMinutes(1));
         if (isPdfWork(path)) return new LimitRule("pdf", 60, 60, Duration.ofMinutes(1));
         if (path.endsWith("/search")) return new LimitRule("search", 120, 120, Duration.ofMinutes(1));
         if (!"GET".equals(method) && !"HEAD".equals(method)) {
@@ -110,6 +113,7 @@ public class TrafficProtectionFilter extends OncePerRequestFilter {
     }
 
     private Semaphore expensiveWorkSlots(HttpServletRequest request) {
+        if (TEMPLATE_PREVIEW_IMAGE_PATH.equals(request.getRequestURI())) return templatePreviewImageSlots;
         if (isUpload(request)) return uploadSlots;
         if (isPdfWork(request.getRequestURI())) return pdfSlots;
         return null;

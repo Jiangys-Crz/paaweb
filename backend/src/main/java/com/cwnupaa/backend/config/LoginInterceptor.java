@@ -58,7 +58,7 @@ public class LoginInterceptor implements HandlerInterceptor {
         // route (for example %61dmin to admin). Authorize using the matched
         // route, not just the undecoded request URI, whenever it is administrative.
         Object matched = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
-        if (matched != null && hasAdminSegment(matched.toString())) uri = matched.toString();
+        if (matched != null && isAdministrativePath(matched.toString())) uri = matched.toString();
         String method = request.getMethod();
         HttpSession session = request.getSession(false);
         UserProfileVO user = (session != null) ? (UserProfileVO) session.getAttribute("user") : null;

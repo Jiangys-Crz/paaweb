@@ -32,6 +32,11 @@
 - 许可：**SIL Open Font License 1.1**。
 - 字体随附的版权与完整许可：[OFL.txt](backend/src/main/resources/fonts/OFL.txt)。请在再次分发字体时保留该文件，遵守其中保留字体名称与字体独立销售等条件。
 
+## EB Garamond 字体
+
+- 位置为 `backend/src/main/resources/fonts/EBGaramond-Regular.ttf`，用于证书英文字母和数字排版。
+- 上游为 [EB Garamond](https://github.com/octaviopardo/EBGaramond12)，随包保留 [版权声明和 SIL Open Font License 1.1](backend/src/main/resources/fonts/EBGaramond-OFL.txt)。
+
 ## ICPC Tools Resolver 与参考资源
 
 - 上游：[icpctools/icpctools](https://github.com/icpctools/icpctools)。本版本使用 ICPC Tools `2.7.1354` 的 contest model/resolver 生成滚榜步骤。

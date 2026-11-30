@@ -3,7 +3,10 @@ package com.cwnupaa.backend.controller;
 import com.cwnupaa.backend.common.Result;
 import com.cwnupaa.backend.service.ExternalBoardAwardGroupService;
 import com.cwnupaa.backend.service.ExternalBoardAwardGroupService.AdminGroup;
+import com.cwnupaa.backend.service.ExternalBoardAwardGroupService.EditableParticipant;
 import com.cwnupaa.backend.service.ExternalBoardAwardGroupService.GroupRequest;
+import com.cwnupaa.backend.service.ExternalBoardAwardGroupService.MemberChanges;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -68,6 +71,18 @@ public class ExternalBoardAwardGroupController {
     public Result<AdminGroup> upload(@PathVariable Long boardId, @PathVariable Long groupId,
                                      @RequestPart("file") MultipartFile file) {
         return Result.success(groups.replaceMembers(boardId, groupId, file));
+    }
+
+    @GetMapping("/{groupId}/members")
+    public ResponseEntity<Result<List<EditableParticipant>>> members(@PathVariable Long boardId, @PathVariable Long groupId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Result.success(groups.editableMembers(boardId, groupId)));
+    }
+
+    @PostMapping(path = "/{groupId}/members", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Result<AdminGroup> editMembers(@PathVariable Long boardId, @PathVariable Long groupId,
+            @RequestBody MemberChanges changes, HttpServletRequest request) {
+        BoardExtrasController.requireSameOrigin(request);
+        return Result.success(groups.editMembers(boardId, groupId, changes));
     }
 
     @ExceptionHandler(ResponseStatusException.class)

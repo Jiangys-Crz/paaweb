@@ -37,6 +37,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -95,6 +96,37 @@ class ExternalBoardAwardGroupIntegrationTests {
                 new ExternalBoardRosterService.AwardMember("004", "王四", -50L, -71L, "外校A")));
         when(roster.listAwardMembers(12L)).thenReturn(List.of(
                 new ExternalBoardRosterService.AwardMember("005", "王五", -51L, -51L, "外校B")));
+    }
+
+    @Test
+    void editsOnlyTheRequestedGroupAndRejectsParticipantsFromAnotherBoard() throws Exception {
+        var group = service.create(10L, config("编辑名单", 1));
+        var overlapping = service.create(10L, config("重叠组别", 1));
+        service.replaceMembers(10L, group.id(), workbook(10L, "甲大学", "001", "张一", "否"));
+        service.replaceMembers(10L, overlapping.id(), workbook(10L, "甲大学", "001", "张一", ""));
+        String path = "/leaderboard/admin/10/award-groups/" + group.id() + "/members";
+
+        mvc.perform(get(path)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.participantId==31)].members[*].name", org.hamcrest.Matchers.hasItems("张一", "李二")))
+                .andExpect(jsonPath("$.data[?(@.participantId==-50)].members[*].numberId", org.hamcrest.Matchers.hasItems("001", "004")));
+        mvc.perform(post(path).contentType("application/json").content("{\"add\":[-51],\"remove\":[31]}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(path).contentType("application/json").header("Sec-Fetch-Site", "cross-site")
+                        .content("{\"remove\":[31]}"))
+                .andExpect(status().isForbidden());
+        assertThat(service.listPublic(10L, "team").getFirst().participantIds()).containsExactly(31L);
+
+        mvc.perform(post(path).contentType("application/json").content("{\"add\":[31,-50],\"isRanking\":true}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.participantCount").value(2));
+        var edited = service.listPublic(10L, "team").getFirst();
+        assertThat(edited.rankingParticipantIds()).containsExactly(-50L);
+        mvc.perform(post(path).contentType("application/json").content("{\"remove\":[31]}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.participantCount").value(1));
+        var afterRemoval = service.listPublic(10L, "team");
+        assertThat(afterRemoval.getFirst().participantIds()).containsExactly(-50L);
+        assertThat(afterRemoval.getLast().participantIds()).containsExactly(31L);
+        mvc.perform(get("/leaderboard/admin/11/award-groups/{groupId}/members", group.id()))
+                .andExpect(status().isNotFound());
     }
 
     @Test

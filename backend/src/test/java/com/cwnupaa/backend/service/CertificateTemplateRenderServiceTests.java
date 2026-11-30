@@ -23,6 +23,7 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink;
 import org.apache.pdfbox.pdmodel.interactive.form.PDAcroForm;
 import org.apache.pdfbox.pdmodel.interactive.form.PDTextField;
 import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.cos.COSNumber;
 import org.apache.pdfbox.pdfparser.PDFStreamParser;
 import org.apache.pdfbox.contentstream.operator.Operator;
 import org.apache.pdfbox.rendering.PDFRenderer;
@@ -35,11 +36,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.file.Files;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.time.LocalDate;
 import java.awt.image.BufferedImage;
 import java.awt.Color;
+import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +52,7 @@ import com.google.zxing.BinaryBitmap;
 import com.google.zxing.MultiFormatReader;
 import com.google.zxing.RGBLuminanceSource;
 import com.google.zxing.common.HybridBinarizer;
+import javax.imageio.ImageIO;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -136,6 +141,10 @@ class CertificateTemplateRenderServiceTests {
         var legacy = json.readTree(service.normalizeAndValidateSchema("{\"blocks\":[{\"content\":\"旧模板\"}]}"));
         assertThat(legacy.at("/blocks/0/bold").asBoolean()).isFalse();
         assertThat(legacy.at("/blocks/0/underline").asBoolean()).isFalse();
+        assertThat(legacy.at("/blocks/0/chineseFontFamily").asText()).isEqualTo("SIMKAI");
+        assertThat(legacy.at("/blocks/0/latinFontFamily").asText()).isEqualTo("SIMKAI");
+        assertThat(legacy.at("/blocks/0/chineseFontSize").asDouble()).isEqualTo(28);
+        assertThat(legacy.at("/blocks/0/latinFontSize").asDouble()).isEqualTo(28);
         for (boolean bold : List.of(false, true)) {
             for (boolean underline : List.of(false, true)) {
                 var normalized = json.readTree(service.normalizeAndValidateSchema(schema(List.of(block("SIMKAI", bold, underline, 30)))));
@@ -143,6 +152,216 @@ class CertificateTemplateRenderServiceTests {
                 assertThat(normalized.at("/blocks/0/underline").asBoolean()).isEqualTo(underline);
             }
         }
+    }
+
+    @Test
+    void appliesMixedFontsAndSizesAndKeepsAwardDataSeparateFromPreviewText() throws Exception {
+        String schema = """
+                {"version":3,"blocks":[{"id":"bilingual","content":"<awardZh> <awardEn> <zdy><missing>",
+                 "previewText":"示例 Demo99","chineseFontFamily":"SIMSUN","latinFontFamily":"GARAMOND",
+                 "chineseFontSize":31,"latinFontSize":17,"autoFit":false,"color":"#C12030"}]}
+                """;
+        CertificateIssue issue = new CertificateIssue();
+        issue.setAwardName("一等奖");
+        issue.setAwardNameEn("Gold Award");
+        issue.setCustomFields(Map.of("zdy", "Review $5", "awardEn", "reserved name"));
+        List<String> renderedText = new ArrayList<>();
+        var observed = spy(service);
+        doAnswer(invocation -> {
+            PDDocument document = invocation.getArgument(0);
+            PDPage page = document.getPage(0);
+            PDFStreamParser parser = new PDFStreamParser(page);
+            parser.parse();
+            List<Float> sizes = new ArrayList<>();
+            List<String> faces = new ArrayList<>();
+            var tokens = parser.getTokens();
+            for (int index = 2; index < tokens.size(); index++) {
+                if (tokens.get(index) instanceof Operator operation && operation.getName().equals("Tf")) {
+                    sizes.add(((COSNumber) tokens.get(index - 1)).floatValue());
+                    faces.add(page.getResources().getFont((COSName) tokens.get(index - 2)).getName());
+                }
+            }
+            assertThat(sizes).containsExactly(31f, 17f);
+            assertThat(faces.get(0)).contains("NotoSansSC");
+            assertThat(faces.get(1)).contains("Garamond");
+            try (var output = new ByteArrayOutputStream()) {
+                document.save(output);
+                try (var completed = PDDocument.load(output.toByteArray())) {
+                    renderedText.add(Normalizer.normalize(new PDFTextStripper().getText(completed).strip(), Normalizer.Form.NFKC));
+                }
+            }
+            return new byte[]{1};
+        }).when(observed).renderImageOnlyPdf(any());
+
+        observed.renderPreview(1L, schema, false, null);
+        observed.renderIssuedCertificate(tempDir.resolve("blank.pdf").toFile(), schema, issue, List.of());
+        assertThat(renderedText).containsExactly("示例 Demo99", "一等奖 Gold Award Review $5");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 90, 180, 270})
+    void editPreviewAndPdfUseTheSameVisiblePositionAndPhysicalFontSize(int rotation) throws Exception {
+        try (PDDocument source = new PDDocument()) {
+            source.setVersion(1.7f);
+            PDPage page = new PDPage(new PDRectangle(400, 300));
+            page.setCropBox(new PDRectangle(40, 30, 180, 110));
+            page.setRotation(rotation);
+            page.setUserUnit(2);
+            source.addPage(page);
+            source.save(tempDir.resolve("blank.pdf").toFile());
+        }
+        String schema = """
+                {"version":3,"blocks":[{"id":"position","content":"<awardEn>","previewText":"H9",
+                 "x":10,"y":15,"width":60,"alignment":"LEFT","chineseFontSize":80,"latinFontSize":30,
+                 "latinFontFamily":"GARAMOND","autoFit":false,"color":"#A01820"}]}
+                """;
+        var preview = service.renderPreviewImage(1L, schema, false, null);
+        assertThat(preview.rotation()).isZero();
+        var oldPreview = service.renderPreviewImage(1L, schema.replace("\"version\":3", "\"version\":2"), false, null);
+        assertThat(oldPreview.rotation()).isEqualTo(rotation);
+        BufferedImage previewImage = ImageIO.read(new ByteArrayInputStream(preview.bytes()));
+        Rectangle previewInk = redInkBounds(previewImage);
+        assertThat((float) previewInk.x / previewImage.getWidth()).isBetween(.095f, .13f);
+        assertThat(previewInk.y - .15f * previewImage.getHeight()).isBetween(10f, 24f);
+        assertThat(previewInk.height).isBetween(25, 40);
+        try (PDDocument pdf = PDDocument.load(service.renderPreview(1L, schema, false, null))) {
+            BufferedImage embedded = pageImage(pdf.getPage(0)).getImage();
+            Rectangle exportedInk = redInkBounds(embedded);
+            assertThat(Math.abs(exportedInk.x - 2.5f * previewInk.x)).isLessThan(3);
+            assertThat(Math.abs(exportedInk.y - 2.5f * previewInk.y)).isLessThan(3);
+            assertThat(Math.abs(exportedInk.width - 2.5f * previewInk.width)).isLessThanOrEqualTo(4);
+            assertThat(Math.abs(exportedInk.height - 2.5f * previewInk.height)).isLessThan(4);
+        }
+    }
+
+    @Test
+    void livePreviewAcceptsIncompleteBlocksAndCanIntentionallyPreviewBlankContent() throws Exception {
+        byte[] background = service.renderBackground(1L);
+        assertThat(service.renderPreviewImage(1L, "{\"blocks\":[]}", false, null).bytes()).isEqualTo(background);
+        String schema = "{\"blocks\":[{\"content\":\"<award>\",\"previewText\":\"\"},{\"content\":\"\"}]}";
+        assertThat(service.renderPreviewImage(1L, schema, false, null).bytes()).isEqualTo(background);
+        assertThatThrownBy(() -> service.normalizeAndValidateSchema(schema)).hasMessageContaining("文字块内容不能为空");
+    }
+
+    @Test
+    void normalizesHeightAndVerticalAlignmentOnlyForBoundedBoxes() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        var legacy = json.readTree(service.normalizeAndValidateSchema("""
+                {"blocks":[{"content":"旧模板","y":99}]}
+                """)).at("/blocks/0");
+        assertThat(legacy.has("height")).isFalse();
+        assertThat(legacy.has("verticalAlignment")).isFalse();
+        assertThat(legacy.get("y").asDouble()).isEqualTo(96);
+
+        var bounded = json.readTree(service.normalizeAndValidateSchema("""
+                {"version":3,"blocks":[{"content":"新模板","x":82,"y":97,"width":40,"height":20,
+                 "verticalAlignment":" middle "}]}
+                """)).at("/blocks/0");
+        assertThat(bounded.get("width").asDouble()).isEqualTo(18);
+        assertThat(bounded.get("height").asDouble()).isEqualTo(3);
+        assertThat(bounded.get("verticalAlignment").asText()).isEqualTo("MIDDLE");
+    }
+
+    @Test
+    void wrapsWordsAndExplicitLineBreaksAtFixedFontSize() throws Exception {
+        Map<String, Object> block = block("SIMKAI", false, false, 15);
+        block.put("content", "Alpha Beta\n第三行");
+        block.put("width", 13);
+        block.put("height", 35);
+        block.put("fontSize", 24);
+        block.put("autoFit", false);
+        block.put("alignment", "LEFT");
+        var observed = spy(service);
+        doAnswer(invocation -> {
+            PDDocument document = invocation.getArgument(0);
+            assertThat(vectorFontSizes(document)).containsExactly(24f, 24f, 24f);
+            try (var output = new ByteArrayOutputStream()) {
+                document.save(output);
+                try (var completed = PDDocument.load(output.toByteArray())) {
+                    // Noto Sans SC maps Kangxi compatibility radicals to the same glyphs as their unified forms.
+                    String text = Normalizer.normalize(new PDFTextStripper().getText(completed), Normalizer.Form.NFKC);
+                    assertThat(text.lines()).containsExactly("Alpha", "Beta", "第三行");
+                }
+            }
+            return new byte[]{1};
+        }).when(observed).renderImageOnlyPdf(any());
+        observed.renderPreview(1L, schema(List.of(block)), false, null);
+    }
+
+    @Test
+    void autoFitShrinksToKeepExplicitLinesInTheBoxWithoutChangingTheirOrder() throws Exception {
+        Map<String, Object> block = block("GARAMOND", false, false, 15);
+        block.put("content", "First\nSecond\nThird");
+        block.put("width", 40);
+        block.put("height", 11);
+        block.put("fontSize", 48);
+        block.put("minFontSize", 10);
+        block.put("autoFit", true);
+        var observed = spy(service);
+        doAnswer(invocation -> {
+            PDDocument document = invocation.getArgument(0);
+            assertThat(vectorFontSizes(document)).hasSize(3).allMatch(size -> size >= 10 && size < 48);
+            try (var output = new ByteArrayOutputStream()) {
+                document.save(output);
+                try (var completed = PDDocument.load(output.toByteArray())) {
+                    assertThat(new PDFTextStripper().getText(completed).lines()).containsExactly("First", "Second", "Third");
+                }
+            }
+            return new byte[]{1};
+        }).when(observed).renderImageOnlyPdf(any());
+        observed.renderPreview(1L, schema(List.of(block)), false, null);
+    }
+
+    @Test
+    void boundedVerticalAlignmentsHaveEqualStepsAndMatchTheDownloadedPdf() throws Exception {
+        Map<String, Object> block = block("GARAMOND", false, false, 20);
+        block.put("content", "Line one\nLine two");
+        block.put("width", 50);
+        block.put("height", 30);
+        block.put("fontSize", 24);
+        block.put("autoFit", false);
+        block.put("color", "#A01820");
+        List<Rectangle> positions = new ArrayList<>();
+        for (String alignment : List.of("TOP", "MIDDLE", "BOTTOM")) {
+            block.put("verticalAlignment", alignment);
+            var preview = service.renderPreviewImage(1L, schema(List.of(block)), false, null);
+            positions.add(redInkBounds(ImageIO.read(new ByteArrayInputStream(preview.bytes()))));
+        }
+        Rectangle top = positions.get(0);
+        Rectangle middle = positions.get(1);
+        Rectangle bottom = positions.get(2);
+        assertThat(top.height).isGreaterThan(45);
+        assertThat(middle.y - top.y).isGreaterThan(120);
+        assertThat(Math.abs((middle.y - top.y) - (bottom.y - middle.y))).isLessThanOrEqualTo(1);
+        try (PDDocument pdf = PDDocument.load(service.renderPreview(1L, schema(List.of(block)), false, null))) {
+            Rectangle exported = redInkBounds(pageImage(pdf.getPage(0)).getImage());
+            assertThat(Math.abs(exported.y - 2.5f * bottom.y)).isLessThan(3);
+            assertThat(Math.abs(exported.height - 2.5f * bottom.height)).isLessThan(4);
+        }
+    }
+
+    private List<Float> vectorFontSizes(PDDocument document) throws Exception {
+        PDFStreamParser parser = new PDFStreamParser(document.getPage(0));
+        parser.parse();
+        List<Float> sizes = new ArrayList<>();
+        var tokens = parser.getTokens();
+        for (int index = 2; index < tokens.size(); index++) {
+            if (tokens.get(index) instanceof Operator operation && operation.getName().equals("Tf")) {
+                sizes.add(((COSNumber) tokens.get(index - 1)).floatValue());
+            }
+        }
+        return sizes;
+    }
+
+    private Rectangle redInkBounds(BufferedImage image) {
+        Rectangle bounds = new Rectangle(-1, -1);
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                if (((rgb >>> 16) & 255) - ((rgb >>> 8) & 255) > 60) bounds.add(x, y);
+            }
+        }
+        return bounds;
     }
 
     @ParameterizedTest

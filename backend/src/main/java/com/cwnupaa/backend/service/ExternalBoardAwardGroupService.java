@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -40,6 +41,9 @@ public class ExternalBoardAwardGroupService {
     }
     public record GroupRequest(String name, BigDecimal gold, BigDecimal silver, BigDecimal bronze, AwardOptions awards) {}
     public record AdminGroup(Long id, String name, int gold, int silver, int bronze, int participantCount, AwardOptions awards) {}
+    public record ParticipantIdentity(String name, String school, String numberId) {}
+    public record EditableParticipant(long participantId, List<ParticipantIdentity> members, Boolean isRanking) {}
+    public record MemberChanges(List<Long> add, List<Long> remove, Boolean isRanking) {}
     public record PublicGroup(Long id, String name, int gold, int silver, int bronze, Set<Long> participantIds,
                               Set<Long> rankingParticipantIds, AwardOptions awards) {
         public PublicGroup(Long id, String name, int gold, int silver, int bronze, Set<Long> participantIds, AwardOptions awards) {
@@ -58,7 +62,7 @@ public class ExternalBoardAwardGroupService {
         }
     }
 
-    private record Member(Identity identity, long participantId, long personalId) {}
+    private record Member(Identity identity, long participantId, long personalId, String name) {}
     private record GroupSettings(String name, int gold, int silver, int bronze, AwardOptions awards) {}
 
     private final JdbcTemplate jdbc;
@@ -146,6 +150,49 @@ public class ExternalBoardAwardGroupService {
         return requireGroup(boardId, groupId);
     }
 
+    @Transactional(readOnly = true)
+    public List<EditableParticipant> editableMembers(Long boardId, Long groupId) {
+        ExternalBoard board = requireBoard(boardId, false);
+        requireGroup(boardId, groupId);
+        Map<Long, Boolean> membership = new HashMap<>();
+        jdbc.query("SELECT participant_id, is_ranking FROM external_board_award_group_member WHERE group_id = ?",
+                (RowCallbackHandler) row -> membership.put(row.getLong("participant_id"), row.getBoolean("is_ranking")), groupId);
+        Map<Long, List<ParticipantIdentity>> directory = new LinkedHashMap<>();
+        for (Member member : candidates(boardId, board.getEventId())) {
+            directory.computeIfAbsent(member.participantId(), id -> new ArrayList<>()).add(
+                    new ParticipantIdentity(member.name(), member.identity().school(), member.identity().numberId()));
+        }
+        membership.keySet().forEach(id -> directory.putIfAbsent(id, List.of()));
+        return directory.entrySet().stream().map(entry -> new EditableParticipant(
+                entry.getKey(), entry.getValue(), membership.get(entry.getKey()))).toList();
+    }
+
+    @Transactional
+    public AdminGroup editMembers(Long boardId, Long groupId, MemberChanges changes) {
+        var additions = new LinkedHashSet<>(Objects.requireNonNullElse(changes.add(), List.of()));
+        var removals = new LinkedHashSet<>(Objects.requireNonNullElse(changes.remove(), List.of()));
+        if (additions.contains(null) || removals.contains(null) || additions.contains(0L) || removals.contains(0L)
+                || additions.stream().anyMatch(removals::contains)) {
+            throw invalid("新增和移除名单包含无效或重叠的参赛单位");
+        }
+        ExternalBoard board = requireBoard(boardId, true);
+        requireGroup(boardId, groupId);
+        if (!additions.isEmpty()) {
+            Set<Long> available = candidates(boardId, board.getEventId()).stream().map(Member::participantId).collect(Collectors.toSet());
+            if (!available.containsAll(additions)) throw invalid("只能添加此外榜的已审核报名或导入参赛单位");
+            jdbc.batchUpdate("""
+                    INSERT INTO external_board_award_group_member (group_id, participant_id, is_ranking)
+                    SELECT ?, ?, ? WHERE NOT EXISTS (
+                        SELECT 1 FROM external_board_award_group_member WHERE group_id = ? AND participant_id = ?)
+                    """, additions.stream().map(id -> new Object[]{groupId, id, !Boolean.FALSE.equals(changes.isRanking()), groupId, id}).toList());
+        }
+        if (!removals.isEmpty()) {
+            jdbc.batchUpdate("DELETE FROM external_board_award_group_member WHERE group_id = ? AND participant_id = ?",
+                    removals.stream().map(id -> new Object[]{groupId, id}).toList());
+        }
+        return requireGroup(boardId, groupId);
+    }
+
     public List<PublicGroup> listPublic(Long boardId, String scope) {
         Map<Long, PublicGroup> groups = new LinkedHashMap<>();
         jdbc.query("""
@@ -194,7 +241,7 @@ public class ExternalBoardAwardGroupService {
 
     private List<Member> candidates(Long boardId, Long eventId) {
         List<Member> members = jdbc.query("""
-                SELECT u.number_id, s.signup_id AS participant_id, u.user_id AS personal_id, un.university_name
+                SELECT u.number_id, s.signup_id AS participant_id, u.user_id AS personal_id, un.university_name, u.real_name
                 FROM signup_team s JOIN event e ON e.event_id = s.event_id AND e.is_team = 1
                 JOIN signup_team_detail d ON d.signup_team_id = s.signup_id
                 JOIN users u ON u.user_id = d.user_id
@@ -203,7 +250,7 @@ public class ExternalBoardAwardGroupService {
                 LEFT JOIN university un ON un.university_id = sc.university_id
                 WHERE s.event_id = ? AND s.status = 'approved'
                 UNION ALL
-                SELECT u.number_id, u.user_id AS participant_id, u.user_id AS personal_id, un.university_name
+                SELECT u.number_id, u.user_id AS participant_id, u.user_id AS personal_id, un.university_name, u.real_name
                 FROM signup_personal s JOIN event e ON e.event_id = s.event_id AND COALESCE(e.is_team, 0) <> 1
                 JOIN users u ON u.user_id = s.user_id
                 LEFT JOIN major ma ON ma.major_id = u.major_id
@@ -211,11 +258,11 @@ public class ExternalBoardAwardGroupService {
                 LEFT JOIN university un ON un.university_id = sc.university_id
                 WHERE s.event_id = ? AND s.status = 'approved'
                 """, (row, index) -> new Member(new Identity(row.getString("university_name"), row.getString("number_id")),
-                row.getLong("participant_id"), row.getLong("personal_id")), eventId, eventId);
+                row.getLong("participant_id"), row.getLong("personal_id"), row.getString("real_name")), eventId, eventId);
         List<Member> combined = new ArrayList<>(members);
         for (var member : roster.listAwardMembers(boardId)) {
             combined.add(new Member(new Identity(member.organization(), member.numberId()),
-                    member.teamScopeParticipantId(), member.personalScopeParticipantId()));
+                    member.teamScopeParticipantId(), member.personalScopeParticipantId(), member.name()));
         }
         return combined;
     }

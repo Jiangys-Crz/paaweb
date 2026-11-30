@@ -35,7 +35,7 @@ PAA Web 是面向程序设计竞赛、校内训练和学生组织的管理平台
 | 账号与组织 | 用户、学校、学院、专业、学期、认证、导入、账号状态与权限 |
 | 比赛 | 比赛分类、个人/团队报名、队伍与成员、报名审核、准考证 |
 | 训练与统计 | 训练发布、教师关联、训练报名、OJ 账号关联、练习与积分统计 |
-| 电子证书 | 模板设计、发放、批量导入、预览/下载、身份复核、撤销、公开验真 |
+| 电子证书 | 模板设计、批量发放、中英文奖项和自定义表头、预览/下载、身份复核、撤销、公开验真 |
 | 通知与管理 | 站内消息、实时通知、邮件、系统配置、权限与操作审计 |
 | 外部服务 | Hydro 插件、外部榜单、QQ 机器人、对象存储，可按需配置 |
 
@@ -495,7 +495,7 @@ PostgreSQL 初始化环境变量只在空数据目录时生效。仅修改 `.env
 
 ### 中文证书乱码或字体不同
 
-后端随包提供开源 Noto Sans SC 中文字体及其 OFL 许可。自定义模板指定的字体需要在部署环境中可用；本地 Java 运行时也应安装中文字体。仓库不附带商业字体、机构印章或真实证书背景。
+后端随包提供 Noto Sans SC 和 EB Garamond 及各自的 OFL 许可。模板可分别选择汉字和字母数字的字体。部署者可以用 `CERTIFICATE_FONTS_PATH` 指定后端进程可读的额外字体目录。缺少可选字库时，Garamond 使用随包的 EB Garamond，其余选项使用 Noto Sans SC。仓库不附带商业证书字库、机构印章或真实证书背景。
 
 ### 构建时无法下载依赖
 
@@ -531,6 +531,8 @@ docker compose config --quiet
 
 外榜支持导入独立的个人或团队名单，按「学校＋学号」更新已有参赛者，并按组别设置评奖资格和名额。XCPC 滚榜可依次揭晓总榜和各评奖组别。外榜还支持 Reaction 录像、按题目颜色分发气球、分发员账号和手机拍摄滚榜照片。题单按稳定的来源题目 ID 同步，保留改题号前的历史提交。推送格式见 [多外榜与推送接口](docs/多外榜与推送接口.md) 和 [XCPC Next 比赛系统 API](docs/XCPC-Next比赛系统API.md)。
 
+「证书发放」的模板新建、编辑和签发都在后台右侧工作区完成。Excel 可分别填写「奖项中文名」和「奖项英文名」，模板中的 `<awardZh>` 和 `<awardEn>` 对应这两列。自定义字段如 `<zdy>` 读取同名表头，缺少对应列时留空。编辑器支持多行、宽高和对齐，排版修改后点击「刷新预览」生成示例预览。
+
 在「接口管理」可为外部 API Key 独立授予「证书信息读取」和「CP Tracker数据获取」。证书接口按学校和学号查询，文件链接有效期为 15 分钟。Tracker 接口提供刷题概览、提交分页、按时间段统计首次通过题数及 OJ 账号绑定信息。学校 OJ 的题目链接使用 `HYDRO_BASE_URL`。接口示例见 [证书查询 API](docs/证书信息查询API.md)。
 
 在「系统配置 → 实名认证 AI 审核」可配置兼容 Chat Completions 的视觉模型。启用后，待审学生材料会进入队列，接口错误最多重试 5 次；管理员也可从待审队列发起审核。请按部署要求配置服务地址、模型和 API Key。
@@ -551,6 +553,7 @@ for migration in \
   migration_signup_advisor_format.sql \
   migration_external_app_permissions.sql \
   migration_external_certificate_api.sql \
+  migration_certificate_issue_custom_fields.sql \
   migration_external_board_roster.sql \
   migration_external_board_roster_types.sql \
   migration_external_board_award_groups.sql \

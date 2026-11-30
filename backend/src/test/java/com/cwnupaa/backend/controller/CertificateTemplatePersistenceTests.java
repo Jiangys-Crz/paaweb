@@ -2,6 +2,7 @@ package com.cwnupaa.backend.controller;
 
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.cwnupaa.backend.common.GlobalExceptionHandler;
+import com.cwnupaa.backend.config.MybatisPlusConfig;
 import com.cwnupaa.backend.mapper.FileSystemMapper;
 import com.cwnupaa.backend.service.*;
 import com.cwnupaa.backend.vo.UserProfileVO;
@@ -31,6 +32,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 import javax.sql.DataSource;
+import javax.imageio.ImageIO;
+import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -38,6 +41,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -139,6 +143,26 @@ class CertificateTemplatePersistenceTests {
     }
 
     @Test
+    void workspaceDeepLinkFindsAnOlderTemplateRegardlessOfListPagination() throws Exception {
+        existingTemplate();
+        jdbc.update("""
+                INSERT INTO certificate_type (type_name, type_id, url_id, time, term, update_user_id)
+                VALUES ('更新的模板', 1, 91, TIMESTAMP '2026-10-02 00:00:00', 1, 8)
+                """);
+        String path = "/certificate/grant/template/list";
+        mvc.perform(get(path).session(session).param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(2))
+                .andExpect(jsonPath("$.data.records.length()").value(1))
+                .andExpect(jsonPath("$.data.records[0].certificateTypeId").value(2));
+        mvc.perform(get(path).session(session).param("size", "1").param("certificateTypeId", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].certificateTypeId").value(1))
+                .andExpect(jsonPath("$.data.records[0].templateFileName").value("template.pdf"));
+        mvc.perform(get(path).session(session).param("size", "1").param("certificateTypeId", "999"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.records").isEmpty());
+    }
+
+    @Test
     void invalidSchemaDoesNotCreateATemplate() throws Exception {
         Map<String, Object> payload = payload();
         payload.put("templateSchema", "{invalid-json}");
@@ -147,6 +171,23 @@ class CertificateTemplatePersistenceTests {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(500))
                 .andExpect(jsonPath("$.msg").value("模板占位符配置格式错误"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM certificate_type", Integer.class)).isZero();
+    }
+
+    @Test
+    void editorPreviewRendersIncompleteSchemasForAuthorizedTemplateOwners() throws Exception {
+        byte[] request = json.writeValueAsBytes(Map.of(
+                "fileId", 90, "isTeam", 0, "issueDate", "2026-10-21", "templateSchema", "{\"version\":3,\"blocks\":[]}"));
+        String path = "/certificate/grant/template/preview-image";
+        mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isForbidden());
+
+        byte[] image = mvc.perform(post(path).session(session).contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG))
+                .andExpect(header().string("Cache-Control", "private, no-store"))
+                .andExpect(header().string("X-Certificate-Preview-Rotation", "0"))
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(ImageIO.read(new ByteArrayInputStream(image))).isNotNull();
     }
 
     @Test
@@ -222,6 +263,7 @@ class CertificateTemplatePersistenceTests {
         @Bean SqlSessionFactory sqlSessionFactory(DataSource dataSource) throws Exception {
             var factory = new MybatisSqlSessionFactoryBean();
             factory.setDataSource(dataSource);
+            factory.setPlugins(new MybatisPlusConfig().mybatisPlusInterceptor());
             return factory.getObject();
         }
         @Bean ObjectMapper objectMapper() { return new ObjectMapper().findAndRegisterModules(); }

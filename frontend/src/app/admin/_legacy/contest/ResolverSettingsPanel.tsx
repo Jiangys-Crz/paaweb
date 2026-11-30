@@ -8,7 +8,7 @@ import AwardTeamSelector, { type AwardParticipants } from './AwardTeamSelector';
 
 export const defaultResolverSettings = () => ({
   awards: { showMedals: true, showPodium: true, championLabel: '冠军 Champion', runnerUpLabel: '亚军 Runner-up', secondRunnerUpLabel: '季军 Second Runner-up', firstToSolve: false, solvedCount: false, bestFemaleTeam: false, bestFemaleLabel: '最佳女队 Best Female', goldLabel: 'Gold Medal', silverLabel: 'Silver Medal', bronzeLabel: 'Bronze Medal', customAwards: [] },
-  display: { rowsPerScreen: 12, nameTemplate: '{org.name}: {team.name}', theme: 'dark', showOrganizationLogo: true, showTeamPhoto: true, showOrganization: true, showMembers: true },
+  display: { rowsPerScreen: 12, nameTemplate: '{org.name}: {team.name}', theme: 'dark' as const, showOrganizationLogo: true, showTeamPhoto: true, showOrganization: true, showMembers: true },
 });
 
 export default function ResolverSettingsPanel({ boardId, passwordSet }: { boardId: number; passwordSet: boolean }) {

@@ -314,6 +314,21 @@ a {
   justify-content: center;
 }
 
+.admin-workspace-layout,
+.admin-workspace-content,
+.admin-workspace-panel {
+  min-width: 0;
+}
+
+.admin-workspace-content {
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-workspace-panel {
+  flex: 1;
+}
+
 .admin-content-panel .ant-card,
 .admin-content-panel .ant-table-wrapper,
 .admin-content-panel .ant-tabs-content-holder {

@@ -72,6 +72,50 @@ class CertificateExcelImportServiceTests {
     }
 
     @Test
+    void readsBilingualAwardsAndCustomValuesByHeaderName() throws Exception {
+        personalType();
+        var file = workbookWithHeaders(new String[]{"  zdy ", "奖项英文名", "编号", "学校", "奖项中文名", "姓名", "学号", "分数"},
+                new String[]{"  作品 A  ", "First Prize", "P-1", "示例大学", "一等奖", "张三", "001", ""},
+                new String[]{"", "", "P-2", "示例大学丙", "二等奖", "李四", "002", "87.5"});
+
+        var preview = service.preview(1L, file);
+
+        assertThat(preview.isValid()).isTrue();
+        assertThat(preview.getRows().get(0).getAwardName()).isEqualTo("一等奖");
+        assertThat(preview.getRows().get(0).getAwardNameEn()).isEqualTo("First Prize");
+        assertThat(preview.getRows().get(0).getCustomFields()).containsOnlyKeys("zdy").containsEntry("zdy", "作品 A");
+        assertThat(preview.getRows().get(1).getAwardNameEn()).isEmpty();
+        assertThat(preview.getRows().get(1).getCustomFields()).containsOnlyKeys("分数").containsEntry("分数", "87.5");
+    }
+
+    @Test
+    void downloadableWorkbooksPassImportPreflightWithBilingualAwards() throws Exception {
+        personalType();
+        teamType();
+        var personal = service.preview(1L, template("个人证书发放模板.xlsx"));
+        var team = service.preview(2L, template("团队证书发放模板.xlsx"));
+
+        assertThat(personal.isValid()).isTrue();
+        assertThat(personal.getRows()).singleElement()
+                .satisfies(row -> assertThat(row.getAwardNameEn()).isEqualTo("National First Prize"));
+        assertThat(team.isValid()).isTrue();
+        assertThat(team.getRows()).singleElement()
+                .satisfies(row -> assertThat(row.getAwardNameEn()).isEqualTo("National Gold Award"));
+    }
+
+    @Test
+    void rejectsDuplicateHeadersIncludingAliasesForTheSameAwardColumn() throws Exception {
+        personalType();
+        var file = workbookWithHeaders(new String[]{"姓名", "学号", "学校", "奖项", "奖项中文名", "编号", " zdy ", "zdy"});
+
+        var preview = service.preview(1L, file);
+
+        assertThat(preview.isValid()).isFalse();
+        assertThat(preview.getErrors()).extracting("message").containsExactly(
+                "表头“zdy”重复", "“奖项”和“奖项中文名”只能保留一列");
+    }
+
+    @Test
     void rejectsPersonalWorkbookWhenSchoolIsBlank() throws Exception {
         CertificateType type = new CertificateType();
         type.setCertificateTypeId(4L);
@@ -187,6 +231,10 @@ class CertificateExcelImportServiceTests {
         String[] headers = team
                 ? new String[]{"队伍名称", "队员1姓名", "队员1学号", "队员1学校", "队员2姓名", "队员2学号", "队员2学校", "奖项", "编号"}
                 : new String[]{"姓名", "学号", "学校", "奖项", "编号"};
+        return workbookWithHeaders(headers, data);
+    }
+
+    static MockMultipartFile workbookWithHeaders(String[] headers, String[]... data) throws Exception {
         try (Workbook workbook = new XSSFWorkbook(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             var sheet = workbook.createSheet("发放名单");
             var header = sheet.createRow(0);
@@ -202,7 +250,15 @@ class CertificateExcelImportServiceTests {
     }
 
     private MockMultipartFile fixture(String filename) throws Exception {
-        try (InputStream input = getClass().getResourceAsStream("/certificate-import/" + filename)) {
+        return classpathWorkbook("certificate-import", filename);
+    }
+
+    private MockMultipartFile template(String filename) throws Exception {
+        return classpathWorkbook("templates", filename);
+    }
+
+    private MockMultipartFile classpathWorkbook(String directory, String filename) throws Exception {
+        try (InputStream input = getClass().getResourceAsStream("/" + directory + "/" + filename)) {
             if (input == null) throw new IllegalStateException("Missing test fixture: " + filename);
             return new MockMultipartFile("file", filename,
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", input.readAllBytes());

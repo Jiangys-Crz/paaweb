@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { DownloadOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons';
-import { Alert, Button, Col, Divider, Form, Input, InputNumber, Modal, Popconfirm, Row, Space, Switch, Table, Typography, Upload } from 'antd';
+import { Alert, Button, Card, Col, Divider, Form, Input, InputNumber, Popconfirm, Row, Space, Switch, Table, Typography, Upload } from 'antd';
 import {
   deleteExternalAwardGroup,
   downloadExternalAwardMembersTemplate,
@@ -13,8 +13,9 @@ import {
   type ExternalAwardGroup,
   type ExternalAwardGroupConfig,
 } from '@/services/external-board-admin.service';
+import ExternalBoardAwardMembersPanel from './ExternalBoardAwardMembersPanel';
 
-type GroupDialog = { type: 'config'; group?: ExternalAwardGroup } | { type: 'members'; group: ExternalAwardGroup };
+type GroupEditor = { type: 'config'; group?: ExternalAwardGroup } | { type: 'members' | 'editMembers'; group: ExternalAwardGroup };
 
 const defaultAwards = { showMedals: true, showPodium: false, bestFemaleTeam: false, firstToSolve: false, solvedCount: false, customAwards: false };
 const emptyGroup = { name: '', gold: 0, silver: 0, bronze: 0, awards: defaultAwards };
@@ -35,10 +36,10 @@ export default function ExternalBoardAwardGroupsPanel({ boardId }: { boardId: nu
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string }>();
   const [downloading, setDownloading] = useState(false);
   const [deleting, setDeleting] = useState<number>();
-  const [dialog, setDialog] = useState<GroupDialog>();
+  const [editor, setEditor] = useState<GroupEditor>();
   const [file, setFile] = useState<File>();
   const [saving, setSaving] = useState(false);
-  const [dialogError, setDialogError] = useState('');
+  const [editorError, setEditorError] = useState('');
 
   const loadGroups = useCallback((signal?: AbortSignal) => listExternalAwardGroups(boardId, signal).then(result => {
     if (!signal?.aborted) {
@@ -57,11 +58,11 @@ export default function ExternalBoardAwardGroupsPanel({ boardId }: { boardId: nu
     return () => request.abort();
   }, [loadGroups]);
 
-  function openDialog(nextDialog: GroupDialog) {
+  function openEditor(nextEditor: GroupEditor) {
     setNotice(undefined);
-    setDialogError('');
+    setEditorError('');
     setFile(undefined);
-    setDialog(nextDialog);
+    setEditor(nextEditor);
   }
 
   async function download() {
@@ -77,32 +78,37 @@ export default function ExternalBoardAwardGroupsPanel({ boardId }: { boardId: nu
   }
 
   async function save(config: ExternalAwardGroupConfig) {
-    if (saving || dialog?.type !== 'config') return;
+    if (saving || editor?.type !== 'config') return;
     setSaving(true);
-    setDialogError('');
+    setEditorError('');
     try {
-      const group = await saveExternalAwardGroup(boardId, { ...config, name: config.name.trim() }, dialog.group?.id);
-      setGroups(current => dialog.group ? current.map(item => item.id === group.id ? group : item) : [...current, group]);
-      setNotice({ type: 'success', text: `已${dialog.group ? '更新' : '创建'}「${group.name}」` });
-      setDialog(undefined);
+      const group = await saveExternalAwardGroup(boardId, {
+        ...config, name: config.name.trim(),
+        gold: config.gold ?? editor.group?.gold ?? 0,
+        silver: config.silver ?? editor.group?.silver ?? 0,
+        bronze: config.bronze ?? editor.group?.bronze ?? 0,
+      }, editor.group?.id);
+      setGroups(current => editor.group ? current.map(item => item.id === group.id ? group : item) : [...current, group]);
+      setNotice({ type: 'success', text: `已${editor.group ? '更新' : '创建'}「${group.name}」` });
+      setEditor(undefined);
     } catch (error) {
-      setDialogError(getExternalBoardAdminError(error, '保存评奖分组失败，请重试'));
+      setEditorError(getExternalBoardAdminError(error, '保存评奖分组失败，请重试'));
     } finally {
       setSaving(false);
     }
   }
 
   async function importMembers() {
-    if (saving || dialog?.type !== 'members' || !file) return;
+    if (saving || editor?.type !== 'members' || !file) return;
     setSaving(true);
-    setDialogError('');
+    setEditorError('');
     try {
-      const group = await importExternalAwardMembers(boardId, dialog.group.id, file);
+      const group = await importExternalAwardMembers(boardId, editor.group.id, file);
       setGroups(current => current.map(item => item.id === group.id ? group : item));
       setNotice({ type: 'success', text: `「${group.name}」名单已导入，共匹配 ${group.participantCount} 个参赛单位` });
-      setDialog(undefined);
+      setEditor(undefined);
     } catch (error) {
-      setDialogError(getExternalBoardAdminError(error, '导入成员失败，请检查 Excel 后重试'));
+      setEditorError(getExternalBoardAdminError(error, '导入成员失败，请检查 Excel 后重试'));
     } finally {
       setSaving(false);
     }
@@ -124,42 +130,21 @@ export default function ExternalBoardAwardGroupsPanel({ boardId }: { boardId: nu
 
   const formId = `external-award-group-${boardId}`;
   const busy = loading || deleting !== undefined;
-  return <Space orientation="vertical" size={8} style={{ display: 'flex' }}>
-    <Typography.Text type="secondary">每组独立排名并设置金、银、铜牌名额。一个参赛者或队伍可参加多个组别评奖。</Typography.Text>
-    <Space wrap>
-      <Button icon={<PlusOutlined />} type="primary" disabled={busy || !!loadError} onClick={() => openDialog({ type: 'config' })}>新增评奖分组</Button>
-      <Button icon={<DownloadOutlined />} loading={downloading} onClick={() => { void download(); }}>下载组别成员模板</Button>
-    </Space>
-    {loadError && <Alert type="error" showIcon title={loadError} action={<Button loading={loading} onClick={() => {
-      setLoading(true);
-      void loadGroups();
-    }}>重试</Button>} />}
-    {notice && <Alert type={notice.type} showIcon title={notice.text} />}
-    <Table<ExternalAwardGroup> rowKey="id" size="small" dataSource={groups} loading={loading} scroll={{ x: 620 }}
-      pagination={false} locale={{ emptyText: '暂无评奖分组' }} columns={[
-        { title: '组别名称', dataIndex: 'name' },
-        { title: '参赛单位', dataIndex: 'participantCount', width: 90 },
-        ...medalFields.map(([key, label]) => ({ title: label, dataIndex: key, width: 64 })),
-        { title: '操作', width: 250, render: (_, group) => <Space wrap>
-          <Button size="small" disabled={busy} onClick={() => openDialog({ type: 'config', group })}>编辑</Button>
-          <Button size="small" disabled={busy} onClick={() => openDialog({ type: 'members', group })}>导入成员</Button>
-          <Popconfirm title={`删除「${group.name}」？`} description="此组的奖项配置和成员名单将一并删除。"
-            okText="删除" cancelText="取消" okButtonProps={{ danger: true }} disabled={busy} onConfirm={() => remove(group)}>
-            <Button danger size="small" disabled={busy} loading={deleting === group.id}>删除</Button>
-          </Popconfirm>
-        </Space> },
-      ]} />
+  if (editor?.type === 'editMembers') return <ExternalBoardAwardMembersPanel boardId={boardId} group={editor.group}
+    onUpdated={group => setGroups(current => current.map(item => item.id === group.id ? group : item))}
+    onClose={() => setEditor(undefined)} />;
 
-    {dialog && <Modal open
-      title={dialog.type === 'members' ? `导入「${dialog.group.name}」成员` : dialog.group ? '编辑评奖分组' : '新增评奖分组'}
-      onCancel={() => { if (!saving) setDialog(undefined); }}
-      closable={!saving} maskClosable={false} confirmLoading={saving} cancelButtonProps={{ disabled: saving }}
-      okText={dialog.type === 'members' ? '导入名单' : '保存'} cancelText="取消"
-      onOk={dialog.type === 'members' ? importMembers : undefined}
-      okButtonProps={dialog.type === 'members' ? { disabled: !file } : { htmlType: 'submit', form: formId }}>
-      {dialog.type === 'config' ? (
+  if (editor) return <Card size="small"
+    title={editor.type === 'members' ? `导入「${editor.group.name}」成员` : editor.group ? '编辑评奖分组' : '新增评奖分组'}
+    extra={<Space wrap>
+      <Button disabled={saving} onClick={() => setEditor(undefined)}>返回评奖分组</Button>
+      {editor.type === 'members'
+        ? <Button type="primary" loading={saving} disabled={!file} onClick={() => { void importMembers(); }}>导入名单</Button>
+        : <Button type="primary" loading={saving} htmlType="submit" form={formId}>保存</Button>}
+    </Space>}>
+      {editor.type === 'config' ? (
         <Form<ExternalAwardGroupConfig> id={formId} name={formId} layout="vertical"
-          initialValues={{ ...emptyGroup, ...dialog.group, awards: { ...defaultAwards, ...dialog.group?.awards } }}
+          initialValues={{ ...emptyGroup, ...editor.group, awards: { ...defaultAwards, ...editor.group?.awards } }}
           onFinish={save} disabled={saving}>
           <Form.Item name="name" label="组别名称" rules={[{ required: true, whitespace: true, max: 100, message: '请输入 1–100 字的组别名称' }]}>
             <Input maxLength={100} placeholder="例如：联赛奖项、校内奖项" />
@@ -183,8 +168,8 @@ export default function ExternalBoardAwardGroupsPanel({ boardId }: { boardId: nu
         </Form>
       ) : (
         <Space orientation="vertical" size={12} style={{ display: 'flex' }}>
-          <Alert type={dialog.group.participantCount > 0 ? 'warning' : 'info'} showIcon
-            title={dialog.group.participantCount > 0 ? '导入成功后将替换此组原有名单，请上传完整名单' : '按学校和学号匹配参赛者'}
+          <Alert type={editor.group.participantCount > 0 ? 'warning' : 'info'} showIcon
+            title={editor.group.participantCount > 0 ? '导入成功后将替换此组原有名单，请上传完整名单' : '按学校和学号匹配参赛者'}
             description="模板填写学校、学号、姓名和是否参与组别评奖。学校与学号确定参赛者，姓名供核对。可填写系统报名或已导入此外榜的成员，团队赛中匹配到任一队员即纳入整支队伍。" />
           <Typography.Text type="secondary">
             模板中的“是否参与组别评奖”填写“是”或“否”，留空默认为“是”。每个评奖组独立设置参评资格，填写“否”的参赛单位仍在本组展示。
@@ -193,15 +178,42 @@ export default function ExternalBoardAwardGroupsPanel({ boardId }: { boardId: nu
           <Upload accept=".xlsx" maxCount={1} fileList={file ? [{ uid: 'group-members', name: file.name }] : []}
             disabled={saving} beforeUpload={selected => {
               setFile(selected);
-              setDialogError('');
+              setEditorError('');
               return false;
-            }} onRemove={() => { setFile(undefined); setDialogError(''); }}>
+            }} onRemove={() => { setFile(undefined); setEditorError(''); }}>
             <Button icon={<UploadOutlined />}>选择已填写的模板</Button>
           </Upload>
         </Space>
       )}
-      {dialogError && <Alert style={{ marginTop: 12 }} type="error" showIcon
-        title={<span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{dialogError}</span>} />}
-    </Modal>}
+      {editorError && <Alert style={{ marginTop: 12 }} type="error" showIcon
+        title={<span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{editorError}</span>} />}
+  </Card>;
+
+  return <Space orientation="vertical" size={8} style={{ display: 'flex' }}>
+    <Typography.Text type="secondary">每组独立排名并设置金、银、铜牌名额。一个参赛者或队伍可参加多个组别评奖。</Typography.Text>
+    <Space wrap>
+      <Button icon={<PlusOutlined />} type="primary" disabled={busy || !!loadError} onClick={() => openEditor({ type: 'config' })}>新增评奖分组</Button>
+      <Button icon={<DownloadOutlined />} loading={downloading} onClick={() => { void download(); }}>下载组别成员模板</Button>
+    </Space>
+    {loadError && <Alert type="error" showIcon title={loadError} action={<Button loading={loading} onClick={() => {
+      setLoading(true);
+      void loadGroups();
+    }}>重试</Button>} />}
+    {notice && <Alert type={notice.type} showIcon title={notice.text} />}
+    <Table<ExternalAwardGroup> rowKey="id" size="small" dataSource={groups} loading={loading} scroll={{ x: 720 }}
+      pagination={false} locale={{ emptyText: '暂无评奖分组' }} columns={[
+        { title: '组别名称', dataIndex: 'name' },
+        { title: '参赛单位', dataIndex: 'participantCount', width: 90 },
+        ...medalFields.map(([key, label]) => ({ title: label, dataIndex: key, width: 64 })),
+        { title: '操作', width: 290, render: (_, group) => <Space wrap>
+          <Button size="small" disabled={busy} onClick={() => openEditor({ type: 'config', group })}>编辑</Button>
+          <Button size="small" disabled={busy} onClick={() => openEditor({ type: 'editMembers', group })}>编辑名单</Button>
+          <Button size="small" disabled={busy} onClick={() => openEditor({ type: 'members', group })}>导入成员</Button>
+          <Popconfirm title={`删除「${group.name}」？`} description="此组的奖项配置和成员名单将一并删除。"
+            okText="删除" cancelText="取消" okButtonProps={{ danger: true }} disabled={busy} onConfirm={() => remove(group)}>
+            <Button danger size="small" disabled={busy} loading={deleting === group.id}>删除</Button>
+          </Popconfirm>
+        </Space> },
+      ]} />
   </Space>;
 }

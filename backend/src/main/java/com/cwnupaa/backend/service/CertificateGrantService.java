@@ -113,9 +113,14 @@ public class CertificateGrantService {
     }
 
     public Result<Page<CertificateType>> getTemplateList(Integer current, Integer size, Long termId, String keyword) {
+        return getTemplateList(current, size, termId, keyword, null);
+    }
+
+    public Result<Page<CertificateType>> getTemplateList(Integer current, Integer size, Long termId, String keyword, Long certificateTypeId) {
         Page<CertificateType> page = new Page<>(current, size);
         QueryWrapper<CertificateType> wrapper = new QueryWrapper<>();
 
+        if (certificateTypeId != null) wrapper.eq("certificate_type_id", certificateTypeId);
         if (termId != null) wrapper.eq("term", termId);
         if (StringUtils.hasText(keyword)) wrapper.like("type_name", keyword);
 

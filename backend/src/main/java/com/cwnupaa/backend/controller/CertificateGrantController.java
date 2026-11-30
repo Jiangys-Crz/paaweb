@@ -88,10 +88,13 @@ public class CertificateGrantController {
     }
 
     @GetMapping("/template/list")
-    public Result<Page<CertificateType>> getTemplateList(@RequestParam(defaultValue = "1") Integer current, @RequestParam(defaultValue = "10") Integer size, @RequestParam(required = false) Long termId,    // 🟢 新增：学期筛选
-                                                         @RequestParam(required = false) String keyword  // 🟢 新增：名称搜索
+    public Result<Page<CertificateType>> getTemplateList(@RequestParam(defaultValue = "1") Integer current,
+                                                         @RequestParam(defaultValue = "10") Integer size,
+                                                         @RequestParam(required = false) Long termId,
+                                                         @RequestParam(required = false) String keyword,
+                                                         @RequestParam(required = false) Long certificateTypeId
     ) {
-        return grantService.getTemplateList(current, size, termId, keyword);
+        return grantService.getTemplateList(current, size, termId, keyword, certificateTypeId);
     }
 
     @PostMapping("/distribute")
@@ -146,12 +149,19 @@ public class CertificateGrantController {
     }
 
     @GetMapping(value = "/template/background/{fileId}", produces = MediaType.IMAGE_PNG_VALUE)
-    public ResponseEntity<?> templateBackground(@PathVariable Long fileId, HttpServletRequest request) {
+    public ResponseEntity<?> templateBackground(@PathVariable Long fileId,
+                                                @RequestParam(defaultValue = "3") int schemaVersion,
+                                                HttpServletRequest request) {
         if (!canReadTemplate(fileId, SecurityUtils.currentUser(request))) return ResponseEntity.status(403).build();
         try {
-            return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).body(templateRenderService.renderBackground(fileId));
-        } catch (Exception e) {
+            var image = templateRenderService.renderBackgroundImage(fileId, schemaVersion);
+            return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                    .header("X-Certificate-Preview-Rotation", Integer.toString(image.rotation()))
+                    .contentType(MediaType.IMAGE_PNG).body(image.bytes());
+        } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body(e.getMessage());
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("证书模板预览失败");
         }
     }
 
@@ -165,8 +175,26 @@ public class CertificateGrantController {
                     .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=certificate_template_preview.pdf")
                     .contentType(MediaType.APPLICATION_PDF)
                     .body(pdf);
-        } catch (Exception e) {
+        } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body(e.getMessage());
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("证书模板预览失败");
+        }
+    }
+
+    @PostMapping(value = "/template/preview-image", produces = MediaType.IMAGE_PNG_VALUE)
+    public ResponseEntity<?> previewTemplateImage(@RequestBody CertificateTemplatePreviewRequestDTO request, HttpServletRequest servletRequest) {
+        if (!canReadTemplate(request.getFileId(), SecurityUtils.currentUser(servletRequest))) return ResponseEntity.status(403).build();
+        try {
+            var image = templateRenderService.renderPreviewImage(request.getFileId(), request.getTemplateSchema(),
+                    Integer.valueOf(1).equals(request.getIsTeam()), request.getIssueDate());
+            return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                    .header("X-Certificate-Preview-Rotation", Integer.toString(image.rotation()))
+                    .contentType(MediaType.IMAGE_PNG).body(image.bytes());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body(e.getMessage());
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("证书模板预览失败");
         }
     }
 

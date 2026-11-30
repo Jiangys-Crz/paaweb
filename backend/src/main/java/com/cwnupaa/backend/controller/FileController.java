@@ -104,6 +104,9 @@ public class FileController {
             return Result.error(400, "学校 LOGO 只能上传 PNG/JPG/JPEG 格式的图片文件");
         }
         if ("certificate_template".equals(uploadType)) {
+            if (!fileAccessPolicy.hasPermission(SecurityUtils.currentUser(request), "manage_cert_grant")) {
+                return Result.error(403, "无权上传证书模板");
+            }
             if (!".pdf".equals(suffix)) {
                 return Result.error(400, "证书模板只能上传 PDF 文件");
             }

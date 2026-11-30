@@ -4,12 +4,16 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.apache.ibatis.type.JdbcType;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Map;
 
-@TableName("certificate_issue")
+@TableName(value = "certificate_issue", autoResultMap = true)
 public class CertificateIssue {
     @TableId(type = IdType.AUTO)
     private Long issueId;
@@ -21,6 +25,11 @@ public class CertificateIssue {
     private String levelScope;
     private String teamName;
     private String awardName;
+    @JsonIgnore
+    private String awardNameEn;
+    @JsonIgnore
+    @TableField(value = "custom_fields", jdbcType = JdbcType.VARCHAR, typeHandler = JacksonTypeHandler.class)
+    private Map<String, String> customFields;
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate issueDate;
     private String status;
@@ -45,6 +54,10 @@ public class CertificateIssue {
     public void setTeamName(String teamName) { this.teamName = teamName; }
     public String getAwardName() { return awardName; }
     public void setAwardName(String awardName) { this.awardName = awardName; }
+    public String getAwardNameEn() { return awardNameEn; }
+    public void setAwardNameEn(String awardNameEn) { this.awardNameEn = awardNameEn; }
+    public Map<String, String> getCustomFields() { return customFields == null ? Map.of() : customFields; }
+    public void setCustomFields(Map<String, String> customFields) { this.customFields = customFields; }
     public LocalDate getIssueDate() { return issueDate; }
     public void setIssueDate(LocalDate issueDate) { this.issueDate = issueDate; }
     public String getStatus() { return status; }

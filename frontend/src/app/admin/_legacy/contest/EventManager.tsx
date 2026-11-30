@@ -6,16 +6,14 @@ import { PlusOutlined, SearchOutlined, EditOutlined, TeamOutlined, DeleteOutline
 import { useNavigate } from '@/app/admin/_legacy/router';
 import axios from 'axios';
 import dayjs from 'dayjs';
-import ExternalBoardManagerModal from './ExternalBoardManagerModal';
 import { contestTypeText } from '@/utils/contestDisplay';
+import { externalBoardsPath, withContestKeyword } from './externalBoardRoutes';
 
-const EventManager: React.FC = () => {
+const EventManager: React.FC<{ initialKeyword: string }> = ({ initialKeyword }) => {
     const navigate = useNavigate();
     const [list, setList] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
-    const [keyword, setKeyword] = useState('');
-    const [configModalVisible, setConfigModalVisible] = useState(false);
-    const [currentEvent, setCurrentEvent] = useState<any>(null);
+    const [keyword, setKeyword] = useState(initialKeyword);
 
     useEffect(() => {
         fetchData();
@@ -82,11 +80,6 @@ const EventManager: React.FC = () => {
         }
     };
 
-    const handleOpenConfig = (record: any) => {
-        setCurrentEvent(record);
-        setConfigModalVisible(true);
-    };
-
     const filteredList = list.filter(item => item.name.toLowerCase().includes(keyword.toLowerCase()));
 
     const columns = [
@@ -139,7 +132,7 @@ const EventManager: React.FC = () => {
                             size="small" 
                             style={{ borderColor: '#fa8c16', color: '#fa8c16' }}
                             icon={<SettingOutlined />}
-                            onClick={() => handleOpenConfig(record)}
+                            onClick={() => navigate(withContestKeyword(externalBoardsPath(record.eventId), keyword))}
                         >
                             外榜管理
                         </Button>
@@ -187,20 +180,6 @@ const EventManager: React.FC = () => {
                 loading={loading}
                 scroll={{ x: 1200 }}
             />
-
-            {currentEvent && (
-                <ExternalBoardManagerModal
-                    eventId={currentEvent.eventId}
-                    eventName={currentEvent.name}
-                    eventType={currentEvent.type}
-                    open={configModalVisible}   
-                    onCancel={() => {           
-                        setConfigModalVisible(false);
-                        setCurrentEvent(null);
-                        fetchData();
-                    }}
-                />
-            )}
         </Card>
     );
 };

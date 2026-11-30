@@ -42,18 +42,25 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
 public class CertificateExcelImportService {
     private static final int MAX_DATA_ROWS = 1000;
+    private static final int MAX_TEAM_MEMBERS = 10;
     private static final long MAX_FILE_SIZE = 10L * 1024 * 1024;
+    private static final String AWARD_ZH_HEADER = "奖项中文名";
+    private static final String AWARD_EN_HEADER = "奖项英文名";
+    private static final String LEGACY_AWARD_HEADER = "奖项";
+    private static final Pattern TEAM_MEMBER_HEADER = Pattern.compile("队员([0-9]+)(姓名|学号|学校)");
 
     @Autowired
     private CertificateTypeMapper typeMapper;
@@ -92,13 +99,13 @@ public class CertificateExcelImportService {
             Sheet sheet = workbook.getSheetAt(0);
             Row headerRow = sheet.getRow(0);
             if (headerRow == null) {
-                errors.add(new CertificateImportErrorVO(1, "表头", "第一行必须是中文表头"));
+                errors.add(new CertificateImportErrorVO(1, "表头", "第一行必须填写表头"));
                 return finishPreview(preview, rows, errors);
             }
 
             DataFormatter formatter = new DataFormatter(Locale.CHINA, true);
             List<String> headers = readHeaders(headerRow, formatter);
-            int memberPairCount = validateHeaders(headers, isTeam(type), errors);
+            ImportColumns columns = validateHeaders(headers, isTeam(type), errors);
             if (!errors.isEmpty()) return finishPreview(preview, rows, errors);
 
             int nonEmptyRows = 0;
@@ -116,9 +123,7 @@ public class CertificateExcelImportService {
                     continue;
                 }
 
-                CertificateImportRowVO parsed = isTeam(type)
-                        ? parseTeamRow(row, rowIndex + 1, memberPairCount, formatter, errors)
-                        : parsePersonalRow(row, rowIndex + 1, formatter, errors);
+                CertificateImportRowVO parsed = parseRow(row, rowIndex + 1, columns, formatter, errors);
                 if (parsed == null) continue;
 
                 if (!numbersInWorkbook.add(parsed.getCertificateNo())) {
@@ -131,7 +136,7 @@ public class CertificateExcelImportService {
                 errors.add(new CertificateImportErrorVO(2, "数据", "表格中没有可导入的数据行"));
             }
             appendExistingNumberErrors(rows, errors);
-            appendDuplicateAwardErrors(type, rows, errors);
+            appendDuplicateAwardErrors(type, rows, columns.awardHeader(), errors);
         } catch (Exception e) {
             errors.add(new CertificateImportErrorVO(1, "文件", "无法读取 Excel 文件：" + safeMessage(e)));
         }
@@ -190,6 +195,8 @@ public class CertificateExcelImportService {
             issue.setLevelScope(levelScope);
             issue.setTeamName(isTeam(type) ? row.getTeamName() : null);
             issue.setAwardName(row.getAwardName());
+            if (StringUtils.hasText(row.getAwardNameEn())) issue.setAwardNameEn(row.getAwardNameEn());
+            if (!row.getCustomFields().isEmpty()) issue.setCustomFields(row.getCustomFields());
             issue.setIssueDate(type.getTime());
             issue.setStatus("active");
             issue.setCreatedBy(operatorId);
@@ -282,64 +289,94 @@ public class CertificateExcelImportService {
         return values;
     }
 
-    private int validateHeaders(List<String> headers, boolean team, List<CertificateImportErrorVO> errors) {
-        if (!team) {
-            List<String> expected = List.of("姓名", "学号", "学校", "奖项", "编号");
-            if (!headers.equals(expected)) {
-                errors.add(new CertificateImportErrorVO(1, "表头", "个人证书表头必须依次为：姓名、学号、学校、奖项、编号"));
-            }
-            return 1;
+    private record ImportColumns(Map<String, Integer> indexes, List<String> customHeaders, String awardHeader, int memberCount) {
+        int index(String header) {
+            return indexes.getOrDefault(header, -1);
         }
-        if (headers.size() < 6 || (headers.size() - 3) % 3 != 0) {
-            errors.add(new CertificateImportErrorVO(1, "表头", "团队证书表头应为队伍名称、连续的队员姓名/学号/学校三列、奖项、编号"));
-            return 0;
-        }
-        int memberPairs = (headers.size() - 3) / 3;
-        if (memberPairs < 1 || memberPairs > 10) {
-            errors.add(new CertificateImportErrorVO(1, "表头", "团队证书必须包含 1 至 10 组队员姓名、学号和学校列"));
-            return memberPairs;
-        }
-        if (!"队伍名称".equals(headers.get(0))) {
-            errors.add(new CertificateImportErrorVO(1, "表头", "第一列必须是“队伍名称”"));
-        }
-        for (int i = 1; i <= memberPairs; i++) {
-            int nameIndex = 1 + (i - 1) * 3;
-            if (!("队员" + i + "姓名").equals(headers.get(nameIndex))
-                    || !("队员" + i + "学号").equals(headers.get(nameIndex + 1))
-                    || !("队员" + i + "学校").equals(headers.get(nameIndex + 2))) {
-                errors.add(new CertificateImportErrorVO(1, "表头", "队员" + i + "的姓名、学号、学校必须是相邻三列"));
-            }
-        }
-        if (!"奖项".equals(headers.get(headers.size() - 2)) || !"编号".equals(headers.get(headers.size() - 1))) {
-            errors.add(new CertificateImportErrorVO(1, "表头", "最后两列必须依次为“奖项、编号”"));
-        }
-        return memberPairs;
     }
 
-    private CertificateImportRowVO parsePersonalRow(Row row, int rowNumber, DataFormatter formatter, List<CertificateImportErrorVO> errors) {
+    private ImportColumns validateHeaders(List<String> headers, boolean team, List<CertificateImportErrorVO> errors) {
+        Map<String, Integer> indexes = new LinkedHashMap<>();
+        for (int index = 0; index < headers.size(); index++) {
+            String header = headers.get(index);
+            if (header.isEmpty()) {
+                errors.add(new CertificateImportErrorVO(1, "表头", "第 " + (index + 1) + " 列的表头不能为空"));
+            } else if (indexes.putIfAbsent(header, index) != null) {
+                errors.add(new CertificateImportErrorVO(1, "表头", "表头“" + header + "”重复"));
+            }
+        }
+
+        String awardHeader = indexes.containsKey(LEGACY_AWARD_HEADER) ? LEGACY_AWARD_HEADER : AWARD_ZH_HEADER;
+        if (indexes.containsKey(LEGACY_AWARD_HEADER) && indexes.containsKey(AWARD_ZH_HEADER)) {
+            errors.add(new CertificateImportErrorVO(1, "表头", "“奖项”和“奖项中文名”只能保留一列"));
+        }
+        List<String> required = new ArrayList<>(team ? List.of("队伍名称") : List.of("姓名", "学号", "学校"));
+        int memberCount = team ? countMemberColumns(indexes.keySet(), errors) : 0;
+        for (int member = 1; member <= memberCount; member++) {
+            String prefix = "队员" + member;
+            required.addAll(List.of(prefix + "姓名", prefix + "学号", prefix + "学校"));
+        }
+        required.addAll(List.of(awardHeader, "编号"));
+        List<String> missing = required.stream().filter(header -> !indexes.containsKey(header)).toList();
+        if (!missing.isEmpty()) {
+            errors.add(new CertificateImportErrorVO(1, "表头", "缺少必需表头“" + String.join("、", missing) + "”"));
+        }
+        List<String> custom = indexes.keySet().stream()
+                .filter(header -> !required.contains(header) && !AWARD_EN_HEADER.equals(header)).toList();
+        return new ImportColumns(indexes, custom, awardHeader, memberCount);
+    }
+
+    private int countMemberColumns(Set<String> headers, List<CertificateImportErrorVO> errors) {
+        int memberCount = 1;
+        for (String header : headers) {
+            var matcher = TEAM_MEMBER_HEADER.matcher(header);
+            if (!matcher.matches()) continue;
+            String number = matcher.group(1);
+            if (number.startsWith("0") || number.length() > 2 || Integer.parseInt(number) > MAX_TEAM_MEMBERS) {
+                errors.add(new CertificateImportErrorVO(1, "表头", "队员表头编号必须在 1 至 " + MAX_TEAM_MEMBERS + " 之间"));
+                continue;
+            }
+            memberCount = Math.max(memberCount, Integer.parseInt(number));
+        }
+        return memberCount;
+    }
+
+    private CertificateImportRowVO parseRow(Row row, int rowNumber, ImportColumns columns,
+                                            DataFormatter formatter, List<CertificateImportErrorVO> errors) {
         int before = errors.size();
-        String name = requiredText(row, 0, rowNumber, "姓名", 100, formatter, errors);
-        String studentId = requiredText(row, 1, rowNumber, "学号", 50, formatter, errors);
-        String school = requiredText(row, 2, rowNumber, "学校", 100, formatter, errors);
-        String award = requiredText(row, 3, rowNumber, "奖项", 200, formatter, errors);
-        String number = normalizedNumber(requiredText(row, 4, rowNumber, "编号", 100, formatter, errors));
+        CertificateImportRowVO result = new CertificateImportRowVO();
+        result.setRowNumber(rowNumber);
+        if (columns.memberCount() > 0) {
+            result.setTeamName(requiredText(row, columns.index("队伍名称"), rowNumber, "队伍名称", 200, formatter, errors));
+            result.setMembers(parseTeamMembers(row, rowNumber, columns, formatter, errors));
+        } else {
+            String name = requiredText(row, columns.index("姓名"), rowNumber, "姓名", 100, formatter, errors);
+            String studentId = requiredText(row, columns.index("学号"), rowNumber, "学号", 50, formatter, errors);
+            String school = requiredText(row, columns.index("学校"), rowNumber, "学校", 100, formatter, errors);
+            result.getMembers().add(new CertificateImportMemberVO(name, studentId, school));
+        }
+        String awardHeader = columns.awardHeader();
+        result.setAwardName(requiredText(row, columns.index(awardHeader), rowNumber, awardHeader, 200, formatter, errors));
+        result.setAwardNameEn(limitedText(row, columns.index(AWARD_EN_HEADER), rowNumber, AWARD_EN_HEADER, 200, formatter, errors));
+        result.setCertificateNo(normalizedNumber(requiredText(row, columns.index("编号"), rowNumber, "编号", 100, formatter, errors)));
         if (errors.size() > before) return null;
-        CertificateImportRowVO result = baseRow(rowNumber, null, award, number);
-        result.getMembers().add(new CertificateImportMemberVO(name, studentId, school));
+        for (String header : columns.customHeaders()) {
+            String value = text(row.getCell(columns.index(header)), formatter);
+            if (!value.isEmpty()) result.getCustomFields().put(header, value);
+        }
         return result;
     }
 
-    private CertificateImportRowVO parseTeamRow(Row row, int rowNumber, int memberPairs, DataFormatter formatter, List<CertificateImportErrorVO> errors) {
-        int before = errors.size();
-        String teamName = requiredText(row, 0, rowNumber, "队伍名称", 200, formatter, errors);
+    private List<CertificateImportMemberVO> parseTeamMembers(Row row, int rowNumber, ImportColumns columns,
+                                                             DataFormatter formatter, List<CertificateImportErrorVO> errors) {
         List<CertificateImportMemberVO> members = new ArrayList<>();
         Set<String> memberIds = new HashSet<>();
         boolean emptyPairSeen = false;
-        for (int i = 1; i <= memberPairs; i++) {
-            int nameIndex = 1 + (i - 1) * 3;
-            String name = limitedText(row, nameIndex, rowNumber, "队员" + i + "姓名", 100, formatter, errors);
-            String studentId = limitedText(row, nameIndex + 1, rowNumber, "队员" + i + "学号", 50, formatter, errors);
-            String school = limitedText(row, nameIndex + 2, rowNumber, "队员" + i + "学校", 100, formatter, errors);
+        for (int i = 1; i <= columns.memberCount(); i++) {
+            String prefix = "队员" + i;
+            String name = limitedText(row, columns.index(prefix + "姓名"), rowNumber, prefix + "姓名", 100, formatter, errors);
+            String studentId = limitedText(row, columns.index(prefix + "学号"), rowNumber, prefix + "学号", 50, formatter, errors);
+            String school = limitedText(row, columns.index(prefix + "学校"), rowNumber, prefix + "学校", 100, formatter, errors);
             if (name.isEmpty() && studentId.isEmpty() && school.isEmpty()) {
                 emptyPairSeen = true;
                 continue;
@@ -359,22 +396,7 @@ public class CertificateExcelImportService {
             members.add(new CertificateImportMemberVO(name, studentId, school));
         }
         if (members.isEmpty()) errors.add(new CertificateImportErrorVO(rowNumber, "队员", "每张团队证书至少需要 1 名队员"));
-        int awardIndex = 1 + memberPairs * 3;
-        String award = requiredText(row, awardIndex, rowNumber, "奖项", 200, formatter, errors);
-        String number = normalizedNumber(requiredText(row, awardIndex + 1, rowNumber, "编号", 100, formatter, errors));
-        if (errors.size() > before) return null;
-        CertificateImportRowVO result = baseRow(rowNumber, teamName, award, number);
-        result.setMembers(members);
-        return result;
-    }
-
-    private CertificateImportRowVO baseRow(int rowNumber, String teamName, String award, String number) {
-        CertificateImportRowVO result = new CertificateImportRowVO();
-        result.setRowNumber(rowNumber);
-        result.setTeamName(teamName);
-        result.setAwardName(award);
-        result.setCertificateNo(number);
-        return result;
+        return members;
     }
 
     private String requiredText(Row row, int index, int rowNumber, String header, int maxLength, DataFormatter formatter, List<CertificateImportErrorVO> errors) {
@@ -384,7 +406,7 @@ public class CertificateExcelImportService {
     }
 
     private String limitedText(Row row, int index, int rowNumber, String header, int maxLength, DataFormatter formatter, List<CertificateImportErrorVO> errors) {
-        String value = text(row == null ? null : row.getCell(index), formatter);
+        String value = text(index < 0 ? null : row.getCell(index), formatter);
         if (value.length() > maxLength) errors.add(new CertificateImportErrorVO(rowNumber, header, "长度不能超过 " + maxLength + " 个字符"));
         return value;
     }
@@ -443,7 +465,7 @@ public class CertificateExcelImportService {
         }
     }
 
-    private void appendDuplicateAwardErrors(CertificateType type, List<CertificateImportRowVO> rows,
+    private void appendDuplicateAwardErrors(CertificateType type, List<CertificateImportRowVO> rows, String awardHeader,
                                            List<CertificateImportErrorVO> errors) {
         if (rows.isEmpty()) return;
         int kind = isTeam(type) ? 1 : 0;
@@ -458,13 +480,14 @@ public class CertificateExcelImportService {
             rowAwards.put(row.getRowNumber(), award);
             Integer firstRow = workbookAwards.putIfAbsent(award, row.getRowNumber());
             if (firstRow != null) {
-                errors.add(new CertificateImportErrorVO(row.getRowNumber(), "奖项",
+                errors.add(new CertificateImportErrorVO(row.getRowNumber(), awardHeader,
                         "与第 " + firstRow + " 行重复：同一" + recipientLabel + "在当前证书模板下的同一奖项只能有一条记录"));
             }
         }
 
         Set<String> awards = rows.stream().map(CertificateImportRowVO::getAwardName).collect(Collectors.toSet());
         List<CertificateIssue> existingIssues = issueMapper.selectList(new QueryWrapper<CertificateIssue>()
+                .select("issue_id", "award_name", "certificate_no")
                 .eq("certificate_type_id", type.getCertificateTypeId())
                 .eq("certificate_kind", kind)
                 .in("award_name", awards));
@@ -486,7 +509,7 @@ public class CertificateExcelImportService {
         for (CertificateImportRowVO row : rows) {
             CertificateIssue existing = existingAwards.get(rowAwards.get(row.getRowNumber()));
             if (existing != null) {
-                errors.add(new CertificateImportErrorVO(row.getRowNumber(), "奖项",
+                errors.add(new CertificateImportErrorVO(row.getRowNumber(), awardHeader,
                         "该" + recipientLabel + "在当前证书模板下已存在“" + row.getAwardName()
                                 + "”记录（编号：" + existing.getCertificateNo() + "），同一奖项只能有一条记录"));
             }

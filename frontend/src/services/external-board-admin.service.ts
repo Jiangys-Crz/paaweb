@@ -56,6 +56,12 @@ export interface ExternalAwardGroup extends ExternalAwardGroupConfig {
   participantCount: number;
 }
 
+export interface ExternalAwardGroupParticipant {
+  participantId: number;
+  members: { name: string | null; school: string; numberId: string }[];
+  isRanking: boolean | null;
+}
+
 function boardPath(boardId: number) {
   return `/api/leaderboard/admin/${boardId}`;
 }
@@ -131,3 +137,9 @@ export const downloadExternalAwardMembersTemplate = (boardId: number) =>
 
 export const importExternalAwardMembers = (boardId: number, groupId: number, file: File) =>
   axios.post<Result<ExternalAwardGroup>>(`${boardPath(boardId)}/award-groups/${groupId}/members`, fileBody(file)).then(unwrap);
+
+export const listEditableExternalAwardMembers = (boardId: number, groupId: number, signal?: AbortSignal) =>
+  axios.get<Result<ExternalAwardGroupParticipant[]>>(`${boardPath(boardId)}/award-groups/${groupId}/members`, { signal }).then(unwrap);
+
+export const editExternalAwardMembers = (boardId: number, groupId: number, changes: { add?: number[]; remove?: number[]; isRanking?: boolean }) =>
+  axios.post<Result<ExternalAwardGroup>>(`${boardPath(boardId)}/award-groups/${groupId}/members`, changes).then(unwrap);

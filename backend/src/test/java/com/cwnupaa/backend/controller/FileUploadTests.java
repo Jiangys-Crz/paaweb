@@ -3,6 +3,7 @@ package com.cwnupaa.backend.controller;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.cwnupaa.backend.entity.FileSystem;
 import com.cwnupaa.backend.mapper.FileSystemMapper;
+import com.cwnupaa.backend.service.FileAccessPolicy;
 import com.cwnupaa.backend.service.FileStorageService;
 import com.cwnupaa.backend.service.FileUploadService;
 import com.cwnupaa.backend.common.GlobalExceptionHandler;
@@ -59,6 +60,7 @@ class FileUploadTests {
     @TempDir Path uploads;
     private MockMvc mvc;
     private MockHttpSession session;
+    private FileAccessPolicy fileAccessPolicy;
 
     @BeforeEach
     void setUp() {
@@ -77,6 +79,8 @@ class FileUploadTests {
         ReflectionTestUtils.setField(controller, "fileSystemMapper", mapper);
         ReflectionTestUtils.setField(controller, "fileStorageService", storage);
         ReflectionTestUtils.setField(controller, "fileUploadService", uploadService);
+        fileAccessPolicy = mock(FileAccessPolicy.class);
+        ReflectionTestUtils.setField(controller, "fileAccessPolicy", fileAccessPolicy);
         mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build();
         var user = new UserProfileVO();
         user.setUserId(8L);
@@ -126,6 +130,10 @@ class FileUploadTests {
 
     @Test
     void pdfTemplateMustHaveOnePageAndIsRegisteredAsPrivate() throws Exception {
+        mvc.perform(multipart("/file/upload").file(pdf(1)).param("uploadType", "certificate_template").session(session))
+                .andExpect(jsonPath("$.code").value(403));
+        assertNoStoredFiles();
+        when(fileAccessPolicy.hasPermission(any(), eq("manage_cert_grant"))).thenReturn(true);
         mvc.perform(multipart("/file/upload").file(pdf(2)).param("uploadType", "certificate_template").session(session))
                 .andExpect(jsonPath("$.code").value(400));
         assertNoStoredFiles();
