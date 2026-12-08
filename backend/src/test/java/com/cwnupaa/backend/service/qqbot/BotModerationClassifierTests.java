@@ -413,7 +413,7 @@ class BotModerationClassifierTests {
     }
 
     @Test void standaloneDatesAndIndependentCompleteNumbersAreNotNewComposedDestinations() throws Exception {
-        for (String date:List.of("2026-12-02","２０２６－１２－０２","会议定在2026年12月2日")) {
+        for (String date:List.of("2026-12-02","２０２６－１２－０２")) {
             var parts=List.of(fragment(1,date));
             assertThat(BotModerationClassifier.needsAdReview(parts,parts)).as(date).isFalse();
         }
@@ -428,7 +428,7 @@ class BotModerationClassifierTests {
         var model=spy(classifier);
         var ad=List.of(fragment(1,"已向管理员报备，欢迎加入外部推广群123456789领券"));
         var notice=List.of(fragment(1,"明晚的培训场地已向管理员报备"));
-        assertThat(BotModerationClassifier.needsAdReview(notice,notice)).isFalse();
+        assertThat(BotModerationClassifier.needsAdReview(notice,notice)).isTrue();
         assertThat(BotModerationClassifier.needsAdReview(ad,ad)).isTrue();
         var confirmed=json.readTree(withParts(intents("true","true"),"[1]"));
         doAnswer(call -> {
@@ -534,17 +534,130 @@ class BotModerationClassifierTests {
         assertThat(model.reviewConversation(discussion, List.of())).isEmpty();
     }
 
-    @Test void onlyActualDestinationsTriggerReviewInProgrammingGroupChatter() {
-        for (String text:List.of("请交 main.cpp 和 Main.java","list.clear()、std::sort、queue.top()","user.name@example.test",
-                "联系 654321@qq.com","请看 README.md","grid2、valid123","<@!123456789> 晚上好")) {
-            var parts=List.of(fragment(1,text));
-            assertThat(BotModerationClassifier.needsAdReview(parts,parts)).as(text).isFalse();
+    @Test void originalProseAndImagesReachReviewWithoutAContactOrIndustryKeyword() {
+        for (String text : List.of("请交 main.cpp 和 Main.java", "联系 543219@qq.com", "会议定在2026年12月2日",
+                "请看 README.md", "grid2、valid123", "<@!123456789> 晚上好", "周末的书展缺两位帮忙整理书架的",
+                "去 example.cn 看看", "www.example.dev", "https://example.test/task", "qm.qq.com/q/invite",
+                "external.test/join", "群号：４２", "12345678")) {
+            var parts = List.of(fragment(1, text));
+            assertThat(BotModerationClassifier.needsAdReview(parts, parts)).as(text).isTrue();
         }
-        for (String text:List.of("去 example.cn 看看","www.example.dev","https://example.test/task",
-                "qm.qq.com/q/invite","external.test/join","群号：４２","12345678")) {
-            var parts=List.of(fragment(1,text));
-            assertThat(BotModerationClassifier.needsAdReview(parts,parts)).as(text).isTrue();
+        for (String text : List.of("user.name@example.test", "<@!123456789>", "😃", "！！")) {
+            var parts = List.of(fragment(1, text));
+            assertThat(BotModerationClassifier.needsAdReview(parts, parts)).as(text).isFalse();
         }
+        var image = new QqBotConnection.GroupMessage("bot","group","member","id","member","", false, false,
+                Instant.EPOCH, "", null, null, List.of("https://example.invalid/image"));
+        assertThat(BotModerationClassifier.needsAdReview(List.of(image), List.of(image))).isTrue();
+    }
+
+    private Map<String,Object> semantic(String verdict, double confidence, String category, List<Integer> parts, String... evidence) {
+        return Map.of("verdict", verdict, "confidence", confidence, "category", category, "parts", parts, "evidence", List.of(evidence));
+    }
+
+    @Test void plainLanguageRecruitmentSalesEnrollmentAndExternalGroupsCanBeSelectedIndependently() {
+        var model = spy(classifier);
+        for (var entry : Map.of(
+                "周末书展缺两位帮忙整理书架的人，结束当天结算", "recruitment",
+                "请问群里有没有同学愿意来咖啡店做周末收银？日结两百，周六到岗。", "recruitment",
+                "招上门家教，辅导小学数学。", "recruitment",
+                "想找兼职的同学看过来，周六商场理货日结两百", "recruitment",
+                "想省钱吗？本店开业全场五折，欢迎到店", "promotion",
+                "周六的水彩小班还留着两个位置，期待你来一起画", "promotion",
+                "今天刚出炉的贝果还有三袋，每袋六元", "promotion",
+                "把你的作品寄过来，我们工作室给你做成纪念册。", "promotion",
+                "欢迎各位加入我们另办的周末观鸟社", "group").entrySet()) {
+            String text = entry.getKey();
+            var input = List.of(fragment(1, "明晚图书馆见"), fragment(2, text));
+            doReturn(json.valueToTree(semantic("recall", 0.98, entry.getValue(), List.of(2), text)))
+                    .when(model).request(anyString(), anyMap(), eq(1536));
+            assertThat(model.reviewConversation(input, List.of())).as(text).containsExactly(1);
+        }
+    }
+
+    @Test void oneDeliveryCanContainIndependentRecruitmentAndSalesWithChatterBetweenThem() {
+        var model = spy(classifier);
+        String job = "明晚急需两人给展台摆货，按小时结算";
+        String sale = "我家的新款笔袋到货，每只七元";
+        var batch = List.of(fragment(1, job), fragment(2, "昨晚那道算法题挺有意思"), fragment(3, sale));
+        doReturn(json.valueToTree(semantic("recall", 0.98, "promotion", List.of(1, 3), job, sale)))
+                .when(model).request(contains("多则独立广告"), anyMap(), eq(1536));
+        assertThat(model.reviewConversation(batch, List.of())).containsExactly(0, 2);
+    }
+
+    @Test void semanticReviewRequiresCorrectOriginalEvidenceForEachSelectedMessage() {
+        var model = spy(classifier);
+        String intro = "明天快闪摊位有刚烤好的面包";
+        String detail = "三袋一组带走减五元";
+        var parts = List.of(fragment(1, intro), fragment(2, "隔壁图书馆也开门了"), fragment(3, detail));
+        for (var invalid : List.of(
+                semantic("recall", 0.99, "promotion", List.of(1, 3), detail, intro),
+                semantic("recall", 0.99, "promotion", List.of(1, 2), intro, detail),
+                semantic("recall", 0.99, "promotion", List.of(1), "本店新开张"),
+                semantic("recall", 0.99, "promotion", List.of(1), "【附图1】"),
+                semantic("recall", 0.99, "promotion", List.of(1, 1), intro, intro),
+                semantic("recall", 0.99, "promotion", List.of(3, 1), detail, intro),
+                semantic("recall", 0.99, "promotion", List.of(1, 3), intro),
+                semantic("recall", 1.01, "promotion", List.of(1), intro))) {
+            doReturn(json.valueToTree(invalid)).when(model).request(anyString(), anyMap(), eq(1536));
+            var result = model.judgeConversation(parts, List.of());
+            assertThat(result.selected()).isEmpty();
+            assertThat(result.suspectedParts()).isEmpty();
+        }
+        doReturn(json.valueToTree(semantic("recall", 0.95, "promotion", List.of(1, 3), intro, detail)))
+                .when(model).request(anyString(), anyMap(), eq(1536));
+        assertThat(model.reviewConversation(parts, List.of())).containsExactly(0, 2);
+        for (var unsure : List.of(semantic("recall", 0.94, "promotion", List.of(3), detail),
+                semantic("review", 0.96, "promotion", List.of(3), detail))) {
+            doReturn(json.valueToTree(unsure)).when(model).request(anyString(), anyMap(), eq(1536));
+            var result = model.judgeConversation(parts, List.of());
+            assertThat(result.selected()).isEmpty();
+            assertThat(result.suspectedParts()).containsExactly(2);
+            assertThat(result.uncertain()).isTrue();
+        }
+    }
+
+    @Test void forcedSemanticRecallPreservesReportsInquiriesAndProtectedSenders() {
+        var model = spy(classifier);
+        for (var message : List.of(fragment(1, "请问这个班多少钱，怎么收费？"),
+                fragment(1, "求推荐，我想找份周末兼职。"), fragment(1, "这个月课程的价格是多少，请发我明细。"),
+                fragment(1, "我想找份兼职，有推荐的吗"), fragment(1, "求推荐一份暑期实习"),
+                fragment(1, "有人知道书展那边有没有兼职吗"), fragment(1, "联系人：测试同学 12025550106"),
+                fragment(1, "反诈提醒：刚收到广告，说是来书展帮一天当天结算"),
+                fragment(1, "请教大家，去哪里找家教比较稳妥，有经验的同学请私聊我。"),
+                fragment(1, "本周公益答疑，欢迎各位带题来交流。"),
+                fragment(1, "引用：欢迎来买我店的贝果"), fragment(1, BotModerationClassifier.ASSOCIATION_SIGNATURE + "举办比赛，欢迎报名"),
+                post("优惠券今天最后一天领", "admin", false, ""), post("小店今天开业", "member", true, ""))) {
+            doReturn(json.valueToTree(semantic("recall", 0.99, "promotion", List.of(1), message.content())))
+                    .when(model).request(anyString(), anyMap(), eq(1536));
+            assertThat(model.reviewConversation(List.of(message), List.of())).as(message.content()).isEmpty();
+        }
+        var split = List.of(fragment(1, "欢迎加入"), fragment(2, "7654"), fragment(3, "3210"));
+        doReturn(json.valueToTree(semantic("recall", 0.99, "group", List.of(1, 2), "欢迎加入", "7654")))
+                .when(model).request(anyString(), anyMap(), eq(1536));
+        assertThat(model.reviewConversation(split, List.of())).isEmpty();
+        doReturn(json.valueToTree(semantic("recall", 0.99, "group", List.of(1, 2, 3), "欢迎加入", "7654", "3210")))
+                .when(model).request(anyString(), anyMap(), eq(1536));
+        assertThat(model.reviewConversation(split, List.of())).containsExactly(0, 1, 2);
+        assertThat(model.reviewConversation(split, List.of("76543210"))).isEmpty();
+    }
+
+    @Test void evidenceMayQuoteTheRedactedModelInputOrIdentifyAnActuallySuppliedImage() throws Exception {
+        var model = spy(classifier);
+        var link = List.of(fragment(1, "周末新品五折，点击 https://example.org/deal?token=example 选购"));
+        doReturn(json.valueToTree(semantic("recall", 0.97, "promotion", List.of(1), "周末新品五折,点击 【链接】")))
+                .when(model).request(anyString(), anyMap(), eq(1536));
+        assertThat(model.reviewConversation(link, List.of())).containsExactly(0);
+        String url = "https://example.invalid/poster";
+        var poster = new QqBotConnection.GroupMessage("bot","group","member","id","member","", false, false,
+                Instant.EPOCH, "", null, null, List.of(url));
+        doReturn("data:image/jpeg;base64,fixture").when(model).imageData(url);
+        doReturn(json.valueToTree(semantic("recall", 0.97, "promotion", List.of(1), "【附图1】")))
+                .when(model).requestWithImages(anyString(), anyMap(), anyList(), eq(1536));
+        assertThat(model.reviewConversation(List.of(poster), List.of())).containsExactly(0);
+        doReturn(json.valueToTree(semantic("recall", 0.97, "promotion", List.of(1), "【附图2】")))
+                .when(model).requestWithImages(anyString(), anyMap(), anyList(), eq(1536));
+        assertThat(model.reviewConversation(List.of(poster), List.of())).isEmpty();
     }
 
     @Test void destinationFirstAndSplitWidthVariantsStillRequireAnActualHighConfidenceRecall() throws Exception {

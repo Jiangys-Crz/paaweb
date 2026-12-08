@@ -201,7 +201,7 @@ export default function QqBotGovernance({ appId, groups, users }: Props) {
           <Input.TextArea rows={4} />
         </Form.Item>
         <Form.Item name="recallEnabled" label="自动撤回普通成员的推广消息" valuePropName="checked"
-          extra="审核拉人加入外群的邀请，以及招募家教并引导应聘的广告。普通作业讨论、日常联络和允许名单中的群邀请会保留。"><Switch /></Form.Item>
+          extra="AI 根据群消息内容识别外群拉人、招聘兼职、商品和服务推广。即使没有群号或链接也会审核。协会通知、普通求助、日常联络和允许名单中的群邀请会保留。"><Switch /></Form.Item>
         <Form.Item name="allowedText" label="允许推广的群" extra="每行一个 5 至 12 位 QQ 群号或完整的 QQ 加群邀请链接，最多 100 条。"
           rules={[{ validator: (_, value?: string) => {
             const entries = allowedEntries(value);

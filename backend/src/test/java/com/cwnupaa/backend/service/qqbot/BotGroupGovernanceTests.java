@@ -77,7 +77,7 @@ class BotGroupGovernanceTests {
             service.start();
             service.collect(ad);
             verify(store,timeout(6000)).finish(eq(APP),eq(GROUP),eq("advert"),eq("tutor"),eq("recalled"),
-                    contains("家教招聘"));
+                    contains("群推广"));
             verify(api).recallGroupMessage(bot,GROUP,"tutor");
             verifyNoMoreInteractions(api);
         } finally { service.stop(); }
@@ -89,6 +89,51 @@ class BotGroupGovernanceTests {
         modelSelects(List.of(0));
         review(List.of(parts.getLast()));
         verifyNoInteractions(api);
+    }
+
+    @Test void semanticPromotionWithoutContactDetailsIsReviewedOnceAndOnlyTheSelectedMessageIsRecalled() throws Exception {
+        var json=new ObjectMapper();
+        var model=spy(new BotModerationClassifier(mock(SystemConfigService.class),json));
+        var verdict=json.readTree("""
+            {"verdict":"recall","category":"promotion","confidence":0.98,"parts":[2],
+             "evidence":["明早那炉海盐面包多烤二十份，想要的在这里回一声，我给你留袋"]}
+            """);
+        doReturn(verdict).when(model).request(anyString(),anyMap(),anyInt());
+        var service=new QqAdvertisementModeration(configs,store,model,api,mock(QqBotConnection.class));
+        var time=Instant.now().minusSeconds(2);
+        var chat=QqBotConnection.moderationMessage(APP,GROUP,USER,"chat",groupEvent(time,"今天我在图书馆",0));
+        var ad=QqBotConnection.moderationMessage(APP,GROUP,USER,"ad",groupEvent(time.plusSeconds(1),
+                "明早那炉海盐面包多烤二十份，想要的在这里回一声，我给你留袋",0));
+        try {
+            service.start();
+            service.collect(chat);
+            service.collect(ad);
+            service.collect(ad);
+            verify(store,timeout(6000)).finish(eq(APP),eq(GROUP),eq("advert"),eq("ad"),eq("recalled"),contains("群推广"));
+            verify(api).recallGroupMessage(bot,GROUP,"ad");
+            verifyNoMoreInteractions(api);
+            verify(model).judgeConversation(List.of(chat,ad),List.of());
+            verify(store,never()).claimAdvertFragment(chat);
+        } finally { service.stop(); }
+    }
+
+    @Test void uncertainSemanticEvidenceIsLoggedOnlyForTheSelectedFreshOriginal() throws Exception {
+        var json=new ObjectMapper();
+        var model=spy(new BotModerationClassifier(mock(SystemConfigService.class),json));
+        var verdict=json.readTree("""
+            {"verdict":"review","category":"recruitment","confidence":0.8,"parts":[2],
+             "evidence":["周末书展缺两位整理图书的人，按天结算"]}
+            """);
+        doReturn(verdict).when(model).request(anyString(),anyMap(),anyInt());
+        var service=new QqAdvertisementModeration(configs,store,model,api,mock(QqBotConnection.class));
+        var parts=messages("学校附近有间旧书店","周末书展缺两位整理图书的人，按天结算");
+        try {
+            service.review(new BotConversationInbox.Batch(parts,List.of(parts.getLast())));
+            verify(store).claimAdvert(parts.getLast(),"m1");
+            verify(store).finish(eq(APP),eq(GROUP),eq("advert"),eq("m1"),eq("manual"),contains("保留原消息"));
+            verify(store,never()).claimAdvert(parts.getFirst(),"m0");
+            verifyNoInteractions(api);
+        } finally { service.stop(); }
     }
 
     @Test void ambiguousTutoringAdIsKeptForManualReview() {
@@ -192,35 +237,38 @@ class BotGroupGovernanceTests {
         verify(store,timeout(4000)).finish(eq(APP),eq(GROUP),eq("advert"),eq("m0"),eq("recalled"),anyString());
         verify(api).recallGroupMessage(bot,GROUP,"m0");
     }
-    @Test void linkCanTriggerReviewAndOldOnlyEvidenceIsNotRepeated() throws Exception {
+    @Test void anOrdinaryFollowupIsReviewedWithoutRecallingOldOnlyEvidence() throws Exception {
         var parts=messages("社里的付费棋友会这周招新，看看 https://example.test/chess","今晚要交作业");
         modelSelects(List.of(0));
         worker.review(new BotConversationInbox.Batch(parts,List.of(parts.getLast())));
-        verifyNoInteractions(ai,api);
+        verify(ai).judgeConversation(parts,List.of());
+        verifyNoInteractions(api);
         review(parts);
         verify(api).recallGroupMessage(bot,GROUP,"m0");
         verifyNoMoreInteractions(api);
     }
-    @Test void chatterAndAttachmentTransportUrlsDoNotSpendModelRequests() {
-        for (String ordinary : List.of("你好","收到","午饭吃什么","欢迎","加入","棋艺社","这边讨论下比赛","😮","私信我带路","我这有资料")) {
-            review(messages(ordinary));
+    @Test void ordinaryTextAndImageOnlyMessagesReachTheModelWhileEmptyEventsDoNot() {
+        for (String text : List.of("今天去图书馆", "我在找暑期实习，想听听大家的经验")) {
+            var parts=messages(text);
+            review(parts);
+            verify(ai).judgeConversation(parts,List.of());
         }
-        var image = new GroupMessage(APP,GROUP,USER,"photo","member","",false,false,Instant.now(),
-                "",null,null,List.of("https://example.test/media/12345678.png"));
+        var image=new GroupMessage(APP,GROUP,USER,"photo","member","",false,false,Instant.now(),
+                "",null,null,List.of("https://example.test/media/photo.png"));
         review(List.of(image));
-        verifyNoInteractions(ai,api);
-        review(messages("请确认编号 50001001"));
-        review(messages("资料在 https://example.test/path"));
-        verify(ai,times(2)).judgeConversation(anyList(),eq(List.of()));
-        verifyNoInteractions(api);
-    }
-    @Test void newInvitationAfterAnEarlierNumberReopensReviewButOrdinaryFollowupsDoNot() {
-        var context=messages("８７６５４３２１","欢迎加入");
-        worker.review(new BotConversationInbox.Batch(context,List.of(context.getLast())));
-        verify(ai).judgeConversation(context,List.of());
-        var unrelated=messages("８７６５４３２１","谢谢大家");
-        worker.review(new BotConversationInbox.Batch(unrelated,List.of(unrelated.getLast())));
+        verify(ai).judgeConversation(List.of(image),List.of());
+        review(messages(""));
+        review(messages("😮"));
         verifyNoMoreInteractions(ai);
+        verifyNoInteractions(api);
+        verify(store,never()).claimAdvert(any(),anyString());
+    }
+    @Test void freshInvitationsAndOrdinaryFollowupsAreBothReviewedInContext() {
+        for (String followup : List.of("欢迎加入","谢谢大家")) {
+            var context=messages("８７６５４３２１",followup);
+            worker.review(new BotConversationInbox.Batch(context,List.of(context.getLast())));
+            verify(ai).judgeConversation(context,List.of());
+        }
         verifyNoInteractions(api);
     }
     @Test void linkInsideSharedCardIsReviewedWithoutDependingOnItsTitleOrTheChatText() {
@@ -233,10 +281,11 @@ class BotGroupGovernanceTests {
         verify(ai).judgeConversation(parts,List.of());
         verifyNoInteractions(api);
     }
-    @Test void fragmentedNumberCompletesAReviewWithoutTriggeringOnThePrefaceAlone() {
+    @Test void bothThePrefaceAndItsCompletedInvitationCanBeReviewed() {
         var parts=messages("欢迎","加入","棋艺社","３５７","９３５","７９３５");
         review(parts.subList(0,3));
-        verifyNoInteractions(ai,api);
+        verify(ai).judgeConversation(parts.subList(0,3),List.of());
+        verifyNoInteractions(api);
         worker.review(new BotConversationInbox.Batch(parts,List.of(parts.getLast())));
         verify(ai).judgeConversation(parts,List.of());
         verifyNoInteractions(api);
@@ -247,16 +296,12 @@ class BotGroupGovernanceTests {
         verify(ai).judgeConversation(split,List.of());
         verifyNoInteractions(api);
     }
-    @Test void codeIdentifiersAreNotNumberLabels() {
-        review(messages("grid2 算法思路？","valid123 怎么读？"));
-        verifyNoInteractions(ai,api);
-    }
-    @Test void unrelatedDigitsCannotAuthorizeWithdrawalOfAnOrdinarySentence() {
-        var parts=messages("昨天得到 12345 分","今天食堂饭不错");
-        modelSelects(List.of(1));
+    @Test void programmingQuestionsWithNumbersAndUnrelatedRepliesStayInTheGroup() {
+        var parts=messages("grid2 算法思路？","valid123 怎么读？","今天食堂饭不错");
         review(parts);
         verify(ai).judgeConversation(parts,List.of());
         verifyNoInteractions(api);
+        verify(store,never()).claimAdvertFragment(any());
     }
     @Test void retainAdminsForwardedAndExpiredMessagesAfterModelFalsePositive() {
         modelSelects(List.of(0));
@@ -272,6 +317,19 @@ class BotGroupGovernanceTests {
         review(parts); review(parts);
         verify(api).recallGroupMessage(bot,GROUP,"m0");
         verifyNoMoreInteractions(api);
+    }
+
+    @Test void expiredEvidenceCannotBlockTheRemainingFreshPromotion() throws Exception {
+        var now=Instant.now();
+        var earlier=new GroupMessage(APP,GROUP,USER,"older","member","周末书展缺两位整理图书的人",
+                false,false,now.minusSeconds(120));
+        var fresh=new GroupMessage(APP,GROUP,USER,"fresh","member","想来的在群里说一声，按天结算",
+                false,false,now.minusSeconds(35));
+        modelSelects(List.of(0,1));
+        worker.review(new BotConversationInbox.Batch(List.of(earlier,fresh),List.of(fresh)));
+        verify(api).recallGroupMessage(bot,GROUP,"fresh");
+        verifyNoMoreInteractions(api);
+        verify(store,never()).claimAdvertFragment(earlier);
     }
     @Test void disablingWhileAiWorksPreventsRecall() {
         modelSelects(List.of(0));
@@ -334,7 +392,7 @@ class BotGroupGovernanceTests {
         review(parts);
         for (int i=0;i<4;i++) verify(api).recallGroupMessage(bot,GROUP,"m"+i);
         verifyNoMoreInteractions(api);
-        verify(store).finish(eq(APP),eq(GROUP),eq("advert"),startsWith("fragments:"),eq("recalled"),contains("4 条"));
+        verify(store).finish(eq(APP),eq(GROUP),eq("advert"),startsWith("fragments:"),eq("recalled"),contains("4 条消息涉及群推广"));
     }
     @Test void allowedGroupsUseTrustedQqHost() {
         assertThat(BotGovernanceStore.validatedGroups(List.of("12345678","12345678","https://qm.qq.com/q/example#/")))

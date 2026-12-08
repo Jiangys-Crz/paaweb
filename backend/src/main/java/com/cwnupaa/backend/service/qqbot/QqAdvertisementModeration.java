@@ -103,7 +103,7 @@ public class QqAdvertisementModeration {
     @Scheduled(fixedDelay=60000) void report() {
         fragments.expire();
         var stats=inbox.stats();
-        log.info("QQ AI moderation accepted={} reviewed={} aiRequests={} skippedNoAdSignal={} skippedProtected={} queued={} inFlight={} expired={} saturated={} errors={} cards={}",
+        log.info("QQ AI moderation accepted={} reviewed={} aiRequests={} skippedNoReviewableContent={} skippedProtected={} queued={} inFlight={} expired={} saturated={} errors={} cards={}",
                 stats.accepted(),reviewed.sum(),aiRequests.sum(),skipped.sum(),skippedProtected.sum(),stats.queued(),stats.inFlight(),stats.expired(),stats.saturated(),missed.sum(),gateway.cardMessageCounts());
     }
 
@@ -136,6 +136,8 @@ public class QqAdvertisementModeration {
             return;
         }
         GroupMessage first=parts.getFirst();
+        Instant now=Instant.now();
+        if (batch.fresh().stream().noneMatch(m -> recent(m,now))) return;
         Policy policy=activePolicy(first);
         if (policy==null) return;
         aiRequests.increment();
@@ -147,40 +149,48 @@ public class QqAdvertisementModeration {
         }
         if (decision.unavailable()) missed.add(batch.fresh().size());
         else reviewed.add(batch.fresh().size());
-        List<Integer> selected=decision.selected();
-        if (selected.isEmpty() && (decision.uncertain() || decision.unavailable())) {
-            // Only actionable evidence belongs in the moderation log.
-            boolean candidate=parts.size()==1 ? BotModerationClassifier.adCandidate(first,policy.allowedGroups())
-                    : BotModerationClassifier.fragmentCandidate(parts,policy.allowedGroups());
-            if (candidate && !protectedEvidence(parts)) {
-                String key=parts.size()==1 ? first.messageId() : combinedKey("review:",parts);
-                if (store.claimAdvert(first,key)) store.finish(first.appId(),first.groupId(),"advert",key,"manual",
-                        decision.unavailable() ? "AI 暂不可用，已保留原消息" : "AI 未能确认推广及招募意图，已保留原消息");
+        if (decision.uncertain() || decision.unavailable()) {
+            var suspect=selectedMessages(batch,decision.suspectedParts());
+            // Keep the existing manual-review fallback for identifiable invitations when the model has no usable verdict.
+            if (decision.suspectedParts().isEmpty() && (parts.size()==1 ? BotModerationClassifier.adCandidate(first,policy.allowedGroups())
+                    : BotModerationClassifier.fragmentCandidate(parts,policy.allowedGroups()))) suspect=parts;
+            if (!suspect.isEmpty() && !protectedEvidence(suspect) && policy.equals(activePolicy(first))) {
+                GroupMessage original=suspect.getFirst();
+                String key=suspect.size()==1 ? original.messageId() : combinedKey("review:",suspect);
+                if (store.claimAdvert(original,key)) store.finish(original.appId(),original.groupId(),"advert",key,"manual",
+                        decision.unavailable() ? "AI 暂不可用，已保留原消息" : "AI 未能确认群推广，已保留原消息");
             }
+            return;
         }
-        if (selected.isEmpty() || new HashSet<>(selected).size()!=selected.size()
-                || selected.stream().anyMatch(i -> i==null || i<0 || i>=parts.size())) return;
-        var evidence=selected.stream().sorted().map(parts::get).toList();
-        if (evidence.stream().noneMatch(batch.fresh()::contains) || !BotModerationClassifier.hasActionableAdEvidence(parts,evidence)
+        var evidence=selectedMessages(batch,decision.selected());
+        if (evidence.isEmpty() || !BotModerationClassifier.hasActionableAdEvidence(parts,evidence)
                 || !BotModerationClassifier.cardEvidenceAllowsRecall(evidence,policy.allowedGroups())
                 || protectedEvidence(evidence)) return;
-        String promotion=BotModerationClassifier.tutorRecruitmentEvidence(evidence) ? "家教招聘广告" : "外群推广";
         String caseId=evidence.size()==1 ? null : combinedKey("fragments:",evidence);
         if (caseId!=null && !store.claimAdvert(evidence.getFirst(),caseId)) return;
         int recalled=0;
         try {
             for (GroupMessage m:evidence) {
-                if (!recent(m,Instant.now()) || protectedEvidence(evidence) || !policy.equals(activePolicy(m))) break;
+                if (!recent(m,Instant.now())) continue;
+                if (protectedEvidence(evidence) || !policy.equals(activePolicy(m))) break;
                 if (!store.claimAdvertFragment(m)) continue;
-                var result=recall(m,policy,evidence,promotion);
+                var result=recall(m,policy,evidence);
                 store.finish(m.appId(),m.groupId(),"advert",m.messageId(),result.outcome(),result.reason());
                 if ("recalled".equals(result.outcome())) recalled++;
             }
         } finally {
             if (caseId!=null) store.finish(first.appId(),first.groupId(),"advert",caseId,
                     recalled==evidence.size() ? "recalled" : "manual",
-                    "AI 确认 "+evidence.size()+" 条消息共同构成"+promotion+"，本次确认撤回 "+recalled+" 条");
+                    "AI 确认 "+evidence.size()+" 条消息涉及群推广，本次确认撤回 "+recalled+" 条");
         }
+    }
+
+    private static List<GroupMessage> selectedMessages(BotConversationInbox.Batch batch,List<Integer> indices) {
+        var parts=batch.context();
+        if (indices.isEmpty() || new HashSet<>(indices).size()!=indices.size()
+                || indices.stream().anyMatch(i -> i==null || i<0 || i>=parts.size())) return List.of();
+        var selected=indices.stream().sorted().map(parts::get).toList();
+        return selected.stream().anyMatch(batch.fresh()::contains) ? selected : List.of();
     }
 
     private static String combinedKey(String prefix,List<GroupMessage> messages) {
@@ -195,7 +205,7 @@ public class QqAdvertisementModeration {
     }
 
     private record RecallResult(String outcome,String reason) {}
-    private RecallResult recall(GroupMessage m,Policy policy,List<GroupMessage> evidence,String promotion) {
+    private RecallResult recall(GroupMessage m,Policy policy,List<GroupMessage> evidence) {
         BotConfig current=config.get();
         if (!Objects.equals(current.getAppId(),m.appId()) || !current.isEnabled() || !recent(m,Instant.now())
                 || !policy.equals(store.getPolicy(m.appId(),m.groupId())))
@@ -203,7 +213,7 @@ public class QqAdvertisementModeration {
         if (protectedEvidence(evidence)) return new RecallResult("kept","识别到受保护的群消息，已保留");
         try {
             api.recallGroupMessage(current,m.groupId(),m.messageId());
-            return new RecallResult("recalled","AI 确认普通成员发布"+promotion+"，已撤回该条消息");
+            return new RecallResult("recalled","AI 确认该消息为群推广，已撤回");
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return new RecallResult("failed","处理已中断，请在 QQ 中核对");

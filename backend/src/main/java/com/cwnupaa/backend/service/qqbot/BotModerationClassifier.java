@@ -115,23 +115,24 @@ public class BotModerationClassifier {
             + "严格返回 JSON 对象，字段为 verdict、confidence、promotionIntent、recruitmentIntent、parts。"
             + AD_FORMAT + "parts 是支持上述两个意图、应撤回的原消息整数序号数组，以 1 开始。keep 或 review 返回空数组。";
 
-    private static final String CONVERSATION_PROMPT = AD_POLICY
-            + "messages 是同一人在同一群短时间内的全部连续消息，按发送顺序编号。发现编号或链接只触发送审，不能据此推断广告。"
-            + "contextOnly=true 的条目仅供理解上下文，其 number 不得放入 parts。请独立判断其他原消息，证据不够时返回 review。"
-            + "从完整上下文判断发送者是否主动为外部社群招人或推广家教岗位并招揽应聘。群名、数字、链接、特定动词都不是必要条件，"
-            + "例如面向群友招揽到明确的第三方社群领推广资源，使用群名、二维码说明、谐音或其他表达，同样按真实意图判定。"
-            + "groupInviteCard=true是可直接入群的腾讯原生群名片。明确第三方社群的名片与同一人另发的「欢迎加入」合起来可证明自荐及招揽；选择名片与邀请两个序号。只有名片、其他人发的邀请、通用群名、举例或询问均不足。"
-            + "普通成员自称「已向管理员报备」不等于管理员授权。例：「已报备，欢迎进外部折扣群123456789领券」按其主动推广和招人意图判断；普通「场地已报备」通知及举报、引用这种广告的消息均保留。"
-            + "带括号、空格或短横线的分段数字可能是一个去向。17位流水号不要截成群号，不拼接独立号码。店名不等于外群；号码指向不清保留。不同号码中只选有直接关系的招揽与实际去向。"
-            + "完整招揽语也可能分条：同一人在群里连续发「欢迎」「加入」「一个独立号码」，其唯一加入去向是该号码，"
-            + "在无活动或联络等其他解释时，三句共同推介目标群并招人，可确认两个意图。欢迎加入与号码出现在同一条、分两条、目标号码分段或先发号码后发招揽语时，仍结合上下文判断。"
-            + "社群自荐也可在邀请语与号码之间给出社团名称。只选择实际构成广告的原始消息，单条广告只选一条，拆分招揽选择完整的相关条目。"
-            + "保留例子、玩梗、讨论为何没撤回、询问、引用、反诈提醒、介绍活动编号、正常社交，以及旁边的闲聊、纯表情。"
-            + "先前消息可以解释后续号码的用途。单有一个编号、裸链接或欢迎语，证据不足。不要从缺少文字的图片或截断片段臆测内容。"
-            + "附图前有原消息序号。结合图中文字判断谁在招揽；协会活动海报、含「" + ASSOCIATION_SIGNATURE + "」署名的通知、他人广告的截图举例均保留。"
-            + "图片中指向 protectedGroupNumbers 所列协会群时也保留。不能确认归属的二维码、图片或未提供可读证据的附件均不足以证明推广。"
-            + "返回严格 JSON，字段 verdict、confidence、promotionIntent、recruitmentIntent、parts。"
-            + AD_FORMAT + "parts 是应撤回的原消息序号，从 1 开始。keep/review 时为空数组。";
+    private static final String CONVERSATION_PROMPT = "你帮助「" + ASSOCIATION_SIGNATURE + "」审核同一普通成员连续发送的群消息。"
+            + "判断发送者是否主动向群友发布或推介岗位（含家教岗位、全职、兼职、临时帮工）、推销商品和服务、招生揽客、推广项目，或为外部社群招揽成员。"
+            + "promotion 包括其他一切主动向群友推广业务、商品、服务、项目或活动的广告。按照原意识别，不限定行业、词语、句式、群号、链接、价格、联系方式或报名办法。直接发布岗位、优惠或服务即可能构成推广。"
+            + "例如「书展周末缺两人整理书架，按天结算」是招聘，「想省钱吗？本店开业全场五折」是推销。无入群或明确行动指令也可成立。"
+            + "招聘方用请问、有人愿意吗等问句邀请群友工作也属于招聘。找工作、询问报价、求推荐、分享经历、群内互助解题、自己的课程安排、协会事务或正常社交应 keep。"
+            + "别把举报、劝阻、咨询、讨论、引用、转述或广告截图举例当成发送者在招揽；不清楚其意图则 review。"
+            + "自称已经报备不等于管理员授权，按原意判断；普通场地已报备通知应 keep。任何协会署名、协会培训比赛或允许的群号应保留。"
+            + "外群邀请需要证明对明确的外部社群的推广和招揽。明确向群友自荐该群时无须给出群号。单独群卡、人数、链接、日期和编号不足。"
+            + "群卡加明确的入群邀请、或者同一人依次发送欢迎、加入和唯一群号可以一起构成外群引流；被截开的群号要选全，不能拼接独立号码。"
+            + "逐条判断同一批消息。发了多则独立广告时，选出各则明确推广的全部相关原消息，岗位、商品等类别混合时 category 用 promotion。"
+            + "一则广告可能占一条或拆成多条；逐条排除夹杂的无关聊天、独立表情、普通联系方式及 contextOnly=true 的条目。"
+            + "可阅读原消息所附图片，群活动海报和他人广告截图举例应保留；不可读或不明归属的图片不足以证明推广。"
+            + "只返回 JSON 对象，字段 verdict（recall/keep/review）、confidence（数值 0~1）、category（group/recruitment/promotion/none）、"
+            + "parts（按发送顺序、从 1 开始的原消息序号）、evidence（与 parts 逐一对应的字符串数组）。"
+            + "每个 evidence 必须逐字摘录该序号在 message 中的短句，足以解释该条在广告中的作用，不得改写、拼接或使用别条消息。"
+            + "若依据是实际提供的对应附图，用【附图1】或【附图2】，群名片用【群名片】。"
+            + "只有高置信度（至少 0.95）并有直接证据时才 recall。keep 时 category=none 且两数组为空；"
+            + "review 有具体疑似广告线索时标记类别和对应原文，否则 category=none 且两数组为空。" + DATA;
     private static final Pattern DESTINATION_DIGITS = Pattern.compile("(?<![0-9])[1-9][0-9]{4,11}(?![0-9])");
     private static final Pattern MEMBER_MENTION = Pattern.compile("<@!?[A-Za-z0-9_-]+>");
     private static final Pattern NUMBER_SIGNAL = Pattern.compile("[0-9]{5,}|(?:编号|群号|学号|活动号|题号|订单号|(?<![a-z0-9_])(?:活动|赛事|项目)?ID|#)\\s*[:：#]?\\s*[0-9]+",Pattern.CASE_INSENSITIVE);
@@ -145,6 +146,19 @@ public class BotModerationClassifier {
     private static final Pattern BARE_FRAGMENT = Pattern.compile(
             "(?:[0-9]+|欢迎(?:大家|各位|同学们)?(?:加入)?|加入|加群|进群|入群)[!！。:：,， ]*");
     private static final Pattern DISCUSSION_CONTEXT = Pattern.compile("举个例子|举例|仅作示例|我在玩梗|为什么.{0,12}(?:撤回|广告)");
+
+    private static final Pattern INQUIRY = Pattern.compile(
+            "^\\s*(?:求(?:推荐|内推)(?:一份|个|一下)?(?:兼职|工作|实习|岗位|暑期实习))"
+            + "|(?:^|[，,。！!\\s])我(?:最近|现在|也)?(?:想找|想做|正在找|在找|想应聘)(?:一份|个|份)?(?:周末|短期|暑期|寒假|暑假)?(?:兼职|工作|实习|岗位)(?!的(?:同学|朋友|小伙伴))"
+            + "|(?:报价|价格|薪资|工资)(?:是)?(?:多少|如何|怎么样)(?:[，,]\\s*(?:请|麻烦)?(?:发|给)我(?:一份)?明细)?[呢呀啊吗？?。\\s]*$|(?:多少钱|怎么收费|怎么报价)[呢呀啊吗？?。\\s]*$"
+            + "|(?:^|[，,。！!\\s])(?:请教|请问|想问|谁知道|有人知道|有谁知道)[^。！？!?]{0,48}(?:哪里|哪儿|哪边|怎么|如何)[^。！？!?]{0,8}(?:找|应聘)(?:兼职|工作|实习|家教)"
+            + "|^(?:有人知道|有谁知道).{0,80}(?:吗|么)[？?。\\s]*$|(?:谁(?:能|可以)帮我|求(?:个|一下)?题解)");
+    private static final Pattern COMMUNITY_HELP = Pattern.compile(
+            "公益(?:答疑|教学|助学|支教)|义务(?:答疑|教学|支教|家教)|(?:本协会|我们协会|咱们协会)(?:的)?(?:培训|比赛|训练|活动)");
+    private static final Pattern REPORT_CONTEXT = Pattern.compile(
+            "反诈(?:提醒|案例)|谨防诈骗|(?:举报|引用|转述|讨论)(?:这|该|一)?(?:条|个|则)?(?:广告|招聘|推广)|(?:刚收到|刚看到|有人发|有人转)(?:一条|一则|这个|了)?(?:广告|招聘)|这是不是(?:广告|诈骗)|这(?:个|条)?是真的吗");
+    private static final Pattern CONTACT_ONLY = Pattern.compile(
+            "(?:联系(?:人|电话|方式)?|我的(?:电话|手机|微信|QQ)|手机号|电话|个人QQ|学号|活动编号|验证码)[：:\\s]*[^。！!？?\\r\\n]{0,20}\\d[\\d ()-]{3,}[。.]?", Pattern.CASE_INSENSITIVE);
 
     private final SystemConfigService config;
     private final ObjectMapper json;
@@ -214,7 +228,12 @@ public class BotModerationClassifier {
         return selected;
     }
 
-    public record ConversationResult(List<Integer> selected,boolean uncertain,boolean unavailable) {
+    public record ConversationResult(List<Integer> selected, boolean uncertain, boolean unavailable, List<Integer> suspectedParts) {
+        public ConversationResult(List<Integer> selected, boolean uncertain, boolean unavailable) {
+            this(selected, uncertain, unavailable, List.of());
+        }
+
+
         private static final ConversationResult KEEP = new ConversationResult(List.of(),false,false);
         private static final ConversationResult REVIEW = new ConversationResult(List.of(),true,false);
         private static final ConversationResult UNAVAILABLE = new ConversationResult(List.of(),true,true);
@@ -224,15 +243,14 @@ public class BotModerationClassifier {
         return judgeConversation(parts,allowedGroups).selected();
     }
 
-    /** New messages trigger review when they supply a destination, complete an invitation, or complete a tutor offer. */
+    /** Review original prose and images alongside the existing destination and split-invitation signals. */
     static boolean needsAdReview(List<QqBotConnection.GroupMessage> context, List<QqBotConnection.GroupMessage> fresh) {
         if (context == null || fresh == null || context.isEmpty() || context.size() > 6 || fresh.isEmpty()
                 || !context.containsAll(fresh)) return false;
         var first = context.getFirst();
         if (first == null || first.sentAt() == null || first.appId() == null || first.groupId() == null || first.userId() == null) return false;
         boolean newDestination = false, oldDestination = false, newInvitation = false;
-        boolean newTutorAd = false;
-        QqBotConnection.GroupMessage preceding = null;
+        boolean newContent = false;
         int previousDigits = 0;
         var previous = first.sentAt();
         for (var message : context) {
@@ -248,21 +266,32 @@ public class BotModerationClassifier {
             previousDigits = !text.isEmpty() && leading==text.length() ? joinedDigits : BotAdFragments.trailingDigits(text);
             boolean destination = joinedDigits >= 5 || NUMBER_SIGNAL.matcher(text).find() || LINK_SIGNAL.matcher(text).find()
                     || message.groupInvite() || isGroupInviteUrl(message.inviteUrl());
-            if (fresh.contains(message) && (tutorRecruitmentEvidence(List.of(message))
-                    || preceding != null && tutorRecruitmentEvidence(List.of(preceding, message)))) newTutorAd = true;
-            preceding = message;
             if (fresh.contains(message)) {
+                newContent |= !independentlyProtected(message) && (hasMessageText(visible) || !message.imageUrls().isEmpty());
                 newDestination |= destination;
                 newInvitation |= INVITATION_FOLLOWUP.matcher(text).find();
             } else {
                 oldDestination |= destination;
             }
         }
-        return newTutorAd || newDestination || oldDestination && newInvitation;
+        return newContent || newDestination || oldDestination && newInvitation;
     }
 
-    /** The selected originals must contain either a tutor offer and response method or an intact group destination. */
-    static boolean hasActionableAdEvidence(List<QqBotConnection.GroupMessage> context,List<QqBotConnection.GroupMessage> picked) {
+    private static boolean hasMessageText(String content) {
+        String text = MEMBER_MENTION.matcher(content).replaceAll(" ");
+        text = EMAIL_ADDRESS.matcher(text).replaceAll(" ");
+        text = LINK_SIGNAL.matcher(text).replaceAll(" ");
+        return text.codePoints().anyMatch(Character::isLetter);
+    }
+
+    static boolean hasActionableAdEvidence(List<QqBotConnection.GroupMessage> context, List<QqBotConnection.GroupMessage> picked) {
+        return !picked.isEmpty() && context.containsAll(picked) && (hasDestination(context, picked)
+                || picked.stream().allMatch(m -> !m.groupInvite() && (!m.imageUrls().isEmpty() || hasMessageText(m.content())
+                        && !BARE_FRAGMENT.matcher(m.content().strip()).matches())));
+    }
+
+    /** Legacy decisions require a verified destination or a locally complete tutor solicitation. */
+    private static boolean hasDestination(List<QqBotConnection.GroupMessage> context, List<QqBotConnection.GroupMessage> picked) {
         if (tutorRecruitmentEvidence(picked)) return Collections.indexOfSubList(context, picked) >= 0;
         if (picked.stream().anyMatch(m -> BotGroupDestinations.unusableNumberOnly(m.content()))) return false;
         var separateNumbers=new HashSet<String>();
@@ -337,21 +366,52 @@ public class BotModerationClassifier {
                 allowedGroups.stream().filter(value -> DESTINATION_DIGITS.matcher(value).matches()).toList());
         var result=imageContent.isEmpty() ? request(CONVERSATION_PROMPT,input,1536)
                 : requestWithImages(CONVERSATION_PROMPT,input,imageContent,1536);
-        var selected=selectedParts(result,parts.size(),1);
         if (result==null) return ConversationResult.UNAVAILABLE;
         if (incomplete) return ConversationResult.REVIEW;
+        boolean semantic = result.has("category") || result.has("evidence");
+        if (semantic && (!result.isObject() || result.size()!=5 || !result.path("category").isTextual()
+                || !result.path("evidence").isArray() || !result.path("parts").isArray() || !result.path("confidence").isNumber()))
+            return ConversationResult.REVIEW;
+        var selected = semantic ? partIndices(result.path("parts"), parts.size(), 1) : selectedParts(result, parts.size(), 1);
+        if (semantic && selected.isEmpty()) {
+            return "keep".equals(result.path("verdict").textValue()) && "none".equals(result.path("category").textValue())
+                    && result.path("parts").isEmpty() && result.path("evidence").isEmpty() ? ConversationResult.KEEP : ConversationResult.REVIEW;
+        }
         if (selected.isEmpty()) {
             if (adDecision(result,5)==AdDecision.KEEP && result.path("parts").isArray() && result.path("parts").isEmpty())
                 return ConversationResult.KEEP;
             return ConversationResult.REVIEW;
         }
         var picked=selected.stream().map(parts::get).toList();
-        if (!hasActionableAdEvidence(parts,picked)) return ConversationResult.KEEP;
+        if (!hasActionableAdEvidence(parts,picked) || !semantic && !hasDestination(parts,picked)) return ConversationResult.KEEP;
         if (!cardEvidenceAllowsRecall(picked,allowedGroups)) return ConversationResult.REVIEW;
         if (parts.stream().anyMatch(p -> p.forwarded() || !"member".equals(p.role()) || protectedText(p.content()))) return ConversationResult.KEEP;
         var combined=BotAdFragments.joined(parts);
         if (associationNotice(combined.content()) || containsAllowedDestination(combined,allowedGroups)
                 || parts.stream().anyMatch(p -> containsAllowedDestination(p,allowedGroups))) return ConversationResult.KEEP;
+
+        for (int i=1;i<parts.size();i++)
+            if (selected.contains(i-1)!=selected.contains(i) && BotAdFragments.joinDigits(parts.get(i-1),parts.get(i))) return ConversationResult.KEEP;
+        var full=BotAdFragments.invitation(parts);
+        if (full!=BotAdFragments.Invitation.NONE && picked.size()!=parts.size()) return ConversationResult.KEEP;
+        if (semantic) {
+            String category = result.path("category").textValue();
+            String verdict = result.path("verdict").asText("");
+            double confidence = result.path("confidence").doubleValue();
+            if (!Set.of("group", "recruitment", "promotion").contains(category) || !Set.of("recall", "review").contains(verdict)
+                    || !Double.isFinite(confidence) || confidence < 0 || confidence > 1
+                    || !groundedEvidence(result, selected, evidence)) return ConversationResult.REVIEW;
+            if (parts.stream().anyMatch(m -> DISCUSSION_CONTEXT.matcher(m.content()).find() || REPORT_CONTEXT.matcher(m.content()).find())
+                    || picked.stream().anyMatch(m -> INQUIRY.matcher(m.content()).find() || COMMUNITY_HELP.matcher(m.content()).find() || CONTACT_ONLY.matcher(m.content().strip()).matches()))
+                return ConversationResult.KEEP;
+            boolean group = category.equals("group");
+            if (!group && (full!=BotAdFragments.Invitation.NONE || picked.stream().anyMatch(m -> m.groupInvite()
+                    || m.imageUrls().isEmpty() && (!hasMessageText(m.content()) || BARE_FRAGMENT.matcher(m.content().strip()).matches()))))
+                return ConversationResult.KEEP;
+            if (group && !groupEvidenceAllowsRecall(parts, picked)) return ConversationResult.KEEP;
+            return verdict.equals("recall") && confidence >= 0.95 ? new ConversationResult(selected, false, false)
+                    : new ConversationResult(List.of(), true, false, selected);
+        }
 
         if (parts.stream().anyMatch(m -> TUTOR_OFFER.matcher(m.content()).find())
                 && picked.stream().anyMatch(m -> TUTOR_OFFER.matcher(m.content()).find() || TUTOR_RESPONSE.matcher(m.content()).find())) {
@@ -360,23 +420,48 @@ public class BotModerationClassifier {
                             || DISCUSSION_CONTEXT.matcher(m.content()).find())) return ConversationResult.KEEP;
             return new ConversationResult(selected, false, false);
         }
+        return groupEvidenceAllowsRecall(parts, picked) ? new ConversationResult(selected, false, false) : ConversationResult.KEEP;
+    }
+
+    private static boolean groundedEvidence(JsonNode result, List<Integer> selected, List<Map<String,Object>> messages) {
+        var quotes = result.path("evidence");
+        if (quotes.size() != selected.size()) return false;
+        for (int i = 0; i < selected.size(); i++) {
+            int index = selected.get(i);
+            if (result.path("parts").get(i).intValue() != index + 1 || !quotes.get(i).isTextual()) return false;
+            String quote = quotes.get(i).textValue();
+            Map<String,Object> message = messages.get(index);
+            if (Boolean.TRUE.equals(message.get("contextOnly")) || quote.isBlank()) return false;
+            if (quote.equals("【群名片】")) {
+                if (!Boolean.TRUE.equals(message.get("groupInviteCard"))) return false;
+                continue;
+            }
+            if (quote.equals("【附图1】") || quote.equals("【附图2】")) {
+                int required = quote.equals("【附图1】") ? 1 : 2;
+                if ((int) message.getOrDefault("attachedImages", 0) < required) return false;
+                continue;
+            }
+            String source = (String) message.get("message");
+            if (!source.contains(quote) || quote.codePoints().noneMatch(Character::isLetterOrDigit)
+                    || quote.equals("【链接】") || quote.equals("【群成员】")) return false;
+        }
+        return true;
+    }
+
+    private static boolean groupEvidenceAllowsRecall(List<QqBotConnection.GroupMessage> parts, List<QqBotConnection.GroupMessage> picked) {
         String proposed=BotAdFragments.joined(picked).content();
         if (BotAdFragments.personalDestination(proposed)
-                || BotAdFragments.numberContext(proposed) && DESTINATION_DIGITS.matcher(proposed).find()) return ConversationResult.KEEP;
-        var full=BotAdFragments.invitation(parts);
+                || BotAdFragments.numberContext(proposed) && DESTINATION_DIGITS.matcher(proposed).find()) return false;
         var selection=BotAdFragments.invitation(picked);
-        if (full!=BotAdFragments.Invitation.NONE && picked.size()!=parts.size()) return ConversationResult.KEEP;
         if (selection==BotAdFragments.Invitation.DIRECT && parts.stream()
-                .anyMatch(p -> BotAdFragments.numberContext(p.content()) || DISCUSSION_CONTEXT.matcher(p.content()).find())) return ConversationResult.KEEP;
+                .anyMatch(p -> BotAdFragments.numberContext(p.content()) || DISCUSSION_CONTEXT.matcher(p.content()).find())) return false;
         if (selection==BotAdFragments.Invitation.NONE && picked.stream().allMatch(p -> {
             String text=Normalizer.normalize(p.content(),Normalizer.Form.NFKC).strip();
             return p.imageUrls().isEmpty() && (BARE_FRAGMENT.matcher(text).matches() || BotGroupDestinations.isOnlyNumber(text) || LINK_SIGNAL.matcher(text).matches() || p.groupInvite());
-        })) return ConversationResult.KEEP;
+        })) return false;
         if (picked.stream().anyMatch(p -> p.content().codePoints().noneMatch(Character::isLetterOrDigit)
-                && !p.groupInvite() && p.imageUrls().isEmpty())) return ConversationResult.KEEP;
-        for (int i=1;i<parts.size();i++)
-            if (selected.contains(i-1)!=selected.contains(i) && BotAdFragments.joinDigits(parts.get(i-1),parts.get(i))) return ConversationResult.KEEP;
-        return new ConversationResult(selected,false,false);
+                && !p.groupInvite() && p.imageUrls().isEmpty())) return false;
+        return true;
     }
 
     /** A native card provides a destination, never proof that its sender recruited the group. */
@@ -442,7 +527,10 @@ public class BotModerationClassifier {
 
     private static List<Integer> selectedParts(JsonNode result, int count, int minimum) {
         if (adDecision(result, 5) != AdDecision.RECALL) return List.of();
-        JsonNode parts = result.path("parts");
+        return partIndices(result.path("parts"), count, minimum);
+    }
+
+    private static List<Integer> partIndices(JsonNode parts, int count, int minimum) {
         if (!parts.isArray() || parts.size() < minimum || parts.size() > count) return List.of();
         var selected = new java.util.TreeSet<Integer>();
         for (var part : parts) {
