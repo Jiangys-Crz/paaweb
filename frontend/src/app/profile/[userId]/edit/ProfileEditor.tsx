@@ -113,11 +113,8 @@ const judgePlatforms = [
     field: 'luoguId', label: '洛谷', href: 'https://www.luogu.com.cn/',
     hint: '请准确填写洛谷用户名（可以包含中文），或填写个人空间网址中 /user/ 后的数字 UID。绑定后会保存该账号的数字 UID。', example: '算法同学 或 123456',
   },
-  {
-    field: 'cwnuojId', label: '学校 OJ', href: schoolOjBaseUrl(),
-    hint: '登录学校 OJ，打开个人主页，填写网址中 /user/ 后的数字 UID。', example: '123',
-  },
 ] as const;
+const schoolOjUrl = schoolOjBaseUrl();
 const judgeFields = judgePlatforms.map(platform => platform.field);
 const verificationFields = ['bindingVerifyCode', 'accountVerifyCode', 'passwordVerifyCode', 'oldVerifyCode', 'oldPassword', 'newEmailVerifyCode'];
 
@@ -219,7 +216,7 @@ const ProfileEditor = ({ focusIdPhoto, returnTo, userData }: ProfileEditorProps)
   const isIdentityLocked = isVerified || isUnderReview || userData.accountStatus === 'banned';
   const canSubmitAuth = !isIdentityLocked && ['restricted', 'register', 'pending'].includes(userData.accountStatus || '');
   const isCollegeStudent = ['undergraduate', 'postgraduate'].includes(eduBg);
-  const isAllBound = judgeFields.every(field => Boolean(userData[field]));
+  const allManualAccountsBound = judgeFields.every(field => Boolean(userData[field]));
 
   const handleUniChange = async (value: number) => {
     setSchools([]);
@@ -435,7 +432,7 @@ const ProfileEditor = ({ focusIdPhoto, returnTo, userData }: ProfileEditorProps)
   };
 
   const handleSubmit = async () => {
-    if ((activeTab === 'security' && securityMode === 'passkey') || submitting.current || busy || (activeTab === 'binding' && isAllBound)) return;
+    if ((activeTab === 'security' && securityMode === 'passkey') || submitting.current || busy || (activeTab === 'binding' && allManualAccountsBound)) return;
     submitting.current = true;
     setLoading(true);
     try {
@@ -676,7 +673,7 @@ const ProfileEditor = ({ focusIdPhoto, returnTo, userData }: ProfileEditorProps)
               label: <span><GlobalOutlined /> 账号绑定</span>,
               children: (
                 <div className="edit-narrow-panel">
-                  {isAllBound ? <Alert type="success" showIcon message="所有账号已完成绑定，信息仅供展示，不可修改。" /> : <Alert type="warning" showIcon message="只需填写本人的用户名或数字 UID。绑定后无法自行修改，请先核对。" />}
+                  {allManualAccountsBound ? <Alert type="success" showIcon message="需手动填写的平台账号已全部绑定。" /> : <Alert type="warning" showIcon message="只需填写本人的用户名或数字 UID。绑定后无法自行修改，请先核对。" />}
                   {judgePlatforms.map(({ field, label, href, hint, example }) => (
                     <Form.Item
                       key={field}
@@ -694,13 +691,29 @@ const ProfileEditor = ({ focusIdPhoto, returnTo, userData }: ProfileEditorProps)
                         placeholder={`例如 ${example}`}
                         autoCapitalize="none"
                         spellCheck={false}
-                        inputMode={field === 'newcoderId' || field === 'cwnuojId' ? 'numeric' : 'text'}
+                        inputMode={field === 'newcoderId' ? 'numeric' : 'text'}
                         disabled={Boolean(userData[field])}
                         prefix={<GlobalOutlined />}
                       />
                     </Form.Item>
                   ))}
-                  {!isAllBound && <Form.Item label="邮箱验证码" name="bindingVerifyCode" rules={[{ required: true }]}>{renderCodeInput(`验证码将发送至 ${userData.email || ''}`, 'current')}</Form.Item>}
+                  <Form.Item
+                    label="协会 OJ"
+                    extra={<>
+                      系统每小时按官网邮箱匹配一次。{' '}
+                      {schoolOjUrl && <a href={`${schoolOjUrl}/login`} target="_blank" rel="noopener noreferrer">登录协会 OJ ↗</a>}
+                    </>}
+                  >
+                    <Input
+                      aria-label="协会 OJ UID"
+                      className="bits-input"
+                      readOnly
+                      value={userData.cwnuojId || ''}
+                      placeholder="登录协会 OJ 后自动绑定"
+                      prefix={<GlobalOutlined />}
+                    />
+                  </Form.Item>
+                  {!allManualAccountsBound && <Form.Item label="邮箱验证码" name="bindingVerifyCode" rules={[{ required: true }]}>{renderCodeInput(`验证码将发送至 ${userData.email || ''}`, 'current')}</Form.Item>}
                 </div>
               )
             },
@@ -750,7 +763,7 @@ const ProfileEditor = ({ focusIdPhoto, returnTo, userData }: ProfileEditorProps)
         />
           <div className="profile-editor-actions">
             <Button className="bits-ghost-button" disabled={busy} onClick={() => router.replace(returnTo)}>取消</Button>
-            {!(activeTab === 'binding' && isAllBound) && !(activeTab === 'security' && securityMode === 'passkey') && (
+            {!(activeTab === 'binding' && allManualAccountsBound) && !(activeTab === 'security' && securityMode === 'passkey') && (
               <Button type="primary" className="bits-primary-button" htmlType="submit" loading={loading} disabled={busy && !loading}>保存</Button>
             )}
           </div>

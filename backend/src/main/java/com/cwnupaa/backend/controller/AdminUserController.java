@@ -705,7 +705,6 @@ public class AdminUserController {
             account.setLuoguId(luoguAccounts.resolve(dto.getLuoguId()));
         }
         account.setNewcoderId(dto.getNewcoderId());
-        account.setCwnuojId(dto.getCwnuojId());
 
         if (isNew) {
             ojUserAccountMapper.insert(account);

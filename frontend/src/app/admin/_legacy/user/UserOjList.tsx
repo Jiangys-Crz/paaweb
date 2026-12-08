@@ -71,8 +71,7 @@ const UserOjList: React.FC = () => {
       codeforcesId: record.codeforcesId,
       atcoderId: record.atcoderId,
       luoguId: record.luoguId,
-      newcoderId: record.newcoderId,
-      cwnuojId: record.cwnuojId
+      newcoderId: record.newcoderId
     });
     setIsModalOpen(true);
   };
@@ -133,7 +132,7 @@ const UserOjList: React.FC = () => {
       render: (text: string) => text || <span style={{color: '#ccc'}}>-</span> 
     },
     { 
-      title: '学校OJ', 
+      title: '协会 OJ',
       dataIndex: 'cwnuojId', 
       render: (text: string) => text || <span style={{color: '#ccc'}}>-</span> 
     },
@@ -218,8 +217,8 @@ const UserOjList: React.FC = () => {
             <Form.Item name="newcoderId" label="牛客 账号 (竞赛首页学号)">
                 <Input placeholder="输入牛客 ID" />
             </Form.Item>
-            <Form.Item name="cwnuojId" label="学校OJ 账号 (账号ID)">
-                <Input placeholder="输入学校OJ账号" />
+            <Form.Item label="协会 OJ UID" extra="系统每小时按官网邮箱自动匹配。">
+                <Input aria-label="协会 OJ UID" readOnly value={editingUser?.cwnuojId || ''} placeholder="登录协会 OJ 后自动绑定" />
             </Form.Item>
             <div style={{color: '#999', fontSize: 12, marginTop: 10}}>
                 注：修改后可能需要等待下一次爬虫运行才能更新最新的刷题数据。

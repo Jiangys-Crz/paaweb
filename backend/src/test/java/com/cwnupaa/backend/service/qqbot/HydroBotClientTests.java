@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +18,7 @@ import static org.mockito.Mockito.*;
 
 class HydroBotClientTests {
     private HttpServer server;
+    private final AtomicReference<String> method = new AtomicReference<>(), body = new AtomicReference<>();
     private final BotConfigService configs = mock(BotConfigService.class);
 
     @AfterEach void stop() { if (server != null) server.stop(0); }
@@ -105,9 +107,37 @@ class HydroBotClientTests {
         });
     }
 
+    @Test void bindingQueryUsesAuthenticatedPostAndRequiresExplicitUidForEveryEmail() throws Exception {
+        AtomicReference<String> query = new AtomicReference<>(), key = new AtomicReference<>();
+        var client = server(200, """
+                {"bindings":[{"email":"a+test@example.com","uid":123},{"email":"b@example.com","uid":null}]}
+                """, query, key);
+        var emails = List.of("a+test@example.com","b@example.com");
+        var result = client.schoolOjBindings(emails);
+        assertThat(query.get()).isNull();
+        assertThat(key.get()).isEqualTo("private-api-key");
+        assertThat(body.get()).isEqualTo("{\"emails\":[\"a+test@example.com\",\"b@example.com\"]}");
+        assertThat(method.get()).isEqualTo("POST");
+        assertThat(result).containsEntry(emails.get(0),"123").containsEntry(emails.get(1),null);
+    }
+
+    @Test void malformedOrPartialBindingResponsesAreNeverTreatedAsMissingAccounts() throws Exception {
+        var emails = List.of("a@example.com");
+        for (String row : List.of("", "{\"email\":\"other@example.com\",\"uid\":null}",
+                "{\"email\":\"a@example.com\"}", "{\"email\":\"a@example.com\",\"uid\":-1}",
+                "{\"email\":\"a@example.com\",\"uid\":\"100\"}")) {
+            var client = server(200, "{\"bindings\":["+row+"]}", new AtomicReference<>(), new AtomicReference<>());
+            assertThatThrownBy(() -> client.schoolOjBindings(emails)).isInstanceOf(HydroBotClient.HydroUnavailableException.class);
+            server.stop(0);
+            server = null;
+        }
+    }
+
     private HydroBotClient server(int status, String body, AtomicReference<String> query, AtomicReference<String> key) throws Exception {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/rating-system/bot/", exchange -> {
+            method.set(exchange.getRequestMethod());
+            this.body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             query.set(exchange.getRequestURI().getRawQuery()); key.set(exchange.getRequestHeaders().getFirst("X-API-Key"));
             byte[] response = body.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");

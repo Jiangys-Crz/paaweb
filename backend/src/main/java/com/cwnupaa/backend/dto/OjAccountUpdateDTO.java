@@ -6,7 +6,6 @@ public class OjAccountUpdateDTO {
     private String atcoderId;
     private String luoguId;
     private String newcoderId;
-    private String cwnuojId;
 
     public Long getUserId() {
         return userId;
@@ -46,13 +45,5 @@ public class OjAccountUpdateDTO {
 
     public void setNewcoderId(String newcoderId) {
         this.newcoderId = newcoderId;
-    }
-
-    public String getCwnuojId() {
-        return cwnuojId;
-    }
-
-    public void setCwnuojId(String cwnuojId) {
-        this.cwnuojId = cwnuojId;
     }
 }

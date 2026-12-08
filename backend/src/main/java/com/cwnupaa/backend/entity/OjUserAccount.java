@@ -1,5 +1,7 @@
 package com.cwnupaa.backend.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
@@ -12,6 +14,8 @@ public class OjUserAccount {
     private String luoguClientId;
     private String codeforcesId;
     private String atcoderId;
+    // Only the email reconciliation service writes this column.
+    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private String cwnuojId;
 
     public Long getUserId() {

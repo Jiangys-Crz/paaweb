@@ -1115,7 +1115,6 @@ public class UserController {
                 || userDto.getLuoguId() != null
                 || userDto.getCodeforcesId() != null
                 || userDto.getAtcoderId() != null
-                || userDto.getCwnuojId() != null
                 || StringUtils.hasText(userDto.getLuoguClientId());
 
         if (isBindingUpdate) {
@@ -1146,12 +1145,6 @@ public class UserController {
                 if (StringUtils.hasText(oj.getAtcoderId()) && !oj.getAtcoderId().equals(userDto.getAtcoderId()))
                     return Result.error("AtCoder账号已绑定，不可修改");
                 oj.setAtcoderId(userDto.getAtcoderId());
-            }
-
-            if (userDto.getCwnuojId() != null) {
-                if (StringUtils.hasText(oj.getCwnuojId()) && !oj.getCwnuojId().equals(userDto.getCwnuojId()))
-                    return Result.error("校内OJ账号已绑定，不可修改");
-                oj.setCwnuojId(userDto.getCwnuojId());
             }
 
             if (StringUtils.hasText(userDto.getLuoguClientId())) {

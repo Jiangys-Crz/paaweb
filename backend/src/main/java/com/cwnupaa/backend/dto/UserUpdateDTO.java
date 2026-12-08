@@ -22,7 +22,6 @@ public class UserUpdateDTO extends Users {
     private String luoguId;
     private String codeforcesId;
     private String atcoderId;
-    private String cwnuojId;
     private String luoguClientId;
 
     @Override
@@ -117,14 +116,6 @@ public class UserUpdateDTO extends Users {
 
     public void setAtcoderId(String atcoderId) {
         this.atcoderId = atcoderId;
-    }
-
-    public String getCwnuojId() {
-        return cwnuojId;
-    }
-
-    public void setCwnuojId(String cwnuojId) {
-        this.cwnuojId = cwnuojId;
     }
 
     public String getLuoguClientId() {

@@ -1,6 +1,6 @@
 {
   "name": "rating-system",
-  "version": "1.6.26",
+  "version": "1.6.26+bindings.1",
   "description": "CF-like Rating v1.4 for HydroOJ",
   "main": "index.ts",
   "private": true,

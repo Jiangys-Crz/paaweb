@@ -12,12 +12,15 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
-/** The bot has exactly two read-only Hydro capabilities; user input never selects a URL or method. */
+/** Authenticated read-only Hydro queries to fixed application endpoints. */
 @Service
 public class HydroBotClient {
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
@@ -63,7 +66,7 @@ public class HydroBotClient {
     }
 
     private List<HydroContest> fetchContests() {
-        JsonNode root = get("/rating-system/bot/contests", null);
+        JsonNode root = request("/rating-system/bot/contests", null, null);
         List<HydroContest> result = new ArrayList<>();
         if (!root.path("contests").isArray()) throw new HydroUnavailableException("协会 OJ 赛历暂时不可用，请稍后重试。");
         java.util.Set<String> ids = new java.util.HashSet<>();
@@ -82,7 +85,7 @@ public class HydroBotClient {
 
     public HydroProfile profile(String email) {
         if (email == null || email.isBlank() || email.length() > 254) throw new HydroUnavailableException("官网账号尚未绑定邮箱。");
-        JsonNode root = get("/rating-system/bot/profile", email.strip().toLowerCase(Locale.ROOT));
+        JsonNode root = request("/rating-system/bot/profile", email.strip().toLowerCase(Locale.ROOT), null);
         if (!root.path("rating").isNumber()) throw new HydroUnavailableException("协会 OJ 返回的资料不完整，请稍后重试。");
         List<Difficulty> difficulty = new ArrayList<>();
         for (JsonNode item : root.path("difficulty")) {
@@ -95,7 +98,28 @@ public class HydroBotClient {
                 text(root, "color", "#64748b"), Math.max(0, root.path("solvedCount").asInt()), difficulty);
     }
 
-    private JsonNode get(String path, String email) {
+    public Map<String, String> schoolOjBindings(List<String> emails) {
+        JsonNode rows = request("/rating-system/bot/bindings", null, Map.of("emails", emails)).path("bindings");
+        var pending = new HashSet<>(emails);
+        Map<String, String> matches = new HashMap<>();
+        var uids = new HashSet<Long>();
+        if (!rows.isArray() || rows.size() != pending.size()) throw invalidBindings();
+        for (JsonNode row : rows) {
+            String email = row.path("email").asText("");
+            JsonNode uid = row.get("uid");
+            if (!pending.remove(email) || uid == null) throw invalidBindings();
+            if (!uid.isNull() && (!uid.isIntegralNumber() || !uid.canConvertToLong()
+                    || uid.longValue() <= 0 || !uids.add(uid.longValue()))) throw invalidBindings();
+            matches.put(email, uid.isNull() ? null : uid.asText());
+        }
+        return matches;
+    }
+
+    private static HydroUnavailableException invalidBindings() {
+        return new HydroUnavailableException("协会 OJ 返回的账号匹配结果不完整，请稍后重试。");
+    }
+
+    private JsonNode request(String path, String email, Object body) {
         BotConfig config = configService.get();
         String key = config.getHydroApiKey();
         if (key == null || key.isBlank()) throw new HydroUnavailableException("协会 OJ 查询尚未配置，请联系管理员。");
@@ -107,8 +131,11 @@ public class HydroBotClient {
             }
             String endpoint = base.toString().replaceAll("/+$", "") + path;
             if (email != null) endpoint += "?email=" + java.net.URLEncoder.encode(email, StandardCharsets.UTF_8);
-            HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint)).timeout(requestTimeout)
-                    .header("Accept", "application/json").header("X-API-Key", key).GET().build();
+            var builder = HttpRequest.newBuilder(URI.create(endpoint)).timeout(requestTimeout)
+                    .header("Accept", "application/json").header("X-API-Key", key);
+            if (body != null) builder.header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body)));
+            HttpRequest request = builder.build();
             CompletableFuture<HttpResponse<byte[]>> pending = http.sendAsync(request, SafeHttpBody.limited(MAX_RESPONSE));
             HttpResponse<byte[]> response;
             try {
