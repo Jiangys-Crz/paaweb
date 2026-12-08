@@ -22,7 +22,6 @@ import {
   ExclamationCircleFilled,
   GlobalOutlined,
   QqOutlined,
-  ReloadOutlined,
   TeamOutlined,
   TrophyOutlined,
   UserOutlined
@@ -128,7 +127,6 @@ const ProfilePageClient = ({ userId }: ProfilePageClientProps) => {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [history, setHistory] = useState<RatingHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [refreshingSchoolOj, setRefreshingSchoolOj] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
   // Only the authenticated owner's response contains accountStatus.
@@ -162,26 +160,6 @@ const ProfilePageClient = ({ userId }: ProfilePageClientProps) => {
     void fetchProfile();
     return () => controller.abort();
   }, [userId, refreshKey]);
-
-  const refreshSchoolOj = async () => {
-    if (!isOwnProfile || refreshingSchoolOj) return;
-    setRefreshingSchoolOj(true);
-    try {
-      const { data } = await axios.post<{ code: number; msg?: string; data?: { uid: string | null } }>('/api/user/school-oj-binding/refresh');
-      if (data.code !== 200 || !data.data) {
-        message.error(data.msg || '协会 OJ 绑定刷新失败');
-        return;
-      }
-      const { uid } = data.data;
-      setUser(current => current && String(current.userId) === userId ? { ...current, cwnuojId: uid ?? undefined } : current);
-      if (uid) message.success(`协会 OJ 绑定已刷新，UID 为 ${uid}`);
-      else message.info('未匹配到相同邮箱的账号，请先登录协会 OJ。');
-    } catch {
-      message.error('暂时无法刷新协会 OJ 绑定，请稍后重试');
-    } finally {
-      setRefreshingSchoolOj(false);
-    }
-  };
 
   const handleBgUpload: UploadProps['beforeUpload'] = file => {
     const upload = async () => {
@@ -289,9 +267,6 @@ const ProfilePageClient = ({ userId }: ProfilePageClientProps) => {
                               )) : <Text type="secondary">暂未绑定平台</Text>}
                             </div>
                           </div>
-                          <Button type="link" size="small" icon={<ReloadOutlined />} loading={refreshingSchoolOj} onClick={refreshSchoolOj}>
-                            刷新协会 OJ 绑定
-                          </Button>
                         </div>
                       </>
                     )}

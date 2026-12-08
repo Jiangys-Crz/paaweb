@@ -29,6 +29,7 @@ import {
   InfoCircleOutlined,
   LockOutlined,
   MailOutlined,
+  ReloadOutlined,
   SafetyCertificateOutlined,
   UploadOutlined,
   UserOutlined
@@ -126,6 +127,8 @@ const ProfileEditor = ({ focusIdPhoto, returnTo, userData }: ProfileEditorProps)
   const [loading, setLoading] = useState(false);
   const submitting = useRef(false);
   const [activeTab, setActiveTab] = useState('profile');
+  const [schoolOjUid, setSchoolOjUid] = useState(userData.cwnuojId ?? '');
+  const [refreshingSchoolOj, setRefreshingSchoolOj] = useState(false);
   const [securityMode, setSecurityMode] = useState<SecurityMode>('password');
   const [emailIdentityMethod, setEmailIdentityMethod] = useState<EmailIdentityMethod>('password');
   const source = Form.useWatch('avatarSource', form) ?? userData.avatarSource ?? 'upload';
@@ -217,6 +220,26 @@ const ProfileEditor = ({ focusIdPhoto, returnTo, userData }: ProfileEditorProps)
   const canSubmitAuth = !isIdentityLocked && ['restricted', 'register', 'pending'].includes(userData.accountStatus || '');
   const isCollegeStudent = ['undergraduate', 'postgraduate'].includes(eduBg);
   const allManualAccountsBound = judgeFields.every(field => Boolean(userData[field]));
+
+  const refreshSchoolOj = async () => {
+    if (refreshingSchoolOj) return;
+    setRefreshingSchoolOj(true);
+    try {
+      const { data } = await axios.post<{ code: number; msg?: string; data?: { uid: string | null } }>('/api/user/school-oj-binding/refresh');
+      if (data.code !== 200 || !data.data) {
+        message.error(data.msg || '协会 OJ 绑定刷新失败');
+        return;
+      }
+      const { uid } = data.data;
+      setSchoolOjUid(uid ?? '');
+      if (uid) message.success(`协会 OJ 绑定已刷新，UID 为 ${uid}`);
+      else message.info('未匹配到相同邮箱的账号，请先登录协会 OJ。');
+    } catch {
+      message.error('暂时无法刷新协会 OJ 绑定，请稍后重试');
+    } finally {
+      setRefreshingSchoolOj(false);
+    }
+  };
 
   const handleUniChange = async (value: number) => {
     setSchools([]);
@@ -702,13 +725,17 @@ const ProfileEditor = ({ focusIdPhoto, returnTo, userData }: ProfileEditorProps)
                     extra={<>
                       系统每小时按官网邮箱匹配一次。{' '}
                       {schoolOjUrl && <a href={`${schoolOjUrl}/login`} target="_blank" rel="noopener noreferrer">登录协会 OJ ↗</a>}
+                      <Button type="link" size="small" htmlType="button" icon={<ReloadOutlined />}
+                        loading={refreshingSchoolOj} onClick={refreshSchoolOj}>
+                        刷新协会 OJ 绑定
+                      </Button>
                     </>}
                   >
                     <Input
                       aria-label="协会 OJ UID"
                       className="bits-input"
                       disabled
-                      value={userData.cwnuojId || ''}
+                      value={schoolOjUid}
                       placeholder="登录协会 OJ 后自动绑定"
                       prefix={<GlobalOutlined />}
                     />
