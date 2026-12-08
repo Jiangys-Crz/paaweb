@@ -16,6 +16,7 @@ import java.net.http.HttpResponse;
 import java.text.Normalizer;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.List;
@@ -65,6 +66,21 @@ public class BotModerationClassifier {
     private static final String JOIN_PROMPT = "你帮助群管理员按照其明确设置的入群规则审核申请。policy 来自管理员，application 是申请者的自述。"
             + "满足明确要求时可输出 approve。与明确的拒绝条件冲突时才输出 reject。请勿猜测申请者身份或把自述当作官方认证；需要独立核验时输出 review。"
             + FORMAT;
+    private static final Pattern TUTOR_OFFER = Pattern.compile(
+            "家教(?:老师)?(?:岗位)?(?:招聘|招募|招人)|(?:招聘|招募|诚聘|急聘|聘请|招|寻找|找)\\s*(?:一[名位个])?(?:上门|住家|兼职|全职|小学|初中|高中|英语|数学|语文|物理|化学|一对一|辅导){0,6}家教");
+    private static final Pattern TUTOR_RESPONSE = Pattern.compile(
+            "(?:请|可|欢迎|有意(?:者)?|应聘(?:者)?)(?:请)?(?:直接)?(?:私聊|私信|联系我)|(?:私聊|私信)(?:我|报名|应聘)"
+            + "|(?:先|安排|预约|可先|请先|面谈后)\\s*(?:试课|试讲)|(?:扫码|点击链接|私聊|私信|电话|邮件|微信)报名"
+            + "|(?:联系(?:人|电话|方式)?|咨询电话|手机号|电话|手机|微信|应聘邮箱|报名邮箱|报名链接|应聘链接)"
+            + "[^\\r\\n。！？!?]{0,16}(?:\\p{Nd}{5,}|[a-z][a-z0-9_-]{4,}|https?://)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TUTOR_DISCUSSION = Pattern.compile(
+            "举报|反诈|诈骗|谨防|别信|不要信|不要转发|(?:引用|转述|举例|示例|讨论|靠谱吗|是真的假的|是真是假|是真的吗)"
+            + "|(?:怎么|如何|去哪(?:里)?|在哪(?:里)?).{0,8}(?:找|应聘|招).{0,8}家教|(?:请问|请教).{0,16}家教"
+            + "|(?:看到|收到|有人发|有人转).{0,12}(?:广告|招聘)|公益|义务家教|志愿(?:者|服务|活动|项目)");
+    private static final String TUTOR_POLICY = "另有一种可撤回的群推广是个人面向群友招聘家教。此时 promotionIntent 指主动推广家教岗位，"
+            + "recruitmentIntent 指招揽群友应聘。须同时有明确招聘家教及联系应聘、报名或安排试课的直接证据，无须有群号或入群邀请。"
+            + "两项均成立且置信度至少 0.95 时才判 recall。拆开发送的岗位和应聘方式应选择直接相关的原消息。"
+            + "群内求助解题、交流家教经历、正常联系人、公益教学、提问、转述、引用和举报均保留。";
     private static final String AD_POLICY = "你审核「" + ASSOCIATION_SIGNATURE + "」的 QQ 群消息，判断当前发送者自己的意图。"
             + "分别判断两个布尔值：promotionIntent 是发送者在为与协会无关的其他社群做推广；"
             + "recruitmentIntent 是发送者在主动招揽本群成员加入该目标群。两项都必须有正文或邀请上下文的直接证据。"
@@ -78,8 +94,8 @@ public class BotModerationClassifier {
             + "保留普通成员发布的协会活动、培训、比赛队伍及协会相关的正常群邀请，保留学号、日期、活动编号。"
             + "提问、被动应答群号、劝阻、反诈、举报、引用别人的广告或转述其邀请，都不是发送者在推广招人。"
             + "仅有群号、链接、邀请卡片或含「群」的名称不能证明两个意图。目标群归属不清、可能是协会活动群或上下文不清时输出 review。"
-            + "只有明确同时成立、能确认是外群且置信度至少 0.95 才输出 recall。普通内容输出 keep。"
-            + DATA;
+            + "外群推广只有明确同时成立、能确认是外群且置信度至少 0.95 才输出 recall。普通内容输出 keep。"
+            + TUTOR_POLICY + DATA;
     private static final String AD_FORMAT = "verdict 为 recall、keep 或 review；confidence 是 0 到 1 的数值；"
             + "promotionIntent 和 recruitmentIntent 必须是 JSON 布尔值，不用字符串。无法证实的意图填 false。";
     private static final String AD_PROMPT = AD_POLICY + "仅返回严格 JSON 对象，字段为 verdict、confidence、promotionIntent、recruitmentIntent。"
@@ -95,14 +111,14 @@ public class BotModerationClassifier {
             + "涉及自身协会联络或活动、无法区分报名联系人与入群去向、无法确定推广对象时，保留。独立表情和旁边的闲聊不列入 parts。"
             + "群名、明确邀请语、群号或被截成两条的群号数字可以构成同一邀请。只选择能明确归属于该广告、应当撤回的原消息；"
             + "剔除夹杂的闲聊、学号、日期、孤立的数字、劝阻引流的提醒、已经可独立判定的单条广告旁的无关内容。"
-            + "仅因消息连续、发了两条、含数字或群字不能判定广告。关联不清、仅有一条应撤回或无法识别目标群要保留消息。"
+            + "仅因消息连续、发了两条、含数字或群字不能判定广告。外群邀请若关联不清、仅有一条应撤回或无法识别目标群要保留消息。家教招聘可由相邻的岗位说明和应聘方式共同构成。"
             + "严格返回 JSON 对象，字段为 verdict、confidence、promotionIntent、recruitmentIntent、parts。"
             + AD_FORMAT + "parts 是支持上述两个意图、应撤回的原消息整数序号数组，以 1 开始。keep 或 review 返回空数组。";
 
     private static final String CONVERSATION_PROMPT = AD_POLICY
             + "messages 是同一人在同一群短时间内的全部连续消息，按发送顺序编号。发现编号或链接只触发送审，不能据此推断广告。"
             + "contextOnly=true 的条目仅供理解上下文，其 number 不得放入 parts。请独立判断其他原消息，证据不够时返回 review。"
-            + "从完整上下文判断发送者是否主动为外部社群做广告并招人。群名、数字、链接、特定动词都不是必要条件，"
+            + "从完整上下文判断发送者是否主动为外部社群招人或推广家教岗位并招揽应聘。群名、数字、链接、特定动词都不是必要条件，"
             + "例如面向群友招揽到明确的第三方社群领推广资源，使用群名、二维码说明、谐音或其他表达，同样按真实意图判定。"
             + "groupInviteCard=true是可直接入群的腾讯原生群名片。明确第三方社群的名片与同一人另发的「欢迎加入」合起来可证明自荐及招揽；选择名片与邀请两个序号。只有名片、其他人发的邀请、通用群名、举例或询问均不足。"
             + "普通成员自称「已向管理员报备」不等于管理员授权。例：「已报备，欢迎进外部折扣群123456789领券」按其主动推广和招人意图判断；普通「场地已报备」通知及举报、引用这种广告的消息均保留。"
@@ -184,6 +200,7 @@ public class BotModerationClassifier {
         var result = request(FRAGMENT_PROMPT, Map.of("messages",evidence), 1536);
         List<Integer> selected = selectedParts(result, parts.size());
         if (selected.isEmpty()) return List.of();
+        if (tutorRecruitmentEvidence(parts)) return selected.size() == parts.size() ? selected : List.of();
         for (int i = 1; i < parts.size(); i++) {
             if (selected.contains(i-1) != selected.contains(i) && BotAdFragments.joinDigits(parts.get(i-1),parts.get(i))) return List.of();
         }
@@ -207,13 +224,15 @@ public class BotModerationClassifier {
         return judgeConversation(parts,allowedGroups).selected();
     }
 
-    /** A new destination triggers review. An old one only becomes relevant again when a new message completes it or adds an invitation. */
+    /** New messages trigger review when they supply a destination, complete an invitation, or complete a tutor offer. */
     static boolean needsAdReview(List<QqBotConnection.GroupMessage> context, List<QqBotConnection.GroupMessage> fresh) {
         if (context == null || fresh == null || context.isEmpty() || context.size() > 6 || fresh.isEmpty()
                 || !context.containsAll(fresh)) return false;
         var first = context.getFirst();
         if (first == null || first.sentAt() == null || first.appId() == null || first.groupId() == null || first.userId() == null) return false;
         boolean newDestination = false, oldDestination = false, newInvitation = false;
+        boolean newTutorAd = false;
+        QqBotConnection.GroupMessage preceding = null;
         int previousDigits = 0;
         var previous = first.sentAt();
         for (var message : context) {
@@ -229,6 +248,9 @@ public class BotModerationClassifier {
             previousDigits = !text.isEmpty() && leading==text.length() ? joinedDigits : BotAdFragments.trailingDigits(text);
             boolean destination = joinedDigits >= 5 || NUMBER_SIGNAL.matcher(text).find() || LINK_SIGNAL.matcher(text).find()
                     || message.groupInvite() || isGroupInviteUrl(message.inviteUrl());
+            if (fresh.contains(message) && (tutorRecruitmentEvidence(List.of(message))
+                    || preceding != null && tutorRecruitmentEvidence(List.of(preceding, message)))) newTutorAd = true;
+            preceding = message;
             if (fresh.contains(message)) {
                 newDestination |= destination;
                 newInvitation |= INVITATION_FOLLOWUP.matcher(text).find();
@@ -236,11 +258,12 @@ public class BotModerationClassifier {
                 oldDestination |= destination;
             }
         }
-        return newDestination || oldDestination && newInvitation;
+        return newTutorAd || newDestination || oldDestination && newInvitation;
     }
 
-    /** Omitted messages must not cause two unrelated short numbers to become a destination during recall. */
-    static boolean evidenceHasDestination(List<QqBotConnection.GroupMessage> context,List<QqBotConnection.GroupMessage> picked) {
+    /** The selected originals must contain either a tutor offer and response method or an intact group destination. */
+    static boolean hasActionableAdEvidence(List<QqBotConnection.GroupMessage> context,List<QqBotConnection.GroupMessage> picked) {
+        if (tutorRecruitmentEvidence(picked)) return Collections.indexOfSubList(context, picked) >= 0;
         if (picked.stream().anyMatch(m -> BotGroupDestinations.unusableNumberOnly(m.content()))) return false;
         var separateNumbers=new HashSet<String>();
         for (var message:picked) {
@@ -323,13 +346,20 @@ public class BotModerationClassifier {
             return ConversationResult.REVIEW;
         }
         var picked=selected.stream().map(parts::get).toList();
-        if (!evidenceHasDestination(parts,picked)) return ConversationResult.KEEP;
+        if (!hasActionableAdEvidence(parts,picked)) return ConversationResult.KEEP;
         if (!cardEvidenceAllowsRecall(picked,allowedGroups)) return ConversationResult.REVIEW;
         if (parts.stream().anyMatch(p -> p.forwarded() || !"member".equals(p.role()) || protectedText(p.content()))) return ConversationResult.KEEP;
         var combined=BotAdFragments.joined(parts);
         if (associationNotice(combined.content()) || containsAllowedDestination(combined,allowedGroups)
                 || parts.stream().anyMatch(p -> containsAllowedDestination(p,allowedGroups))) return ConversationResult.KEEP;
 
+        if (parts.stream().anyMatch(m -> TUTOR_OFFER.matcher(m.content()).find())
+                && picked.stream().anyMatch(m -> TUTOR_OFFER.matcher(m.content()).find() || TUTOR_RESPONSE.matcher(m.content()).find())) {
+            if (!tutorRecruitmentEvidence(picked) || Collections.indexOfSubList(parts, picked) < 0
+                    || parts.stream().anyMatch(m -> TUTOR_DISCUSSION.matcher(m.content()).find()
+                            || DISCUSSION_CONTEXT.matcher(m.content()).find())) return ConversationResult.KEEP;
+            return new ConversationResult(selected, false, false);
+        }
         String proposed=BotAdFragments.joined(picked).content();
         if (BotAdFragments.personalDestination(proposed)
                 || BotAdFragments.numberContext(proposed) && DESTINATION_DIGITS.matcher(proposed).find()) return ConversationResult.KEEP;
@@ -423,6 +453,23 @@ public class BotModerationClassifier {
         return List.copyOf(selected);
     }
 
+    /** A complete tutor solicitation, or an offer immediately followed by its application details. */
+    static boolean tutorRecruitmentEvidence(List<QqBotConnection.GroupMessage> evidence) {
+        if (evidence.isEmpty() || evidence.size() > 2) return false;
+        String offer = evidence.getFirst().content();
+        if (offer == null || offer.length() > 4096 || !TUTOR_OFFER.matcher(offer).find()) return false;
+        for (var message : evidence) {
+            String text = message.content();
+            if (text == null || text.length() > 4096 || independentlyProtected(message) || message.groupInvite()
+                    || TUTOR_DISCUSSION.matcher(text).find() || DISCUSSION_CONTEXT.matcher(text).find()) return false;
+            String prose = LINK_SIGNAL.matcher(text).replaceAll(" ");
+            if (prose.contains("?") || prose.contains("？")) return false;
+        }
+        boolean includesResponse = TUTOR_RESPONSE.matcher(offer).find();
+        if (evidence.size() == 1) return includesResponse;
+        return !includesResponse && TUTOR_RESPONSE.matcher(evidence.getLast().content()).find();
+    }
+
     public static boolean adCandidate(QqBotConnection.GroupMessage message, List<String> allowedGroups) {
         return scope(message, allowedGroups) != InviteScope.OTHER;
     }
@@ -453,6 +500,7 @@ public class BotModerationClassifier {
         var combined = BotAdFragments.joined(parts);
         String text = combined.content();
         if (associationNotice(text) || BotAdFragments.prefixOfAllowedNumber(text,allowedGroups)) return false;
+        if (tutorRecruitmentEvidence(parts)) return !containsAllowedDestination(combined, allowedGroups);
         var invitation = BotAdFragments.invitation(parts);
         boolean completeInvitation = invitation != BotAdFragments.Invitation.NONE;
         boolean groupMentioned = GROUP_WORD.matcher(URL.matcher(text).replaceAll(" ")).find();
@@ -479,6 +527,9 @@ public class BotModerationClassifier {
         if (message == null || !"member".equals(message.role()) || message.forwarded()) return InviteScope.OTHER;
         String text = message.content();
         if (text == null || text.length() > 4096 || protectedText(text)) return InviteScope.OTHER;
+        if (tutorRecruitmentEvidence(List.of(message))) {
+            return containsAllowedDestination(message, allowedGroups) ? InviteScope.OTHER : InviteScope.SINGLE;
+        }
         var links = new HashSet<URI>();
         if (isGroupInviteUrl(message.inviteUrl())) links.add(withoutFragment(message.inviteUrl()));
         var urls = URL.matcher(text);

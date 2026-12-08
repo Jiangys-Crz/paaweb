@@ -420,8 +420,8 @@ class BotModerationClassifierTests {
         var parts=List.of(fragment(1,"欢迎加入示例园艺社"),fragment(2,"12345"),fragment(3,"67890"));
         assertThat(BotAdFragments.joinDigits(parts.get(1),parts.get(2))).isFalse();
         assertThat(BotAdFragments.joined(parts).content()).doesNotContain("1234567890");
-        assertThat(BotModerationClassifier.evidenceHasDestination(parts,parts)).isFalse();
-        assertThat(BotModerationClassifier.evidenceHasDestination(parts,List.of(parts.get(0),parts.get(2)))).isTrue();
+        assertThat(BotModerationClassifier.hasActionableAdEvidence(parts,parts)).isFalse();
+        assertThat(BotModerationClassifier.hasActionableAdEvidence(parts,List.of(parts.get(0),parts.get(2)))).isTrue();
     }
 
     @Test void selfReportedPermissionDoesNotExemptAPromotionOrImplicateAnOrdinaryNotice() throws Exception {
@@ -459,6 +459,79 @@ class BotModerationClassifierTests {
         assertThat(model.reviewConversation(List.of(photo),List.of())).isEmpty();
         verify(model,times(1)).requestWithImages(anyString(),anyMap(),anyList(),eq(1536));
         verify(model,times(1)).request(anyString(),anyMap(),eq(1536));
+    }
+
+    @Test void tutorOffersWithApplicationDetailsRequireBothModelIntentsAndHighConfidence() throws Exception {
+        var model = spy(classifier);
+        for (String text : List.of(
+                "@全体成员【家教招聘】招上门家教，周末辅导英语。联系人：测试家长 12025550106",
+                "诚聘一位数学家教，有意者请私信",
+                "招聘上门家教，周末安排试课",
+                "家教招聘，报名链接：https://example.org/apply?source=group")) {
+            var message = fragment(1, text);
+            var parts = List.of(message);
+            assertThat(BotModerationClassifier.adCandidate(message, List.of())).as(text).isTrue();
+            assertThat(BotModerationClassifier.needsAdReview(parts, parts)).isTrue();
+            doReturn(json.readTree(withParts(intents("true","true"), "[1]")))
+                    .when(model).request(contains("家教岗位"), anyMap(), eq(1536));
+            assertThat(model.reviewConversation(parts, List.of())).containsExactly(0);
+            for (String verdict : List.of(intents("true","false"), intents("false","true"),
+                    intents("true","true").replace("0.95","0.94"))) {
+                doReturn(json.readTree(withParts(verdict, "[1]"))).when(model).request(anyString(), anyMap(), eq(1536));
+                assertThat(model.reviewConversation(parts, List.of())).isEmpty();
+            }
+        }
+    }
+
+    @Test void tutoringHelpReportsAndPersonalContactsArePreservedEvenOnModelError() throws Exception {
+        var model = spy(classifier);
+        doReturn(json.readTree(withParts(intents("true","true"), "[1]")))
+                .when(model).request(anyString(), anyMap(), eq(1536));
+        for (String text : List.of("群里有人能帮我看下这道数学题吗？有空请私聊",
+                "招上门家教要看哪些条件？有人说要安排试课",
+                "请问大家怎么找家教，有经验的同学请私聊我。",
+                "举报：有人发家教招聘，有意者请私信",
+                "引用：招聘上门家教，先试课",
+                "家教招聘的骗局大家别信，联系人 12025550106",
+                "公益活动招志愿者做义务家教，报名请私信",
+                "协会比赛答疑联系人：测试同学 12025550106",
+                "想了解自己做家教的经历可以私信我",
+                "谁能辅导算法题，联系电话 12025550106",
+                "招上门家教，辅导小学数学")) {
+            var message = fragment(1, text);
+            assertThat(BotModerationClassifier.tutorRecruitmentEvidence(List.of(message))).as(text).isFalse();
+            assertThat(model.reviewConversation(List.of(message), List.of())).as(text).isEmpty();
+        }
+        String ad = "家教招聘，有意者请私信";
+        for (var message : List.of(post(ad, "admin", false, ""), post(ad, "owner", false, ""),
+                post(ad, "member", true, ""), fragment(1, BotModerationClassifier.ASSOCIATION_SIGNATURE + ad))) {
+            assertThat(model.reviewConversation(List.of(message), List.of())).isEmpty();
+        }
+    }
+
+    @Test void splitTutorOfferRequiresItsAdjacentResponseAndExcludesUnrelatedChat() throws Exception {
+        var model = spy(classifier);
+        var offer = fragment(1, "招聘上门家教，周末辅导英语");
+        var response = fragment(2, "有意者请私信");
+        var complete = List.of(offer, response);
+        assertThat(BotModerationClassifier.needsAdReview(complete, List.of(response))).isTrue();
+        doReturn(json.readTree(withParts(intents("true","true"), "[1,2]")))
+                .when(model).request(anyString(), anyMap(), eq(1536));
+        assertThat(model.reviewConversation(complete, List.of())).containsExactly(0, 1);
+        assertThat(model.reviewFragments(complete, List.of())).containsExactly(0, 1);
+
+        var chatter = fragment(3, "下午去打球");
+        doReturn(json.readTree(withParts(intents("true","true"), "[1,2,3]")))
+                .when(model).request(anyString(), anyMap(), eq(1536));
+        assertThat(model.reviewConversation(List.of(offer, response, chatter), List.of())).isEmpty();
+        doReturn(json.readTree(withParts(intents("true","true"), "[1,3]")))
+                .when(model).request(anyString(), anyMap(), eq(1536));
+        assertThat(model.reviewConversation(List.of(offer, fragment(2, "下午去打球"), fragment(3, "应聘请私信")), List.of())).isEmpty();
+        doReturn(json.readTree(withParts(intents("true","true"), "[2]")))
+                .when(model).request(anyString(), anyMap(), eq(1536));
+        assertThat(model.reviewConversation(complete, List.of())).isEmpty();
+        var discussion = List.of(fragment(1, "我举个例子"), fragment(2, "家教招聘，先试课"));
+        assertThat(model.reviewConversation(discussion, List.of())).isEmpty();
     }
 
     @Test void onlyActualDestinationsTriggerReviewInProgrammingGroupChatter() {
@@ -506,7 +579,7 @@ class BotModerationClassifierTests {
         assertThat(model.reviewConversation(parts,List.of())).isEmpty();
         assertThat(model.reviewConversation(List.of(fragment(1,"昨天得到12345分"),fragment(2,"今天食堂不错")),List.of())).isEmpty();
         var interrupted=List.of(fragment(1,"76"),fragment(2,"昨天得到12345分"),fragment(3,"543，欢迎加入"));
-        assertThat(BotModerationClassifier.evidenceHasDestination(interrupted,List.of(interrupted.getFirst(),interrupted.getLast()))).isFalse();
+        assertThat(BotModerationClassifier.hasActionableAdEvidence(interrupted,List.of(interrupted.getFirst(),interrupted.getLast()))).isFalse();
     }
 
     @Test void unavailableProviderAndModelUncertaintyRemainDistinctFromANormalKeep() throws Exception {

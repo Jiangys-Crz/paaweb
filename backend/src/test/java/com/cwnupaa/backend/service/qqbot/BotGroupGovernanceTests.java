@@ -20,6 +20,12 @@ import static org.mockito.Mockito.*;
 class BotGroupGovernanceTests {
     private static final String APP="123456", GROUP="test_group_00000001", USER="test_user_000000001";
     private static final String AD="优惠外卖刷单赚钱，马上加入QQ群：987654321";
+    private static final String TUTOR_AD="""
+            @全体成员 【家教招聘】四年级学生招上门家教
+            时间：周一至周五晚间
+            内容：检查作业，辅导英语和数学
+            安排：先试课，合适即可开课
+            联系人：测试家长 13900000000""";
     private final BotConfigService configs=mock(BotConfigService.class);
     private final BotGovernanceStore store=mock(BotGovernanceStore.class);
     private final QqBotApi api=mock(QqBotApi.class);
@@ -56,6 +62,41 @@ class BotGroupGovernanceTests {
         event.put("timestamp",time.toString()).put("message_type",type).put("content",content);
         event.putObject("author").put("member_role","member");
         return event;
+    }
+
+    @Test void authoredTutoringRecruitmentWithoutGroupLinkIsRecalledThroughTheInbox() throws Exception {
+        var json=new ObjectMapper();
+        var model=spy(new BotModerationClassifier(mock(SystemConfigService.class),json));
+        var verdict=json.readTree("""
+            {"verdict":"recall","confidence":0.99,"promotionIntent":true,"recruitmentIntent":true,"parts":[1]}
+            """);
+        doReturn(verdict).when(model).request(anyString(),anyMap(),anyInt());
+        var service=new QqAdvertisementModeration(configs,store,model,api,mock(QqBotConnection.class));
+        var ad=QqBotConnection.moderationMessage(APP,GROUP,USER,"tutor",groupEvent(Instant.now(),TUTOR_AD,0));
+        try {
+            service.start();
+            service.collect(ad);
+            verify(store,timeout(6000)).finish(eq(APP),eq(GROUP),eq("advert"),eq("tutor"),eq("recalled"),
+                    contains("家教招聘"));
+            verify(api).recallGroupMessage(bot,GROUP,"tutor");
+            verifyNoMoreInteractions(api);
+        } finally { service.stop(); }
+    }
+
+    @Test void tutoringAdNearAScamReportStaysInTheGroup() {
+        var parts=messages("我收到一条广告，请大家别信",TUTOR_AD);
+        parts.forEach(worker::collect);
+        modelSelects(List.of(0));
+        review(List.of(parts.getLast()));
+        verifyNoInteractions(api);
+    }
+
+    @Test void ambiguousTutoringAdIsKeptForManualReview() {
+        var parts=messages(TUTOR_AD);
+        when(ai.judgeConversation(parts,List.of())).thenReturn(new ConversationResult(List.of(),true,false));
+        review(parts);
+        verify(store).finish(eq(APP),eq(GROUP),eq("advert"),eq("m0"),eq("manual"),contains("保留原消息"));
+        verifyNoInteractions(api);
     }
 
     @Test void memberCanFollowUpTheirOwnGroupCardAfterItsFirstReviewWindow() throws Exception {

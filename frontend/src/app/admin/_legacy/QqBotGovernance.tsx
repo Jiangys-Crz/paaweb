@@ -164,7 +164,7 @@ export default function QqBotGovernance({ appId, groups, users }: Props) {
           { title: 'QQ 群', key: 'group', render: (_, row) => <IdentityDetails kind="group" identity={groupFor(row.groupId)} /> },
           { title: '群内权限', key: 'capability', render: (_, row) => <GroupCapability capability={capabilities.get(row.groupId)} /> },
           { title: '入群审批', key: 'join', render: (_, row) => <Tag color={row.joinEnabled ? 'success' : undefined}>{row.joinEnabled ? '已开启' : '已关闭'}</Tag> },
-          { title: '外群广告撤回', key: 'recall', render: (_, row) => <Tag color={row.recallEnabled ? 'success' : undefined}>{row.recallEnabled ? '已开启' : '已关闭'}</Tag> },
+          { title: '推广消息撤回', key: 'recall', render: (_, row) => <Tag color={row.recallEnabled ? 'success' : undefined}>{row.recallEnabled ? '已开启' : '已关闭'}</Tag> },
           { title: '操作', key: 'actions', render: (_, row) => <Button type="link" disabled={!ready} onClick={() => edit(row)}>编辑</Button> },
         ]} />
     </Card>
@@ -175,7 +175,7 @@ export default function QqBotGovernance({ appId, groups, users }: Props) {
           { title: '时间', dataIndex: 'createdAt', render: value => formatTime(value) },
           { title: 'QQ 群', key: 'group', render: (_, row) => <IdentityDetails kind="group" identity={groupFor(row.groupId)} /> },
           { title: '发送者 / 申请人', key: 'user', render: (_, row) => renderSender(row) },
-          { title: '类型', key: 'type', render: (_, row) => isJoinPoll(row) ? '入群审批巡检' : row.kind === 'join' ? '入群申请' : '外群邀请' },
+          { title: '类型', key: 'type', render: (_, row) => isJoinPoll(row) ? '入群审批巡检' : row.kind === 'join' ? '入群申请' : '推广消息审核' },
           { title: '结果', key: 'outcome', render: (_, row) => {
             const { label, color } = auditOutcome(row);
             return <Tag color={color}>{label}</Tag>;
@@ -200,8 +200,8 @@ export default function QqBotGovernance({ appId, groups, users }: Props) {
             { validator: (_, value?: string) => (value || '').length <= 2000 ? Promise.resolve() : Promise.reject(new Error('审批规则最多 2000 字')) }]}>
           <Input.TextArea rows={4} />
         </Form.Item>
-        <Form.Item name="recallEnabled" label="自动撤回普通成员的外群广告" valuePropName="checked"
-          extra="群管理员发送的邀请和允许名单中的群邀请会保留。"><Switch /></Form.Item>
+        <Form.Item name="recallEnabled" label="自动撤回普通成员的推广消息" valuePropName="checked"
+          extra="审核拉人加入外群的邀请，以及招募家教并引导应聘的广告。普通作业讨论、日常联络和允许名单中的群邀请会保留。"><Switch /></Form.Item>
         <Form.Item name="allowedText" label="允许推广的群" extra="每行一个 5 至 12 位 QQ 群号或完整的 QQ 加群邀请链接，最多 100 条。"
           rules={[{ validator: (_, value?: string) => {
             const entries = allowedEntries(value);

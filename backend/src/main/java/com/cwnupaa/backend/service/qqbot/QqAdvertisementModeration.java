@@ -103,7 +103,7 @@ public class QqAdvertisementModeration {
     @Scheduled(fixedDelay=60000) void report() {
         fragments.expire();
         var stats=inbox.stats();
-        log.info("QQ AI moderation accepted={} reviewed={} aiRequests={} skippedNoDestination={} skippedProtected={} queued={} inFlight={} expired={} saturated={} errors={} cards={}",
+        log.info("QQ AI moderation accepted={} reviewed={} aiRequests={} skippedNoAdSignal={} skippedProtected={} queued={} inFlight={} expired={} saturated={} errors={} cards={}",
                 stats.accepted(),reviewed.sum(),aiRequests.sum(),skipped.sum(),skippedProtected.sum(),stats.queued(),stats.inFlight(),stats.expired(),stats.saturated(),missed.sum(),gateway.cardMessageCounts());
     }
 
@@ -149,21 +149,22 @@ public class QqAdvertisementModeration {
         else reviewed.add(batch.fresh().size());
         List<Integer> selected=decision.selected();
         if (selected.isEmpty() && (decision.uncertain() || decision.unavailable())) {
-            // Keep actionable ambiguous invitations visible to moderators without logging ordinary conversation.
+            // Only actionable evidence belongs in the moderation log.
             boolean candidate=parts.size()==1 ? BotModerationClassifier.adCandidate(first,policy.allowedGroups())
                     : BotModerationClassifier.fragmentCandidate(parts,policy.allowedGroups());
             if (candidate && !protectedEvidence(parts)) {
                 String key=parts.size()==1 ? first.messageId() : combinedKey("review:",parts);
                 if (store.claimAdvert(first,key)) store.finish(first.appId(),first.groupId(),"advert",key,"manual",
-                        decision.unavailable() ? "AI 暂不可用，已保留原消息" : "AI 未能确认外群推广及拉群意图，已保留原消息");
+                        decision.unavailable() ? "AI 暂不可用，已保留原消息" : "AI 未能确认推广及招募意图，已保留原消息");
             }
         }
         if (selected.isEmpty() || new HashSet<>(selected).size()!=selected.size()
                 || selected.stream().anyMatch(i -> i==null || i<0 || i>=parts.size())) return;
         var evidence=selected.stream().sorted().map(parts::get).toList();
-        if (evidence.stream().noneMatch(batch.fresh()::contains) || !BotModerationClassifier.evidenceHasDestination(parts,evidence)
+        if (evidence.stream().noneMatch(batch.fresh()::contains) || !BotModerationClassifier.hasActionableAdEvidence(parts,evidence)
                 || !BotModerationClassifier.cardEvidenceAllowsRecall(evidence,policy.allowedGroups())
                 || protectedEvidence(evidence)) return;
+        String promotion=BotModerationClassifier.tutorRecruitmentEvidence(evidence) ? "家教招聘广告" : "外群推广";
         String caseId=evidence.size()==1 ? null : combinedKey("fragments:",evidence);
         if (caseId!=null && !store.claimAdvert(evidence.getFirst(),caseId)) return;
         int recalled=0;
@@ -171,14 +172,14 @@ public class QqAdvertisementModeration {
             for (GroupMessage m:evidence) {
                 if (!recent(m,Instant.now()) || protectedEvidence(evidence) || !policy.equals(activePolicy(m))) break;
                 if (!store.claimAdvertFragment(m)) continue;
-                var result=recall(m,policy,evidence);
+                var result=recall(m,policy,evidence,promotion);
                 store.finish(m.appId(),m.groupId(),"advert",m.messageId(),result.outcome(),result.reason());
                 if ("recalled".equals(result.outcome())) recalled++;
             }
         } finally {
             if (caseId!=null) store.finish(first.appId(),first.groupId(),"advert",caseId,
                     recalled==evidence.size() ? "recalled" : "manual",
-                    "AI 判定 "+evidence.size()+" 条消息共同推广外群，本次确认撤回 "+recalled+" 条");
+                    "AI 确认 "+evidence.size()+" 条消息共同构成"+promotion+"，本次确认撤回 "+recalled+" 条");
         }
     }
 
@@ -187,14 +188,14 @@ public class QqAdvertisementModeration {
     }
 
     private boolean protectedEvidence(List<GroupMessage> evidence) {
-        return evidence.stream().anyMatch(m -> !"member".equals(m.role()) || m.forwarded()
+        return evidence.stream().anyMatch(m -> BotModerationClassifier.independentlyProtected(m)
                 || fragments.nearAssociationNotice(m) || fragments.nearReport(m))
                 || BotModerationClassifier.associationNotice(BotAdFragments.joined(evidence).content())
                 || fragments.hasNumberContext(evidence);
     }
 
     private record RecallResult(String outcome,String reason) {}
-    private RecallResult recall(GroupMessage m,Policy policy,List<GroupMessage> evidence) {
+    private RecallResult recall(GroupMessage m,Policy policy,List<GroupMessage> evidence,String promotion) {
         BotConfig current=config.get();
         if (!Objects.equals(current.getAppId(),m.appId()) || !current.isEnabled() || !recent(m,Instant.now())
                 || !policy.equals(store.getPolicy(m.appId(),m.groupId())))
@@ -202,7 +203,7 @@ public class QqAdvertisementModeration {
         if (protectedEvidence(evidence)) return new RecallResult("kept","识别到受保护的群消息，已保留");
         try {
             api.recallGroupMessage(current,m.groupId(),m.messageId());
-            return new RecallResult("recalled","AI 确认普通成员主动推广外群并招揽成员，已撤回该条消息");
+            return new RecallResult("recalled","AI 确认普通成员发布"+promotion+"，已撤回该条消息");
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return new RecallResult("failed","处理已中断，请在 QQ 中核对");
