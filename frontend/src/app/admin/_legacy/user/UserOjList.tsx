@@ -218,7 +218,7 @@ const UserOjList: React.FC = () => {
                 <Input placeholder="输入牛客 ID" />
             </Form.Item>
             <Form.Item label="协会 OJ UID" extra="系统每小时按官网邮箱自动匹配。">
-                <Input aria-label="协会 OJ UID" readOnly value={editingUser?.cwnuojId || ''} placeholder="登录协会 OJ 后自动绑定" />
+                <Input aria-label="协会 OJ UID" disabled value={editingUser?.cwnuojId || ''} placeholder="登录协会 OJ 后自动绑定" />
             </Form.Item>
             <div style={{color: '#999', fontSize: 12, marginTop: 10}}>
                 注：修改后可能需要等待下一次爬虫运行才能更新最新的刷题数据。

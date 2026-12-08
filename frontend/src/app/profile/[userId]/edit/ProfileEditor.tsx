@@ -707,7 +707,7 @@ const ProfileEditor = ({ focusIdPhoto, returnTo, userData }: ProfileEditorProps)
                     <Input
                       aria-label="协会 OJ UID"
                       className="bits-input"
-                      readOnly
+                      disabled
                       value={userData.cwnuojId || ''}
                       placeholder="登录协会 OJ 后自动绑定"
                       prefix={<GlobalOutlined />}
