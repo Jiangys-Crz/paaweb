@@ -5,6 +5,7 @@ import com.cwnupaa.backend.controller.NoticeController;
 import com.cwnupaa.backend.dto.NoticeDTO;
 import com.cwnupaa.backend.entity.*;
 import com.cwnupaa.backend.mapper.*;
+import com.cwnupaa.backend.service.FileAccessPolicy.PublicFileReferences;
 import com.cwnupaa.backend.vo.UserProfileVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -94,6 +96,99 @@ class FileAccessPolicyTests {
         assertThat(policy.validatePublicFiles(List.of(90L), other)).contains("自己上传");
         assertThat(policy.validatePublicContent("![image](/api/file/image/90)", other)).contains("自己上传");
         assertThat(policy.validatePublicContent("![image](/uploads/ordinary.png)", other)).contains("自己上传");
+    }
+
+    @Test
+    void anotherEditorCanKeepOnlyTheSamePublicationReferences() {
+        var previous = new PublicFileReferences("![旧图片](/uploads/ordinary.png)", List.of(90L), 90L);
+        var next = new PublicFileReferences("![更新标题](/api/file/preview/90?size=small)", List.of(90L), 90L);
+        UserProfileVO colleague = actor(8L);
+
+        assertThat(policy.validatePublicPublication(next, previous, colleague)).isNull();
+        assertThat(policy.validatePublicPublication(next, null, colleague)).contains("自己上传");
+        assertThat(policy.validatePublicPublication(next, new PublicFileReferences(previous.content(), null, 90L), colleague))
+                .contains("自己上传");
+        assertThat(policy.validatePublicPublication(next, new PublicFileReferences(null, List.of(90L), 90L), colleague))
+                .contains("自己上传");
+    }
+
+    @Test
+    void retentionStillRequiresAnExistingNonSensitiveFileAndTheCorrectImageType() {
+        var retained = new PublicFileReferences("![图片](/api/file/preview/90)", List.of(90L), 90L);
+        UserProfileVO colleague = actor(8L);
+        file.setAccessPurpose("IDENTITY");
+        assertThat(policy.validatePublicPublication(retained, retained, colleague)).contains("不能公开引用");
+        file.setAccessPurpose("GENERAL");
+        file.setType("pdf");
+        assertThat(policy.validatePublicPublication(retained, retained, colleague)).contains("只能引用图片文件");
+        when(files.selectOne(any())).thenReturn(null);
+        assertThat(policy.validatePublicPublication(retained, retained, colleague)).contains("引用的文件不存在");
+    }
+
+    @Test
+    void allPublicationFieldsShareOneAscendingFileLockOrder() {
+        List<Long> lockedIds = new ArrayList<>();
+        when(files.selectOne(any())).thenAnswer(invocation -> {
+            QueryWrapper<FileSystem> query = invocation.getArgument(0);
+            assertThat(query.getSqlSegment()).endsWith("FOR UPDATE");
+            Long id = (Long) query.getParamNameValuePairs().values().iterator().next();
+            lockedIds.add(id);
+            var candidate = new FileSystem();
+            candidate.setFileId(id);
+            candidate.setUploaderId(owner.getUserId());
+            candidate.setType("png");
+            return candidate;
+        });
+        var next = new PublicFileReferences("![图片](/api/file/preview/4)", List.of(90L, 4L, 90L), 5L);
+        assertThat(policy.validatePublicPublication(next, null, owner)).isNull();
+        assertThat(lockedIds).containsExactly(4L, 5L, 90L);
+    }
+
+    @Test
+    void markupAndStoredJsonPreviewLinksResolveTheSameFileForAccessPublicationAndDeletion() throws Exception {
+        UserProfileVO other = actor(8L);
+        assertThat(policy.validatePublicContent("[预览](https://example.com/api/file/preview/090?size=small#image)", other))
+                .contains("自己上传");
+        assertThat(policy.validatePublicContent("<img src=\"/api/file/preview/90?v=1&amp;size=small\">", owner)).isNull();
+
+        var intro = new SysIntro();
+        intro.setContent("[{\"imageUrl\":\"\\/api\\/file\\/preview\\/90?v=1\"}]");
+        SysIntroMapper intros = dependency("sysIntroMapper");
+        when(intros.selectList(any())).thenReturn(List.of(intro));
+        assertThat(policy.canAccess(file, null)).isTrue();
+        assertThat(policy.deleteOwnedUnreferenced(90L, owner)).contains("仍被业务引用");
+        verify(storage, never()).delete(any());
+
+        file.setAccessPurpose("IDENTITY");
+        assertThat(policy.canAccess(file, null)).isFalse();
+        assertThat(policy.validatePublicContent("![个人材料](/api/file/preview/90)", owner)).contains("不能公开引用");
+    }
+
+    @Test
+    void anotherWebsiteAndPartialPathsDoNotCreateLocalReferences() {
+        String otherSite = "https://external.example/api/file/preview/90?fallback=/api/file/image/90";
+        assertThat(policy.validatePublicContent("![external](" + otherSite + ")", actor(8L))).isNull();
+        assertThat(policy.validatePublicContent("![external](https://external.example/redirect?image=/api/file/image/90)", actor(8L))).isNull();
+        assertThat(policy.validatePublicContent("[other route](/api/file/image/90-extra)", actor(8L))).isNull();
+
+        var intro = new SysIntro();
+        intro.setContent("<img src=\"" + otherSite + "\"><img src=\"/uploads/ordinary.png.backup\"><img src=\"/api/file/preview/900\">");
+        SysIntroMapper intros = dependency("sysIntroMapper");
+        when(intros.selectList(any())).thenReturn(List.of(intro));
+        assertThat(policy.canAccess(file, null)).isFalse();
+    }
+
+    @Test
+    void percentEncodedLegacyImageAndApiAliasProtectTheExactPhysicalFile() throws Exception {
+        file.setStorageKey(null);
+        file.setUrl("/api/uploads/older/图 片.png");
+        var intro = new SysIntro();
+        intro.setContent("![历史资料](</uploads/older/%E5%9B%BE%20%E7%89%87.png?inline=1>)");
+        SysIntroMapper intros = dependency("sysIntroMapper");
+        when(intros.selectList(any())).thenReturn(List.of(intro));
+        assertThat(policy.canAccess(file, null)).isTrue();
+        assertThat(policy.deleteOwnedUnreferenced(90L, owner)).contains("仍被业务引用");
+        verify(storage, never()).delete(any());
     }
 
     @Test
@@ -185,6 +280,34 @@ class FileAccessPolicyTests {
     }
 
     @Test
+    void ordinaryCertificateIssuerCanReadTemplatesButCannotReadAnotherUsersApplicationMaterial() {
+        AdminPermissionsMapper permissions = dependency("adminPermissionsMapper");
+        CertificateVerifyMapper certificates = dependency("certificateVerifyMapper");
+        Users issuer = user(8L, "stu_admin", "normal");
+        UserProfileVO other = actor(8L);
+        when(users.selectById(8L)).thenReturn(issuer);
+        when(permissions.selectCurrentDepartmentSources(8L)).thenReturn(List.of(
+                new AdminPermissionsMapper.DepartmentPermissionSource("技术部", "{\"技术部\":[\"manage_cert_grant\"]}")));
+        file.setAccessPurpose("TEMPLATE");
+        assertThat(policy.canAccess(file, other)).isTrue();
+        issuer.setRole("student");
+        var stale = new AdminPermissions();
+        stale.setPermissions("[\"manage_cert_grant\"]");
+        when(permissions.selectOne(any())).thenReturn(stale);
+        assertThat(policy.canAccess(file, other)).isFalse();
+
+        file.setAccessPurpose("CERTIFICATE");
+        issuer.setRole("stu_admin");
+        assertThat(policy.canAccess(file, other)).isFalse();
+        assertThat(policy.canAccess(file, owner)).isTrue();
+        when(certificates.selectCount(any())).thenReturn(1L);
+        assertThat(policy.canAccess(file, other)).isTrue();
+        when(certificates.selectCount(any())).thenReturn(0L);
+        issuer.setRole("super_admin");
+        assertThat(policy.canAccess(file, other)).isTrue();
+    }
+
+    @Test
     void legacyCertificateFilesStillRejectPublicReferencesBeforeChangingPurpose() {
         file.setType("pdf");
         when(relations.selectCount(any())).thenReturn(1L);
@@ -268,6 +391,7 @@ class FileAccessPolicyTests {
         when(notices.selectById(10L)).thenReturn(notice);
         FileRelation relation = new FileRelation();
         relation.setFileId(90L);
+        relation.setBusinessId(10L);
         when(relations.selectList(any())).thenReturn(List.of(relation));
         when(relations.selectCount(any())).thenReturn(1L);
         when(files.selectBatchIds(any())).thenReturn(List.of(file));

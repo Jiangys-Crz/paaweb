@@ -17,6 +17,7 @@ public class IdentityReviewTask implements DisposableBean {
     private static final Logger log = LoggerFactory.getLogger(IdentityReviewTask.class);
 
     private final IdentityReviewService reviews;
+    private volatile long idleUntil;
     private final ExecutorService worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new SynchronousQueue<>(), runnable -> {
                 Thread thread = new Thread(runnable, "identity-review");
@@ -30,10 +31,12 @@ public class IdentityReviewTask implements DisposableBean {
 
     @Scheduled(fixedDelayString = "${identity-review.poll-ms:3000}")
     public void dispatch() {
+        long nextPoll = idleUntil;
+        if (nextPoll != 0 && System.nanoTime() - nextPoll < 0) return;
         try {
             worker.execute(() -> {
                 try {
-                    reviews.reviewNext();
+                    idleUntil = reviews.reviewNext() ? 0 : System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
                 } catch (Exception e) {
                     log.warn("实名认证任务处理失败，将在下轮重新检查 ({})", e.getClass().getSimpleName());
                 }

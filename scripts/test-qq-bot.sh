@@ -19,6 +19,6 @@ done
 if [ "$audit_ready" != true ]; then echo 'Temporary PostgreSQL did not become ready.' >&2; exit 1; fi
 audit_port="$(docker port "$audit_container" 5432/tcp | sed -n 's/^127\.0\.0\.1://p')"
 cd "$audit_root/backend"
-"$audit_mvn" -q -Dtest='*QqBot*,Bot*Tests,HydroBotClientTests,ContestDurationParsingTests,OneBotConnectionTests' \
+"$audit_mvn" -q -Dtest='*QqBot*,Bot*Tests,HydroBotClientTests,ContestDurationParsingTests' \
   -Dqqbot.audit=true "-Dqqbot.audit.jdbcUrl=jdbc:postgresql://127.0.0.1:$audit_port/qqbot_audit" \
   -Dqqbot.audit.username=qqbot_audit -Dqqbot.audit.password=qqbot_audit_only test

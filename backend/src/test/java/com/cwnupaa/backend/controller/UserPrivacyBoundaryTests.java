@@ -20,6 +20,36 @@ class UserPrivacyBoundaryTests {
         assertThat(json.size()).isEqualTo(4);
         for (String field : java.util.List.of("email", "phone", "realName", "numberId", "role", "accountStatus", "studentCardFileId", "idPhotoFileId", "banReason", "userAccount")) assertThat(json.has(field)).as(field).isFalse();
     }
+    @Test void globalDirectoryRequiresAValidatedSessionToMatchNamesOrStudentNumbers() {
+        var controller = new CommonController();
+        var users = mock(UserMapper.class);
+        var security = mock(AccountSecurityService.class);
+        ReflectionTestUtils.setField(controller, "userMapper", users);
+        ReflectionTestUtils.setField(controller, "accountSecurityService", security);
+        ReflectionTestUtils.setField(controller, "noticeMapper", mock(NoticeMapper.class));
+        ReflectionTestUtils.setField(controller, "contestCategoryMapper", mock(ContestCategoryMapper.class));
+        ReflectionTestUtils.setField(controller, "eventMapper", mock(EventMapper.class));
+        ReflectionTestUtils.setField(controller, "trainingMapper", mock(TrainingMapper.class));
+        ReflectionTestUtils.setField(controller, "externalBoardService", mock(com.cwnupaa.backend.service.ExternalBoardService.class));
+        var request = new MockHttpServletRequest();
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        Users account = new Users();
+        account.setUserId(12L);
+        account.setRealName("目录姓名");
+        account.setNumberId("202607");
+        account.setUserName("公开昵称");
+        when(users.selectList(any())).thenReturn(java.util.List.of(account));
+        when(users.searchDirectory("2026", "%2026%", 10)).thenReturn(java.util.List.of(account));
+        var publicResult = controller.searchGlobal("2026", request, response).getData().getUsers();
+        verify(users, never()).searchDirectory(anyString(), anyString(), anyInt());
+        assertThat(publicResult.getFirst().getRealName()).isNull();
+        assertThat(response.getHeader("Cache-Control")).contains("no-store");
+
+        when(security.validateSession(request)).thenReturn(account);
+        var directory = controller.searchGlobal("2026", request, response).getData().getUsers();
+        assertThat(directory.getFirst().getRealName()).isEqualTo("目录姓名");
+        verify(users).searchDirectory("2026", "%2026%", 10);
+    }
     @Test void revokedSelfSessionFallsBackToAPublicProfile() {
         var controller = new UserController(); var users = mock(UserMapper.class); var security = mock(AccountSecurityService.class);
         Users user = new Users(); user.setUserId(7L); user.setUserName("nickname"); user.setEmail("private@example.invalid");

@@ -1,7 +1,6 @@
 package com.cwnupaa.backend.config;
 
 import com.cwnupaa.backend.entity.Users;
-import com.cwnupaa.backend.entity.AdminPermissions;
 import com.cwnupaa.backend.entity.FileSystem;
 import com.cwnupaa.backend.controller.FileController;
 import com.cwnupaa.backend.mapper.FileSystemMapper;
@@ -10,8 +9,8 @@ import com.cwnupaa.backend.mapper.AdminPermissionsMapper;
 import com.cwnupaa.backend.service.AuthStateChangeService;
 import com.cwnupaa.backend.vo.UserProfileVO;
 import com.cwnupaa.backend.utils.SecurityUtils;
+import com.cwnupaa.backend.utils.PermissionGrants;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -60,6 +59,8 @@ public class LoginInterceptor implements HandlerInterceptor {
         Object matched = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         if (matched != null && isAdministrativePath(matched.toString())) uri = matched.toString();
         String method = request.getMethod();
+        // Clock synchronization is independent of the user's session and needs no database access.
+        if ("/leaderboard/time".equals(uri) && ("GET".equals(method) || "HEAD".equals(method))) return true;
         HttpSession session = request.getSession(false);
         UserProfileVO user = (session != null) ? (UserProfileVO) session.getAttribute("user") : null;
 
@@ -75,10 +76,14 @@ public class LoginInterceptor implements HandlerInterceptor {
                 List<String> previousPermissions = user.getPermissions() == null
                         ? new ArrayList<>() : new ArrayList<>(user.getPermissions());
 
-                BeanUtils.copyProperties(dbUser, user, "password");
+                // Separate request snapshots prevent an older concurrent read from mutating this request's grants.
+                UserProfileVO refreshed = new UserProfileVO();
+                BeanUtils.copyProperties(user, refreshed, "password");
+                BeanUtils.copyProperties(dbUser, refreshed, "password");
+                user = refreshed;
                 user.setPassword(null);
                 if (isAdminRole(dbUser.getRole()) || !previousPermissions.isEmpty()) {
-                    user.setPermissions(loadPermissions(dbUser));
+                    user.setPermissions(PermissionGrants.effective(adminPermissionsMapper, dbUser.getUserId(), dbUser.getRole(), dbUser.getUserAccount()));
                 } else {
                     user.setPermissions(new ArrayList<>());
                 }
@@ -132,7 +137,8 @@ public class LoginInterceptor implements HandlerInterceptor {
         // Resolver authentication is its per-board password, checked by the service.
         if ("POST".equalsIgnoreCase(method) && uri.matches("/leaderboard/[0-9]+/resolver")) return true;
 
-        if ("HEAD".equalsIgnoreCase(method) && uri.matches("/leaderboard/[0-9]+/reactions/[0-9]+")) return true;
+        if ("HEAD".equalsIgnoreCase(method) && (uri.matches("/leaderboard/[0-9]+/reactions/[0-9]+")
+                || uri.matches("/file/download/[0-9]+"))) return true;
 
         boolean isAdminPath = isAdministrativePath(uri);
 
@@ -196,17 +202,7 @@ public class LoginInterceptor implements HandlerInterceptor {
                 return sendJsonError(response, 403, "学校报名管理员无权访问该模块");
             }
 
-            // 实时刷新权限（每次请求读库，保证撤销即时生效）
-            AdminPermissions perm = adminPermissionsMapper.selectOne(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<AdminPermissions>().eq("user_id", user.getUserId()));
-            List<String> perms = new ArrayList<>();
-            if (perm != null && StringUtils.hasText(perm.getPermissions())) {
-                try {
-                    ObjectMapper mapper = new ObjectMapper();
-                    perms = mapper.readValue(perm.getPermissions(), mapper.getTypeFactory().constructCollectionType(List.class, String.class));
-                } catch (Exception e) {
-                    org.slf4j.LoggerFactory.getLogger(LoginInterceptor.class).warn("操作失败，请检查请求参数和服务配置");
-                }
-            }
+            List<String> perms = user.getPermissions();
 
             if (uri.startsWith("/admin/dashboard") || uri.equals("/admin") || uri.equals("/admin/")) {
                 return true;
@@ -227,7 +223,6 @@ public class LoginInterceptor implements HandlerInterceptor {
             boolean isSuperAdmin = "supper_admin".equals(role) || "super_admin".equals(role);
             boolean isAdminUser = isSuperAdmin && "admin".equals(user.getUserAccount());
             if (isAdminUser) {
-                if (!perms.contains("manage_permission")) perms.add("manage_permission");
                 return true;
             }
 
@@ -241,8 +236,8 @@ public class LoginInterceptor implements HandlerInterceptor {
             }
 
             if (uri.contains("/certificate/audit") || uri.contains("/admin/certificate/audit") || uri.contains("/admin/certificate-stats") || uri.contains("/admin/certificate/stats") || uri.contains("/admin/certificate/list") || uri.contains("/certificate/admin/")) {
-                // 证书审核/统计/管理要求 manage_cert_grant 细粒度权限
-                if (perms.contains("manage_cert_grant")) return true;
+                // 普通管理员可按授权签发证书，申请审核、统计及荣誉权重继续由超级管理员管理。
+                if (isSuperAdmin && perms.contains("manage_cert_grant")) return true;
                 return sendJsonError(response, 403, "权限不足，无法操作证书管理模块");
             }
 
@@ -308,27 +303,6 @@ public class LoginInterceptor implements HandlerInterceptor {
 
     private boolean hasAdminSegment(String uri) {
         return uri.startsWith("/admin") || uri.contains("/admin/") || uri.endsWith("/admin");
-    }
-
-    private List<String> loadPermissions(Users dbUser) {
-        List<String> permissions = new ArrayList<>();
-        AdminPermissions record = adminPermissionsMapper.selectOne(
-                new QueryWrapper<AdminPermissions>().eq("user_id", dbUser.getUserId()));
-        if (record != null && StringUtils.hasText(record.getPermissions())) {
-            try {
-                ObjectMapper mapper = new ObjectMapper();
-                permissions = mapper.readValue(record.getPermissions(),
-                        mapper.getTypeFactory().constructCollectionType(List.class, String.class));
-            } catch (Exception e) {
-                // 脏权限数据不能阻断普通用户请求，按无额外权限处理。
-            }
-        }
-        if (("supper_admin".equals(dbUser.getRole()) || "super_admin".equals(dbUser.getRole()))
-                && "admin".equals(dbUser.getUserAccount())
-                && !permissions.contains("manage_permission")) {
-            permissions.add("manage_permission");
-        }
-        return permissions;
     }
 
     private boolean isAdminRole(String role) {

@@ -25,7 +25,7 @@ class BoardBalloonAccessTests {
         var service = mock(BoardBalloonService.class);
         when(service.adminSnapshot(9, "school:12")).thenReturn(new BoardBalloonService.AdminSnapshot(
                 "正式赛", List.of(), List.of(), List.of(new BoardBalloonService.Task(
-                        41L, "A", "获奖队", "A01", null, null, "", "PENDING", "计算机学院", "school:12")),
+                        41L, "A", "获奖队", "张同学", "A01", null, null, "", "PENDING", "计算机学院", "school:12")),
                 "school", List.of(new BoardBalloonService.OrganizationOption("school:12", "甲大学 · 计算机学院"),
                         new BoardBalloonService.OrganizationOption("school:13", "乙大学 · 计算机学院")), 1));
         var mvc = MockMvcBuilders.standaloneSetup(new BoardExtrasController(
@@ -37,6 +37,7 @@ class BoardBalloonAccessTests {
                 .andExpect(jsonPath("$.data.organizationDisplay").value("school"))
                 .andExpect(jsonPath("$.data.organizations[1].value").value("school:13"))
                 .andExpect(jsonPath("$.data.tasks[0].organizationKey").value("school:12"))
+                .andExpect(jsonPath("$.data.tasks[0].recipientName").value("张同学"))
                 .andExpect(jsonPath("$.data.tasks[0].seatNumber").value("A01"))
                 .andExpect(jsonPath("$.data.pendingCount").value(1));
         mvc.perform(post("/leaderboard/admin/9/balloons/41/assign")

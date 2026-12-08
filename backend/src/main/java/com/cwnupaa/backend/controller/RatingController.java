@@ -2,20 +2,17 @@ package com.cwnupaa.backend.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cwnupaa.backend.common.Result;
-import com.cwnupaa.backend.entity.RatingTermRecord;
+import com.cwnupaa.backend.vo.RatingContestHistoryVO;
+import com.cwnupaa.backend.vo.RatingBadgeVO;
 import com.cwnupaa.backend.entity.Term;
-import com.cwnupaa.backend.mapper.RatingTermRecordMapper;
+import com.cwnupaa.backend.mapper.RatingCompositionMapper;
 import com.cwnupaa.backend.mapper.TermMapper;
 import com.cwnupaa.backend.service.RatingService;
 import com.cwnupaa.backend.vo.LeaderboardVO;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/rating")
@@ -27,7 +24,7 @@ public class RatingController {
     @Autowired
     private TermMapper termMapper;
     @Autowired
-    private RatingTermRecordMapper ratingTermRecordMapper;
+    private RatingCompositionMapper ratings;
 
     @GetMapping("/leaderboard")
     public Result<List<LeaderboardVO>> getLeaderboard(@RequestParam(required = false) Long termId) {
@@ -52,33 +49,14 @@ public class RatingController {
     }
 
     @GetMapping("/history")
-    public Result<List<Map<String, Object>>> getUserRatingHistory(@RequestParam Long userId) {
-        List<RatingTermRecord> records = ratingTermRecordMapper.selectList(new QueryWrapper<RatingTermRecord>().eq("user_id", userId));
+    public Result<List<RatingContestHistoryVO>> history(@RequestParam long userId) {
+        return Result.success(ratings.selectHistory(userId));
+    }
 
-        if (records.isEmpty()) return Result.success(new ArrayList<>());
-
-        List<Long> termIds = records.stream().map(RatingTermRecord::getTermId).collect(Collectors.toList());
-        List<Term> terms = termMapper.selectBatchIds(termIds);
-        Map<Long, Term> termMap = terms.stream().collect(Collectors.toMap(Term::getTermId, t -> t));
-
-        List<Map<String, Object>> result = records.stream().map(r -> {
-            Map<String, Object> map = new HashMap<>();
-            Term t = termMap.get(r.getTermId());
-            map.put("termName", t != null ? t.getTermName() : "未知学期");
-            map.put("startTime", t != null ? t.getStartTime() : null);
-            map.put("ratingAll", r.getRatingAll());
-            map.put("ratingContest", r.getRatingContest());
-            map.put("ratingCertificate", r.getRatingCertificate());
-            map.put("ratingPractice", r.getRatingPractice());
-            return map;
-        }).sorted((a, b) -> {
-            Object t1 = a.get("startTime");
-            Object t2 = b.get("startTime");
-            if (t1 == null) return -1;
-            if (t2 == null) return 1;
-            return ((Comparable) t1).compareTo(t2);
-        }).collect(Collectors.toList());
-
-        return Result.success(result);
+    @GetMapping("/badges")
+    public Result<List<RatingBadgeVO>> badges(@RequestParam List<Long> ids) {
+        if (ids.isEmpty() || ids.size() > 100 || ids.stream().anyMatch(id -> id == null || id <= 0))
+            return Result.error("每次请查询 1 至 100 个有效的站内用户 ID");
+        return Result.success(ratings.selectBadges(ids.stream().distinct().toList()));
     }
 }

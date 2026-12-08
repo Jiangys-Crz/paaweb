@@ -2,8 +2,8 @@
 
 /* eslint-disable react-hooks/set-state-in-effect */
 
+import FormScreen from '@/app/components/FormScreen';
 import {
-  Alert,
   Button,
   Card,
   Descriptions,
@@ -11,8 +11,6 @@ import {
   Image,
   Form,
   Modal,
-  Popconfirm,
-  Result,
   Select,
   Skeleton,
   Space,
@@ -26,7 +24,6 @@ import {
   DownloadOutlined,
   IdcardOutlined,
   PaperClipOutlined,
-  SmileOutlined,
   TeamOutlined,
   TrophyOutlined
 } from '@ant-design/icons';
@@ -35,6 +32,7 @@ import dayjs from 'dayjs';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import AdvisorInput, { advisorText } from '@/app/components/AdvisorInput';
+import ActivitySignupAction from '@/app/components/ActivitySignupAction';
 import { readStoredUser } from '@/utils/auth';
 import { contestTypeText } from '@/utils/contestDisplay';
 import ActivityLayout from '../../ContestNav';
@@ -72,6 +70,12 @@ const previewMembers = (previewData: Record<string, unknown> | null) => {
   return Array.isArray(members) ? members as Record<string, unknown>[] : [];
 };
 
+interface TicketSession {
+  boardId: number;
+  name: string;
+  downloadOpen: boolean;
+}
+
 interface EventDetail {
   eventId: number;
   name: string;
@@ -94,6 +98,7 @@ interface EventDetail {
 
 export default function SignupDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const loginHref = '/login?returnTo=' + encodeURIComponent(`/contest/signup/${id}#signup-actions`);
   const router = useRouter();
   const user = readStoredUser();
   const [form] = Form.useForm();
@@ -106,6 +111,8 @@ export default function SignupDetailPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [now, setNow] = useState(() => dayjs());
+  const [downloadingTicket, setDownloadingTicket] = useState<number | 'legacy' | null>(null);
+  const [ticketRetryUntil, setTicketRetryUntil] = useState(0);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(dayjs()), 1000);
@@ -136,7 +143,7 @@ export default function SignupDetailPage() {
   }, [data, now]);
 
   const openSignup = async () => {
-    if (!user) return router.push('/login');
+    if (!user) return router.push(loginHref);
     if (user.accountStatus !== 'normal') return message.error('账号状态异常，未进行认证或受限');
     form.setFieldsValue({ isRanking: true, xcpcType: 'official' });
     if (data?.isTeam === 1) {
@@ -202,20 +209,13 @@ export default function SignupDetailPage() {
     } else message.error(res.data.msg || '取消失败');
   };
 
-  const canSignup = data && now.isAfter(data.signupStart) && now.isBefore(data.signupEnd) && data.signupCount < data.maxSignup;
   const signupEnded = data ? !now.isBefore(data.signupEnd) : false;
   const eventEnded = data ? !now.isBefore(data.eventEnd) : false;
   const signupStatus = String(signupInfo?.status || 'none');
   const signed = signupStatus === 'approved' || signupStatus === 'pending';
-  const signupButtonText = data
-    ? signupEnded
-      ? '已结束'
-      : data.signupCount >= data.maxSignup
-        ? '名额已满'
-        : '立即报名'
-    : '立即报名';
   const credentialList = Array.isArray(signupInfo?.memberCredentials) ? signupInfo.memberCredentials : [];
-  const hasAdmissionTicketInfo = Boolean(data?.admissionTicketOpen) && !eventEnded && signupStatus === 'approved' && (
+  const ticketSessions = Array.isArray(signupInfo?.admissionTickets) ? signupInfo.admissionTickets as TicketSession[] : [];
+  const hasAdmissionTicketInfo = ticketSessions.length === 0 && Boolean(data?.admissionTicketOpen) && !eventEnded && signupStatus === 'approved' && (
     Boolean(signupInfo?.contestAccount && signupInfo?.contestPassword && signupInfo?.seatNumber)
     || credentialList.some((item) => {
       const credential = item as Record<string, unknown>;
@@ -223,44 +223,59 @@ export default function SignupDetailPage() {
     })
   );
 
-  const downloadAdmissionTicket = async () => {
-    if (!data) return;
+  const downloadAdmissionTicket = async (session?: TicketSession) => {
+    if (!data || downloadingTicket !== null || Date.now() < ticketRetryUntil) return;
+    setDownloadingTicket(session?.boardId ?? 'legacy');
     try {
       const response = await axios.get('/api/event/admission-ticket', {
-        params: { eventId: data.eventId },
+        params: { eventId: data.eventId, boardId: session?.boardId },
         responseType: 'blob',
       });
       const url = window.URL.createObjectURL(response.data);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${data.name}_参赛证明.pdf`;
+      link.download = `${data.name}${session ? `_${session.name}` : ''}_参赛证明.pdf`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       window.setTimeout(() => window.URL.revokeObjectURL(url), 30_000);
     } catch (error: unknown) {
-      const blob = (error as { response?: { data?: Blob } })?.response?.data;
+      const response = axios.isAxiosError<Blob>(error) ? error.response : undefined;
+      if (response?.status === 429 || response?.status === 503) {
+        const seconds = Number(response.headers['retry-after']);
+        const retryAfter = Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 3;
+        setTicketRetryUntil(Date.now() + retryAfter * 1000);
+        message.warning(`参赛证明下载繁忙，请 ${retryAfter} 秒后重试`);
+        return;
+      }
+      const blob = response?.data;
       const text = blob instanceof Blob ? await blob.text() : '';
       message.error(text || '参赛证明下载失败');
+    } finally {
+      setDownloadingTicket(null);
     }
   };
+  const ticketDownloadDisabled = downloadingTicket !== null || now.valueOf() < ticketRetryUntil;
 
   return (
     <ActivityLayout>
-      <section className="activity-content">
+      <section className="activity-content activity-reading">
         <Button className="bits-ghost-button" icon={<ArrowLeftOutlined />} onClick={() => router.push('/contest/signup')} style={{ marginBottom: 16 }}>返回赛事报名</Button>
         <Skeleton loading={loading} active paragraph={{ rows: 8 }}>
           {data && (
             <Card className="content-main-card intro-content-card" variant="borderless" style={{ width: 'min(980px, 100%)', margin: '0 auto' }}>
-              <div className="activity-detail-heading" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
+              <div className="activity-detail-heading">
                 <Title level={2} style={{ margin: 0 }}>{data.name}</Title>
-                <Space><Button className="bits-ghost-button" icon={<TeamOutlined />} onClick={() => router.push(`/contest/signup/${id}/list`)}>报名名单公示</Button>{status}</Space>
               </div>
+              <ActivitySignupAction period={status} status={signupStatus} loggedIn={!!user}
+                started={!now.isBefore(data.signupStart)} ended={signupEnded} full={data.signupCount >= data.maxSignup}
+                loading={submitting} onSignup={openSignup} onCancel={cancelSignup} onLogin={() => router.push(loginHref)} />
               <Space wrap className="activity-meta-row" style={{ marginBottom: 20 }}>
                 <Tag color={data.isTeam ? 'purple' : 'blue'}>{data.isTeam ? '团队赛' : '个人赛'}</Tag>
                 {data.type && <Tag color="cyan">{contestTypeText(data.type)}</Tag>}
                 <span><TrophyOutlined /> 分类：{data.categoryName || '校内赛'}</span>
                 <span><TeamOutlined /> 报名：{data.signupCount}/{data.maxSignup}</span>
+                <Button type="link" onClick={() => router.push(`/contest/signup/${id}/list`)}>报名名单公示</Button>
               </Space>
               
               <Divider style={{ margin: '0 0 24px 0' }} />
@@ -273,7 +288,7 @@ export default function SignupDetailPage() {
               
               <div className="center-readable">
                 <Title level={4} style={{ marginTop: 24, marginBottom: 16 }}>赛事详情</Title>
-                <MarkdownContent content={data.description} />
+                <MarkdownContent readingControls content={data.description} />
               </div>
               
               {!!data.attachments?.length && (
@@ -283,49 +298,39 @@ export default function SignupDetailPage() {
                 </section>
               )}
               
-              <Divider style={{ margin: '24px 0' }} />
-              
-              <div className="signup-action-zone">
-                {!user ? <Button className="bits-primary-button" onClick={() => router.push('/login')}>请登录后报名</Button> : signed ? (
-                  <Result
-                    status="success"
-                    icon={<SmileOutlined />}
-                    title={signupStatus === 'approved' ? '您已成功报名' : '报名审核中'}
-                    subTitle={<Space wrap>{signupInfo?.teamName ? <Tag>{String(signupInfo.teamName)}</Tag> : null}{signupInfo?.advisor ? <span>指导老师：{String(signupInfo.advisor)}</span> : null}</Space>}
-                    extra={
-                      <Space wrap>
-                        {hasAdmissionTicketInfo && <Button type="primary" icon={<DownloadOutlined />} onClick={downloadAdmissionTicket}>下载参赛证明 PDF</Button>}
-                        {signupEnded ? <Button disabled>报名已结束</Button> : <Popconfirm title="确定取消报名？" onConfirm={cancelSignup}><Button danger>取消报名</Button></Popconfirm>}
-                      </Space>
-                    }
-                  />
-                ) : (
-                  <>
-                    {signupStatus === 'rejected' && <Alert type="error" showIcon message="报名已拒绝，可重新提交报名。" />}
-                    <Button className="bits-primary-button" disabled={!canSignup} onClick={openSignup}>{signupButtonText}</Button>
-                  </>
-                )}
-              </div>
               {user?.userId && signed && (
-                <div className="signup-action-zone" style={{ marginTop: 16 }}>
-                  <Button icon={<IdcardOutlined />} onClick={() => router.push(`/profile/${user.userId}?edit=id-photo`)}>
-                    修改证件照
-                  </Button>
-                </div>
+                <section className="signup-materials" aria-label="我的参赛事项">
+                  <Title level={4}>我的参赛事项</Title>
+                  <Space wrap>
+                    {signupInfo?.teamName ? <Tag>{String(signupInfo.teamName)}</Tag> : null}
+                    {signupInfo?.advisor ? <span>指导老师：{String(signupInfo.advisor)}</span> : null}
+                    {signupStatus === 'approved' && ticketSessions.map(session => (
+                      <Button key={session.boardId} type="primary" icon={<DownloadOutlined />}
+                        loading={downloadingTicket === session.boardId} disabled={!session.downloadOpen || ticketDownloadDisabled}
+                        onClick={() => downloadAdmissionTicket(session)}>
+                        {session.downloadOpen ? `下载${session.name}参赛证明` : `${session.name}证明未开放`}
+                      </Button>
+                    ))}
+                    {hasAdmissionTicketInfo && <Button type="primary" icon={<DownloadOutlined />}
+                      loading={downloadingTicket === 'legacy'} disabled={ticketDownloadDisabled}
+                      onClick={() => downloadAdmissionTicket()}>下载参赛证明 PDF</Button>}
+                    <Button icon={<IdcardOutlined />} onClick={() => router.push(`/profile/${user.userId}/edit?section=id-photo&returnTo=${encodeURIComponent('/contest/signup/' + id + '#signup-actions')}`)}>修改证件照</Button>
+                  </Space>
+                </section>
               )}
             </Card>
           )}
         </Skeleton>
       </section>
-      <Modal title="填写报名信息" open={signupOpen} onCancel={() => setSignupOpen(false)} onOk={previewSignup} confirmLoading={submitting} okText="预览报名">
+      <FormScreen title="填写报名信息" open={signupOpen} onCancel={() => setSignupOpen(false)} onOk={previewSignup} confirmLoading={submitting} okText="预览报名">
         <Form form={form} layout="vertical">
           {data?.isTeam === 1 && <Form.Item name="teamId" label="参赛队伍" rules={[{ required: true }]}><Select options={myTeams.map(team => ({ value: team.teamId as number, label: String(team.teamName) }))} /></Form.Item>}
           {data?.type === 'GPLT' ? <Form.Item name="gpltGroup" label="参赛组别" rules={[{ required: true }]}><Select options={['星芒初绽', '长风破浪', '凌霄问鼎'].map(value => ({ value, label: value }))} /></Form.Item> : data?.type === 'LANQIAO' ? <Form.Item name="lanqiaoGroup" label="参赛组别" rules={[{ required: true }]}><Select options={['C/C++程序设计', 'Python程序设计', 'Java软件开发'].map(value => ({ value, label: value }))} /></Form.Item> : <Form.Item name="xcpcType" label="参赛类型" rules={[{ required: true }]}><Select options={[{ value: 'official', label: '正式参赛' }, { value: 'girl', label: '女生队伍' }, { value: 'star', label: '打星参赛' }]} /></Form.Item>}
           <Form.Item name="advisor" label="指导老师"><AdvisorInput /></Form.Item>
           <Form.Item name="isRanking" label="参与排名" valuePropName="checked"><Switch /></Form.Item>
         </Form>
-      </Modal>
-      <Modal title="报名信息预览" open={previewOpen} onCancel={() => setPreviewOpen(false)} onOk={confirmSignup} confirmLoading={submitting} okText="确认提交">
+      </FormScreen>
+      <FormScreen title="报名信息预览" open={previewOpen} onCancel={() => setPreviewOpen(false)} onOk={confirmSignup} confirmLoading={submitting} okText="确认提交">
         {previewData && (
           <Space direction="vertical" size={16} style={{ width: '100%' }}>
             <Descriptions bordered size="small" column={1}>
@@ -367,7 +372,7 @@ export default function SignupDetailPage() {
             </div>
           </Space>
         )}
-      </Modal>
+      </FormScreen>
     </ActivityLayout>
   );
 }

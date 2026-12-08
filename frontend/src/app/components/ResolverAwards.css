@@ -1,4 +1,5 @@
 .resolver-award-view,.resolver-group-view { position:absolute; z-index:6; inset:0; overflow:hidden; container-type:size; font-family:ResolverReference,ResolverFont,sans-serif; }
+.icpc-resolver:has([data-resolver-scroll]) { touch-action:pan-y; }
 .resolver-award-plaque.female { background:#2b223c; border-color:#8a749e; color:#e5d4f4; }
 .resolver-award-view { display:grid; grid-template-columns:75% 25%; background:#0b1220; color:#f0f4fb; animation:resolver-award-fade .18s ease-out both; }
 .resolver-award-visual { position:relative; min-width:0; overflow:hidden; display:flex; align-items:center; justify-content:center; background:radial-gradient(ellipse at center,#1b2a3e 0%,#0b1220 85%); }
@@ -8,8 +9,8 @@
 @keyframes resolver-award-fade { from { opacity:0; } to { opacity:1; } }
 .resolver-award-panel { position:relative; min-width:0; display:flex; flex-direction:column; padding:2.8cqh 1.4cqh 1cqh; overflow:hidden; background:#121e2f; }
 .resolver-award-watermark { position:absolute; top:3.5cqh; left:70%; width:50%; height:auto; aspect-ratio:1; max-height:24cqh; transform:translateX(-50%); object-fit:contain; opacity:.34; filter:brightness(1.5) saturate(1.05); pointer-events:none; }
-.resolver-award-fields { position:relative; z-index:1; flex:1; min-height:0; overflow:auto; scrollbar-color:#536984 transparent; }
-.resolver-award-field { padding:.9cqh 0 1cqh; border-bottom:1px solid #29394c; }
+.resolver-award-fields { position:relative; z-index:1; display:flex; flex-direction:column; flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; touch-action:pan-y; scrollbar-color:#536984 transparent; }
+.resolver-award-field { flex-shrink:0; padding:.9cqh 0 1cqh; border-bottom:1px solid #29394c; }
 .resolver-award-field-heading { display:flex; justify-content:space-between; align-items:baseline; gap:4px; color:#9eafc4; font-size:1.8cqh; font-weight:700; line-height:1.05; letter-spacing:.05em; }
 .resolver-award-field-heading span { min-width:0; overflow-wrap:anywhere; }
 .resolver-award-field-heading span:last-child { text-align:right; font-size:1.4cqh; letter-spacing:.09em; }
@@ -71,13 +72,13 @@
 }
 .resolver-compact .resolver-award-panel { display:block; min-height:0; padding:10px 14px 14px; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; }
 .resolver-compact .resolver-award-watermark { width:72px; max-height:72px; left:auto; right:12px; top:10px; transform:none; opacity:.14; }
-.resolver-compact .resolver-award-fields { display:flex; flex-direction:column; overflow:visible; }
+.resolver-compact .resolver-award-fields { overflow:visible; }
 .resolver-compact .resolver-award-field { display:grid; grid-template-columns:4.3em minmax(0, 1fr); align-items:baseline; gap:4px 10px; padding:7px 0; font-size:13px; }
 .resolver-compact .resolver-award-field-heading { font-size:13px; line-height:1.4; letter-spacing:normal; }
 .resolver-compact .resolver-award-field-heading span:last-child, .resolver-compact .resolver-award-stats small { display:none; }
 .resolver-compact .resolver-award-field-value, .resolver-compact .resolver-award-field.prominent .resolver-award-field-value { padding:0; text-align:left; font-size:16px; line-height:1.4; }
 .resolver-compact .resolver-award-panel .resolver-overflow, .resolver-compact .resolver-award-panel .resolver-overflow-text { width:auto; white-space:normal; overflow-wrap:anywhere; animation:none; transform:none; }
-.resolver-compact .resolver-award-field.resolver-award-prizes { order:-1; border-bottom:1px solid #33445b; padding:0 0 9px; }
+.resolver-compact .resolver-award-field.resolver-award-prizes { border-bottom:1px solid #33445b; padding:7px 0 9px; }
 .resolver-compact .resolver-award-group-name { margin:0; font-size:13px; text-align:center; }
 .resolver-compact .resolver-award-plaque-content { gap:2px; align-items:center; }
 .resolver-compact .resolver-award-plaque { grid-column:1/-1; min-height:34px; margin:0; padding:6px 12px; font-size:19px; }

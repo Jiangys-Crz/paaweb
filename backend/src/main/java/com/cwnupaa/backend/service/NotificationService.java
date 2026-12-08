@@ -8,6 +8,7 @@ import com.cwnupaa.backend.entity.Users;
 import com.cwnupaa.backend.mapper.NotificationMapper;
 import com.cwnupaa.backend.mapper.UserMapper;
 import com.cwnupaa.backend.manager.SseNotificationManager;
+import com.cwnupaa.backend.utils.SecurityUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
@@ -52,7 +53,7 @@ public class NotificationService {
     }
 
     public IPage<Notification> getMyNotifications(Long userId, Integer page, Integer size) {
-        Page<Notification> pageParam = new Page<>(page, size);
+        Page<Notification> pageParam = new Page<>(SecurityUtils.normalizePage(page), SecurityUtils.clampPageSize(size));
         QueryWrapper<Notification> query = new QueryWrapper<>();
         query.eq("receiver_id", userId).orderByDesc("create_time");
         return notificationMapper.selectPage(pageParam, query);

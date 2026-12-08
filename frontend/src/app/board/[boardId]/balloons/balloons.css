@@ -29,12 +29,14 @@
 .balloon-task { padding: 15px; display: grid; gap: 10px; min-width: 0; }
 .balloon-task-active { border: 2px solid #1659be; }
 .balloon-task-active .balloon-button { width: 100%; min-height: 48px; }
-.balloon-task-heading, .balloon-task-person { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.balloon-task-heading > strong { font-size: 19px; overflow-wrap: anywhere; }
-.balloon-task-color { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 13px; color: #52627a; }
+.balloon-task-problem { font-size: 19px; overflow-wrap: anywhere; }
+.balloon-task-details { margin: 0; display: grid; gap: 6px; }
+.balloon-task-details > div { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.balloon-task-details dt { color: #52627a; font-size: 14px; }
+.balloon-task-details dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.balloon-task-color { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.balloon-task-color code { font-size: 12px; font-weight: normal; color: #52627a; }
 .balloon-swatch { width: 14px; height: 14px; border: 1px solid #0003; border-radius: 50%; display: inline-block; }
-.balloon-task-person { color: #52627a; font-size: 14px; overflow-wrap: anywhere; }
-.balloon-task-person strong { color: #172339; text-align: right; }
 .balloon-count { background: #e5edf8; color: #23426e; border-radius: 10px; padding: 2px 8px; font-size: 13px; vertical-align: middle; }
 .balloon-page .balloon-empty { padding: 22px; color: #52627a; text-align: center; }
 .balloon-runner { padding-inline: max(20px, calc((100% - 1000px) / 2)); }
@@ -71,7 +73,6 @@
 .balloon-color-import summary { cursor: pointer; }
 .balloon-color-import .balloon-settings { margin-top: 12px; }
 .balloon-runner .balloon-header > div:first-child { min-width: 0; overflow-wrap: anywhere; }
-.balloon-runner .balloon-task-person strong { font-size: 16px; }
 .balloon-runner .balloon-swatch { width: 20px; height: 20px; }
 .balloon-runner .balloon-button, .balloon-page-login .balloon-button { min-height: 44px; }
 .balloon-login input { min-height: 48px; font-size: 16px; }
@@ -85,7 +86,6 @@
   }
   .balloon-runner .balloon-header { gap: 12px; margin-bottom: 20px; }
   .balloon-runner .balloon-card-grid { grid-template-columns: minmax(0, 1fr); }
-  .balloon-runner .balloon-task-person { align-items: flex-start; flex-direction: column-reverse; gap: 4px; }
-  .balloon-runner .balloon-task-person strong { font-size: 19px; text-align: start; }
+  .balloon-runner .balloon-task-details > div:first-child dd { font-size: 19px; }
   .balloon-runner .balloon-task-active .balloon-button { min-height: 52px; }
 }

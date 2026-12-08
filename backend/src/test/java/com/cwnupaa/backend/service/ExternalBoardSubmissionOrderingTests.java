@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cwnupaa.backend.dto.ExternalBoardConfigDTO.ProblemConfig;
 import com.cwnupaa.backend.entity.*;
 import com.cwnupaa.backend.mapper.*;
+import com.cwnupaa.backend.vo.BoardVO.AwardStanding;
 import com.cwnupaa.backend.vo.RankItemVO;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -11,7 +12,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -80,7 +80,7 @@ class ExternalBoardSubmissionOrderingTests {
             var team = new SignupTeam();
             team.setSignupId(id);
             team.setIsRanking(1);
-            team.setType("GPLT".equals(type) ? "星芒初绽" : "official");
+            team.setType("GPLT".equals(type) ? (id <= 3 ? "星芒初绽" : "长风破浪") : "official");
             teamSignups.add(team);
             var member = new SignupTeamDetail();
             member.setSignupTeamId(id);
@@ -146,8 +146,8 @@ class ExternalBoardSubmissionOrderingTests {
             assertThat(frozen.getProblemStatus().get("A").getStatus()).isEqualTo("PENDING");
             assertThat(rows.get(0).getPenaltyMillis()).isEqualTo(5 * 60 * 1000L);
         } else {
-            assertThat(rows.get(0).getTotalScore()).isEqualTo(100);
-            assertThat(rows.get(1).getTotalScore()).isEqualTo(80);
+            assertThat(rows.get(0).getTotalScore()).isEqualByComparingTo("100");
+            assertThat(rows.get(1).getTotalScore()).isEqualByComparingTo("80");
         }
         var json = new ObjectMapper();
         assertThat(json.writeValueAsString(compileError)).contains("\"submitted\":true").doesNotContain("hasSubmission");
@@ -158,10 +158,10 @@ class ExternalBoardSubmissionOrderingTests {
             // Later lower scores and CE must replace the old AC, not fall back.
             records.add(submission(5, "Wrong Answer", 20, 30));
             assertThat(service.getBoardDetail(7L, null, scope, null, null).getRows())
-                    .filteredOn(row -> row.getItemId() == 105L).extracting(RankItemVO::getTotalScore).containsExactly(20);
+                    .filteredOn(row -> row.getItemId() == 105L).extracting(row -> row.getTotalScore().intValueExact()).containsExactly(20);
             records.add(submission(5, "Compile Error", 100, 31));
             assertThat(service.getBoardDetail(7L, null, scope, null, null).getRows())
-                    .filteredOn(row -> row.getItemId() == 105L).extracting(RankItemVO::getTotalScore).containsExactly(0);
+                    .filteredOn(row -> row.getItemId() == 105L).extracting(row -> row.getTotalScore().intValueExact()).containsExactly(0);
             var upstreamLast = submission(6, "Wrong Answer", 30, 40);
             upstreamLast.setRid("proctor:z");
             var arrivedLast = submission(6, "Wrong Answer", 70, 40);
@@ -170,16 +170,45 @@ class ExternalBoardSubmissionOrderingTests {
             records.add(arrivedLast);
             records.add(submission(6, "Cancelled", 0, 41));
             assertThat(service.getBoardDetail(7L, null, scope, null, null).getRows())
-                    .filteredOn(row -> row.getItemId() == 106L).extracting(RankItemVO::getTotalScore).containsExactly(30);
+                    .filteredOn(row -> row.getItemId() == 106L).extracting(row -> row.getTotalScore().intValueExact()).containsExactly(30);
         }
 
-        long replay = start.plusMinutes(1).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        if ("GPLT".equals(type)) {
+            assertThat(rows).filteredOn(row -> "Gold".equals(row.getMedal()))
+                    .extracting(RankItemVO::getItemId).containsExactly(offset + 5);
+            var grade = service.getBoardDetail(7L, null, scope, "星芒初绽", null).getRows();
+            assertThat(grade).hasSize(3);
+            assertThat(grade.getFirst().getRank()).isEqualTo(1);
+            assertThat(grade).extracting(RankItemVO::getMedal).containsExactly("Gold", "Gold", null);
+            var export = service.getBoardDetail(7L, null, scope, null, null, true);
+            assertThat(export.getExportScoredGroups().get("星芒初绽"))
+                    .extracting(AwardStanding::medal).containsExactly("Gold", "Gold", null);
+            assertThat(export.getExportScoredGroups().get("长风破浪").getFirst())
+                    .isEqualTo(new AwardStanding(offset + 5, 1, "Gold"));
+        }
+
+        long replay = start.plusMinutes(1).atZone(ExternalBoardService.CONTEST_ZONE).toInstant().toEpochMilli();
         List<RankItemVO> replayRows = service.getBoardDetail(7L, replay, scope, null, null).getRows();
         assertThat(replayRows.get(0).getItemId()).isEqualTo(offset + 2);
         assertThat(replayRows).filteredOn(RankItemVO::getHasSubmission).hasSize(1);
         assertThat(replayRows).filteredOn(RankItemVO::isSubmitted).extracting(RankItemVO::getItemId).containsExactly(offset + 2);
         assertThat(service.getBoardDetail(8L, null, scope, null, null).getRows())
                 .noneMatch(RankItemVO::getHasSubmission);
+
+        // A finalized AC during the public freeze counts for settlement. GPLT always uses individuals.
+        var finalized = service.ratingRows(7L, service.boardEvent(7L));
+        if (!("GPLT".equals(type) && teamRows)) {
+            var anyone = finalized.stream().filter(r -> r.getItemId() == offset + 4).findFirst().orElseThrow();
+            if ("XCPC".equals(type)) assertThat(anyone.getSolved()).isOne();
+            else assertThat(anyone.getTotalScore()).isEqualByComparingTo("100");
+        }
+        records.add(submission(1, "System Error", 0, 7));
+        assertThat(service.ratingRows(7L, service.boardEvent(7L)))
+                .filteredOn(r -> r.getItemId() == (teamRows && !"GPLT".equals(type) ? 1 : 101))
+                .singleElement().matches(r -> !r.getHasSubmission());
+        records.add(submission(1, "Judging", 0, 8));
+        assertThat(service.ratingRows(7L, service.boardEvent(7L))).isNull();
+        assertThat(service.boardEvent(7L).getUnfrozen()).isFalse();
     }
 
     private SubmitRecord submission(long id, String verdict, int score, int minute) {

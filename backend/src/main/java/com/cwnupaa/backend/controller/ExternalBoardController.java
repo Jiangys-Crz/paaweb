@@ -6,32 +6,56 @@ import com.cwnupaa.backend.service.ExternalBoardService;
 import com.cwnupaa.backend.vo.BoardStatsVO;
 import com.cwnupaa.backend.vo.BoardVO;
 import com.cwnupaa.backend.vo.UserProfileVO;
+import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.OptBoolean;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.List;
+import java.util.concurrent.Semaphore;
+import java.util.function.Supplier;
 import com.cwnupaa.backend.vo.ExternalBoardSummaryVO;
 
 @RestController
 @RequestMapping("/leaderboard")
 public class ExternalBoardController {
+    private final Semaphore resolverSlots = new Semaphore(2);
 
     @Autowired
     private ExternalBoardService externalBoardService;
     @Autowired
     private com.cwnupaa.backend.service.ResolverPhotoService resolverPhotoService;
 
+    @GetMapping("/time")
+    public ResponseEntity<Result<Long>> serverTime() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(Result.success(System.currentTimeMillis()));
+    }
+
     @GetMapping("/list")
     public Result<List<ExternalBoardSummaryVO>> listPublic(@RequestParam(required = false) String keyword) {
         return Result.success(externalBoardService.listBoards(null, true, keyword));
+    }
+
+    @GetMapping("/list/page")
+    public Result<ExternalBoardService.BoardListPage> listPublicPage(
+            @RequestParam(defaultValue = "latest") String season,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "12") int pageSize) {
+        return Result.success(externalBoardService.listPublicBoards(season, keyword, page, pageSize));
     }
 
     @GetMapping("/info/{boardId}")
@@ -39,16 +63,37 @@ public class ExternalBoardController {
         return Result.success(externalBoardService.boardInfo(boardId));
     }
 
+    @GetMapping("/admin/boards")
+    public Result<List<ExternalBoardSummaryVO>> listAdmin(@RequestParam(required = false) String keyword) {
+        return Result.success(externalBoardService.listBoards(null, false, keyword));
+    }
+
+    @GetMapping("/admin/seasons")
+    public Result<ExternalBoardService.BoardSeasons> listAdminSeasons() {
+        return Result.success(externalBoardService.listAdminSeasons());
+    }
+
     @GetMapping("/admin/event/{eventId}/boards")
     public Result<List<ExternalBoardSummaryVO>> listForEvent(@PathVariable Long eventId) {
         return Result.success(externalBoardService.listBoards(eventId, false, null));
     }
 
-    public record CreateBoardRequest(Long eventId, String name) {}
+    public record CreateBoardRequest(
+            Long eventId,
+            String name,
+            String season,
+            String type,
+            Integer isTeam,
+            String practiceUrl,
+            @JsonFormat(pattern = "uuuu-MM-dd HH:mm:ss", lenient = OptBoolean.FALSE) LocalDateTime actualStartTime,
+            @JsonFormat(pattern = "uuuu-MM-dd HH:mm:ss", lenient = OptBoolean.FALSE) LocalDateTime actualEndTime,
+            @JsonFormat(pattern = "uuuu-MM-dd HH:mm:ss", lenient = OptBoolean.FALSE) LocalDateTime freezeTime) {}
 
     @PostMapping("/admin/boards")
     public Result<ExternalBoardConfigDTO> create(@RequestBody CreateBoardRequest request) {
-        return Result.success(externalBoardService.createBoard(request.eventId(), request.name()));
+        return Result.success(externalBoardService.createBoard(request.eventId(), request.name(), request.type(),
+                request.isTeam(), request.practiceUrl(), request.season(),
+                request.actualStartTime(), request.actualEndTime(), request.freezeTime()));
     }
 
     @DeleteMapping("/admin/boards/{boardId}")
@@ -60,8 +105,13 @@ public class ExternalBoardController {
     @GetMapping("/{boardId}")
     public Result<BoardVO> getLeaderboard(@PathVariable Long boardId, @RequestParam(required = false) Long timePoint, @RequestParam(defaultValue = "team") String scope, // team or personal
                                           @RequestParam(required = false) String group,
+                                          @RequestParam(defaultValue = "false") boolean exportGroupAwards,
                                           @RequestAttribute(value = "user", required = false) UserProfileVO currentUser) {
-        return Result.success(externalBoardService.getBoardDetail(boardId, timePoint, scope, group, currentUser));
+        if (timePoint == null && !exportGroupAwards && (group == null || group.isBlank() || "all".equals(group))
+                && (currentUser == null || !"supper_admin".equals(currentUser.getRole()) && !"admin".equals(currentUser.getRole()))) {
+            return Result.success(externalBoardService.getPublicLiveBoard(boardId, scope));
+        }
+        return Result.success(externalBoardService.getBoardDetail(boardId, timePoint, scope, group, currentUser, exportGroupAwards));
     }
 
     public record ResolverRequest(String password) {}
@@ -69,7 +119,8 @@ public class ExternalBoardController {
     @PostMapping("/{boardId}/resolver")
     public org.springframework.http.ResponseEntity<Result<Map<String, Object>>> resolver(
             @PathVariable Long boardId, @RequestBody(required = false) ResolverRequest request, jakarta.servlet.http.HttpServletRequest httpRequest) {
-        var result = externalBoardService.resolveBoard(boardId, request == null ? null : request.password(), httpRequest.getRemoteAddr());
+        var result = readResolver(() -> externalBoardService.resolveBoard(boardId,
+                request == null ? null : request.password(), httpRequest.getRemoteAddr()));
         return org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(Result.success(result));
     }
 
@@ -78,6 +129,26 @@ public class ExternalBoardController {
             @RequestAttribute(value = "user", required = false) UserProfileVO currentUser) {
         return org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
                 .body(Result.success(externalBoardService.resolverParticipants(boardId, currentUser)));
+    }
+
+    @PostMapping("/admin/{boardId}/resolver/preview")
+    public org.springframework.http.ResponseEntity<Result<Map<String, Object>>> resolverPreview(@PathVariable Long boardId,
+            @RequestAttribute(value = "user", required = false) UserProfileVO currentUser, HttpServletRequest request) {
+        BoardExtrasController.requireSameOrigin(request);
+        return org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(Result.success(readResolver(() -> externalBoardService.previewResolver(boardId, currentUser))));
+    }
+
+    private Map<String, Object> readResolver(Supplier<Map<String, Object>> load) {
+        // Admission happens before opening the repeatable-read transaction.
+        if (!resolverSlots.tryAcquire()) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "正在准备其他滚榜数据，请稍后重试");
+        }
+        try {
+            return load.get();
+        } finally {
+            resolverSlots.release();
+        }
     }
 
     @GetMapping("/admin/{boardId}/resolver/photos")
@@ -129,7 +200,8 @@ public class ExternalBoardController {
 
     @GetMapping("/{boardId}/stats")
     public Result<BoardStatsVO> getStats(@PathVariable Long boardId, @RequestParam(required = false) Long timePoint) {
-        return Result.success(externalBoardService.getStatistics(boardId, timePoint));
+        return Result.success(timePoint == null ? externalBoardService.getPublicLiveStatistics(boardId)
+                : externalBoardService.getStatistics(boardId, timePoint));
     }
 
     @GetMapping("/submissions/{boardId}")

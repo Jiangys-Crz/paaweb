@@ -31,6 +31,7 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
       HYDRO_BASE_URL: ${HYDRO_BASE_URL:-}
       QQ_BOT_IMAGE_HOSTS: ${QQ_BOT_IMAGE_HOSTS:-}
+      QQ_BOT_ASSOCIATION_SIGNATURE: ${QQ_BOT_ASSOCIATION_SIGNATURE:-}
       CRAWLER_SERVICE_URL: ${CRAWLER_SERVICE_URL:-http://localhost:8000}
       SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-}
       SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-587}
@@ -47,6 +48,7 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
       - uploads:/app/uploads
+      - ${CERTIFICATE_FONTS_DIR:-./data/certificate-fonts}:/app/certificate-fonts:ro
     depends_on:
       db:
         condition: service_healthy

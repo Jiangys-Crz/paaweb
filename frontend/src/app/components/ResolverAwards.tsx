@@ -7,7 +7,42 @@ import type { RankItem } from '@/types/leaderboard';
 import './ResolverAwards.css';
 
 export type ResolverAwardRow = RankItem & { photo?: string; photoThumbnail?: string; hasTeamPhoto?: boolean; englishName?: string; coach?: string; firstSolveIds?: string[]; displayRank?: number | string; resolved?: number; cost?: number };
-export type ResolverAward = { citation: string; type: string };
+export type ResolverAward = { citation: string; type: string; medal?: string | null; awardGroupId?: number };
+type AwardResultsGroup = { id?: number; name: string; awards: (ResolverAward & { participantIds: number[] })[] };
+type AwardResultsStep = {
+  type: string; awardGroupId?: number; participantId?: number | null; participantIds?: number[];
+  awards?: ResolverAward[]; citation?: string; citations?: string[]; awardType?: string; medal?: string | null;
+};
+
+export function collectResolverAwards(steps: AwardResultsStep[], overallName: string, groups: { id: number; name: string }[]): AwardResultsGroup[] {
+  const sections: AwardResultsGroup[] = [{ name: overallName, awards: [] }, ...groups.map(({ id, name }) => ({ id, name, awards: [] }))];
+  const byGroup = new Map(sections.map(section => [section.id, section]));
+  for (const step of steps) {
+    if (step.type === 'award' && step.participantId != null) {
+      const awards: ResolverAward[] = step.awards?.length ? step.awards : (step.citations ?? (step.citation ? [step.citation] : []))
+        .map(citation => ({ citation, type: 'Other' }));
+      for (const award of awards) {
+        const section = byGroup.get(award.awardGroupId ?? step.awardGroupId);
+        if (section) addRecipients(section, { ...award, medal: award.type === 'Medal' ? award.medal ?? step.medal : undefined }, [step.participantId]);
+      }
+    } else if (step.type === 'listAward' && step.citation && step.participantIds?.length) {
+      const section = byGroup.get(step.awardGroupId);
+      if (section) addRecipients(section, { citation: step.citation, type: step.awardType ?? 'Other', medal: step.medal ?? undefined }, step.participantIds);
+    }
+  }
+  return sections.filter(section => section.awards.length > 0);
+}
+
+function addRecipients(section: AwardResultsGroup, award: ResolverAward, participantIds: number[]) {
+  const existing = section.awards.find(prize => prize.citation === award.citation && prize.type === award.type
+    && (prize.medal ?? null) === (award.medal ?? null));
+  if (existing) {
+    existing.participantIds = Array.from(new Set([...existing.participantIds, ...participantIds]));
+  } else {
+    section.awards.push({ ...award, participantIds: Array.from(new Set(participantIds)) });
+  }
+}
+
 export type ResolverAwardDisplay = { theme?: 'dark' | 'light'; showOrganizationLogo?: boolean; showTeamPhoto?: boolean; showOrganization?: boolean; showMembers?: boolean };
 type Shared = { display?: ResolverAwardDisplay };
 
@@ -78,10 +113,15 @@ function AwardField({ label, english, value, prominent = false }: { label: strin
   return <div className={`resolver-award-field${prominent ? ' prominent' : ''}`}><div className="resolver-award-field-heading"><span>{label}</span><span>{english}</span></div><OverflowText className="resolver-award-field-value" value={value} /></div>;
 }
 
-export function ResolverAwardView({ row, citations = [], awards, medal, display, groupName, groupRank = false }: Shared & { row: ResolverAwardRow; citations?: string[]; awards?: ResolverAward[]; medal?: string | null; showInfo?: boolean; groupName?: string; groupRank?: boolean }) {
-  const shownAwards = (awards ?? citations.map(citation => ({ citation, type: 'Other' }))).filter(award => award.type !== 'First to Solve');
+export function ResolverAwardView({ row, citations = [], awards, groups, medal, display, groupName, groupRank = false, personal = false }: Shared & { row: ResolverAwardRow; citations?: string[]; awards?: ResolverAward[]; groups?: AwardResultsGroup[]; medal?: string | null; groupName?: string; groupRank?: boolean; personal?: boolean }) {
   const medalKind = medal && Object.hasOwn(medalNames, medal) ? medal as MedalKind : undefined;
-  const visualKind = medalKind || shownAwards.map(award => podiumKinds[award.type]).find(Boolean);
+  const fallbackAwards: ResolverAward[] = awards ?? citations.map(citation => ({ citation, type: 'Other' }));
+  const shownAwards = groups
+    ? groups.flatMap(group => group.awards.filter(award => award.participantIds.includes(row.itemId))
+      .map(award => ({ ...award, groupName: group.name })))
+    : fallbackAwards.filter(award => award.type !== 'First to Solve').map(award => ({ ...award, medal: medalKind, groupName }));
+  const visualKind = shownAwards.map(award => award.medal && Object.hasOwn(medalNames, award.medal)
+    ? award.medal as MedalKind : podiumKinds[award.type]).find(Boolean) ?? medalKind;
   const photo = display?.showTeamPhoto !== false && row.hasTeamPhoto === true && (row.photo || row.photoThumbnail);
   const logo = display?.showOrganizationLogo !== false && row.organizationLogo;
   const members = row.memberInfos?.map(member => member.name).filter(Boolean).join('、') || row.members;
@@ -90,23 +130,24 @@ export function ResolverAwardView({ row, citations = [], awards, medal, display,
     <AwardVisual key={photo || `${row.itemId}-${visualKind || "none"}`} photo={photo} medal={visualKind} />
     <aside className="resolver-award-panel">
       {logo && <img className="resolver-award-watermark" src={logo} alt="" />}
-      <div className="resolver-award-fields">
+      <div className="resolver-award-fields" data-resolver-scroll>
         {display?.showOrganization !== false && row.organization && <AwardField label="组织" english="ORGANIZATION" value={row.organization} prominent />}
-        <AwardField label="队名" english="TEAM" value={row.name} />
-        {row.englishName && <AwardField label="第二语言队名" english="ALT. TEAM NAME" value={row.englishName} />}
+        <AwardField label={personal ? '姓名' : '队名'} english={personal ? 'NAME' : 'TEAM'} value={row.name} />
+        {row.englishName && <AwardField label={personal ? '第二语言姓名' : '第二语言队名'} english={personal ? 'ALT. NAME' : 'ALT. TEAM NAME'} value={row.englishName} />}
         {display?.showMembers !== false && members && <AwardField label="成员" english="MEMBERS" value={members} />}
         <AwardField label="指导老师" english="COACH" value={formatAdvisor(row.coach || row.advisor, '无')} />
         {shownAwards.length > 0 && <div className="resolver-award-field resolver-award-prizes"><div className="resolver-award-field-heading"><span>奖项</span><span>AWARDS</span></div>
           {shownAwards.map((award, index) => {
-            const medalLabel = award.type === 'Medal' && medalKind ? medalNames[medalKind] : undefined;
+            const awardMedal = award.medal && Object.hasOwn(medalNames, award.medal) ? award.medal as MedalKind : undefined;
+            const medalLabel = award.type === 'Medal' && awardMedal ? medalNames[awardMedal] : undefined;
             const standard = medalLabel && /^(gold|silver|bronze)( medal)?$|^(金奖|银奖|铜奖)$|^(金牌|银牌|铜牌)$/i.test(award.citation.trim());
             const female = award.type === 'Best Female Team';
             const citation = female && /^(?:best\s+female(?:\s+team)?|最佳女队(?:奖)?(?:\s+best\s+female(?:\s+team)?)?)$/i.test(award.citation.trim()) ? '最佳女队 Best Female' : award.citation;
-            const plaqueKind = medalLabel ? medalKind : podiumKinds[award.type];
+            const plaqueKind = medalLabel ? awardMedal : podiumKinds[award.type];
             return <div className={`resolver-award-plaque ${plaqueKind ? plaqueKind.toLowerCase() : female ? 'female' : 'other'}`} key={`${award.citation}-${index}`}>
               <svg className="resolver-award-plaque-ornament" viewBox="0 0 400 80" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 22V5h52M2 58v17h52M398 22V5h-52M398 58v17h-52"/><path d="M6 20c6-1 3-9 10-9 5 0 4 6 8 6 4 0 3-6 8-6 7 0 4 8 10 9-6 0-3 8-10 8-5 0-4-6-8-6-4 0-3 6-8 6-7 0-4-8-10-8z"/><path d="M358 20c6-1 3-9 10-9 5 0 4 6 8 6 4 0 3-6 8-6 7 0 4 8 10 9-6 0-3 8-10 8-5 0-4-6-8-6-4 0-3 6-8 6-7 0-4-8-10-8z"/><path d="M6 60c6-1 3-9 10-9 5 0 4 6 8 6 4 0 3-6 8-6 7 0 4 8 10 9-6 0-3 8-10 8-5 0-4-6-8-6-4 0-3 6-8 6-7 0-4-8-10-8z"/><path d="M358 60c6-1 3-9 10-9 5 0 4 6 8 6 4 0 3-6 8-6 7 0 4 8 10 9-6 0-3 8-10 8-5 0-4-6-8-6-4 0-3 6-8 6-7 0-4-8-10-8z"/></g></svg>
               <div className="resolver-award-plaque-content">
-                {groupName && <OverflowText className="resolver-award-group-name" value={groupName} />}
+                {award.groupName && <OverflowText className="resolver-award-group-name" value={award.groupName} />}
                 <OverflowText className="resolver-award-plaque-text" value={[standard ? medalLabel!.chinese : citation, medalLabel && (standard || !award.citation.toLowerCase().includes(medalLabel.english.toLowerCase())) ? medalLabel.english : null].filter(Boolean).join(" ")} />
               </div>
             </div>;

@@ -16,8 +16,12 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.LocalDate;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -35,6 +39,10 @@ class IdentityReviewClientTests {
     private final ObjectMapper json = new ObjectMapper();
     private final IdentityReviewClient client = new IdentityReviewClient(configuration, storage, json);
     private final FileSystem file = new FileSystem();
+    private static final LocalDate ISSUE_DATE = LocalDate.of(2026, 10, 15);
+    private final CertificateEvidenceReviewer reviewer = new CertificateEvidenceReviewer(client);
+    private final CertificateEvidenceReviewer.Claim claim = new CertificateEvidenceReviewer.Claim(
+            "校园编程赛", "校园编程赛", null, "校级", "一等奖", ISSUE_DATE, ISSUE_DATE, ISSUE_DATE, null, false, List.of("林禾"));
     private final AtomicReference<String> authorization = new AtomicReference<>();
     private final AtomicReference<byte[]> requestBody = new AtomicReference<>();
     private final AtomicInteger redirects = new AtomicInteger();
@@ -69,6 +77,31 @@ class IdentityReviewClientTests {
         serve(200, completion("{\"realName\":\"测试学生\",\"studentNumber\":null}", "stop"));
 
         assertThat(client.extract(file)).isEqualTo(new IdentityReviewClient.ExtractedIdentity("测试学生", null));
+    }
+
+    @Test
+    void certificateReviewUsesItsOwnSwitchAndFingerprintsTheExactTransmittedBytes() throws Exception {
+        byte[] image = stubPng();
+        IdentityReviewConfigDTO config = serve(200, completion("{\"clear\":true}", "stop"));
+        config.setEnabled(false);
+        config.setCertificateEnabled(true);
+        var result = client.transcribeCertificate(file, "测试证书字段");
+        assertThat(result.evidence().get("clear").booleanValue()).isTrue();
+        assertThat(result.imageHash()).isEqualTo(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(image)));
+        JsonNode request = json.readTree(requestBody.get());
+        assertThat(request.at("/messages/0/content").textValue()).isEqualTo("测试证书字段");
+        assertThat(request.at("/messages/1/content/0/image_url/url").textValue())
+                .isEqualTo("data:image/png;base64," + Base64.getEncoder().encodeToString(image));
+        assertThat(request.at("/messages/1/content/1/text").textValue()).doesNotContain("学号", "学生姓名");
+    }
+
+    @Test
+    void disablingCertificatesStopsImageReadsIndependentlyOfIdentityReview() throws Exception {
+        IdentityReviewConfigDTO config = serve(200, "{}");
+        config.setCertificateEnabled(false);
+        assertThat(client.isEnabled()).isTrue();
+        assertThatThrownBy(() -> client.transcribeCertificate(file, "测试证书字段")).isInstanceOf(IOException.class);
+        verifyNoInteractions(storage);
     }
 
     @ParameterizedTest
@@ -110,6 +143,65 @@ class IdentityReviewClientTests {
 
         assertThatThrownBy(() -> client.extract(file)).hasMessage("自动实名认证仅支持 PNG 和 JPEG 图片");
         assertThat(requestBody.get()).isNull();
+    }
+
+    @Test
+    void certificateReviewExplainsProviderFailureWithoutRecordingTheResponseBody() throws Exception {
+        stubPng();
+        serve(503, "private material from provider");
+        var result = reviewer.review(claim, file);
+        assertThat(result.outcome()).isEqualTo(CertificateEvidenceReviewer.Outcome.MANUAL);
+        assertThat(result.reason()).contains("HTTP 503").doesNotContain("private material");
+    }
+
+    @Test
+    void certificateReviewReportsUnreadableAttachmentWithoutContactingProvider() throws Exception {
+        when(storage.readResource(file)).thenThrow(new IOException("private file path"));
+        serve(200, "{}");
+        var result = reviewer.review(claim, file);
+        assertThat(result.outcome()).isEqualTo(CertificateEvidenceReviewer.Outcome.MANUAL);
+        assertThat(result.reason()).contains("无法从文件存储读取").doesNotContain("private file");
+        assertThat(requestBody.get()).isNull();
+    }
+
+    @Test
+    void disablesReasoningOnlyForOfficialDeepSeekFlashCertificateRequests() {
+        var cert = IdentityReviewClient.Document.CERTIFICATE;
+        var identity = IdentityReviewClient.Document.IDENTITY;
+        var official = URI.create("https://api.deepseek.com/v1/chat/completions");
+        var other = URI.create("https://vision.example/v1/chat/completions");
+        for (String model : List.of("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp")) {
+            var payload = cert.payload(official, model, "prompt", "instruction", "data:image/png;base64,AA==");
+            assertThat(payload).containsEntry("thinking", Map.of("type", "disabled")).containsEntry("max_tokens", 1400);
+        }
+        assertThat(cert.payload(other, "deepseek-flash", "", "", "")).doesNotContainKey("thinking");
+        assertThat(cert.payload(official, "another-model", "", "", "")).doesNotContainKey("thinking");
+        assertThat(identity.payload(official, "deepseek-flash", "", "", ""))
+                .doesNotContainKey("thinking").containsEntry("max_tokens", 200);
+        assertThat(cert.timeout.toSeconds()).isEqualTo(60);
+        assertThat(identity.timeout.toSeconds()).isEqualTo(20);
+    }
+
+    @Test
+    void exhaustedReasoningBudgetWithEmptyFinalContentRequiresHumanReview() throws Exception {
+        stubPng();
+        serve(200, completion("", "length"));
+        var result = reviewer.review(claim, file);
+        assertThat(result.outcome()).isEqualTo(CertificateEvidenceReviewer.Outcome.MANUAL);
+        assertThat(result.reason()).contains("截断");
+        assertThat(result.imageHash()).isNull();
+    }
+
+    @Test
+    void completeCertificateOutputGoesThroughAllEvidenceChecks() throws Exception {
+        stubPng();
+        serve(200, completion("""
+                {"clear":true,"category":"校园编程赛","eventName":"校园编程赛","subProject":"",
+                 "levelScope":"校级","award":"一等奖","issueDate":"2026-10-15","advisor":"","team":false,"members":["林禾"]}
+                """, "stop"));
+        var result = reviewer.review(claim, file);
+        assertThat(result.outcome()).isEqualTo(CertificateEvidenceReviewer.Outcome.MATCH);
+        assertThat(result.imageHash()).hasSize(64);
     }
 
     @Test

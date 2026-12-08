@@ -11,6 +11,7 @@ import com.cwnupaa.backend.mapper.FileRelationMapper;
 import com.cwnupaa.backend.mapper.FileSystemMapper;
 import com.cwnupaa.backend.mapper.NoticeMapper;
 import com.cwnupaa.backend.service.FileAccessPolicy;
+import com.cwnupaa.backend.service.FileAccessPolicy.PublicFileReferences;
 import com.cwnupaa.backend.utils.SecurityUtils;
 import com.cwnupaa.backend.vo.NoticeVO;
 import jakarta.servlet.http.HttpServletRequest;
@@ -22,6 +23,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @RestController
@@ -54,25 +57,19 @@ public class NoticeController {
 
         noticeMapper.selectPage(page, wrapper);
 
-        List<NoticeVO> voList = page.getRecords().stream().map(this::convertToVO).collect(Collectors.toList());
         Page<NoticeVO> resultPage = new Page<>();
         BeanUtils.copyProperties(page, resultPage);
-        resultPage.setRecords(voList);
+        resultPage.setRecords(withAttachments(page.getRecords()));
 
         return Result.success(resultPage);
     }
 
     @GetMapping("/detail/{id}")
     public Result<NoticeVO> detail(@PathVariable Long id, @RequestParam(defaultValue = "true") Boolean incrementView) {
-        Notice notice = noticeMapper.selectById(id);
+        Notice notice = Boolean.TRUE.equals(incrementView) ? noticeMapper.incrementViewAndRead(id) : noticeMapper.selectById(id);
         if (notice == null) return Result.error("公告不存在");
 
-        if (incrementView) {
-            notice.setViewCount(notice.getViewCount() + 1);
-            noticeMapper.updateById(notice);
-        }
-
-        return Result.success(convertToVO(notice));
+        return Result.success(withAttachments(List.of(notice)).getFirst());
     }
 
     @PostMapping("/publish")
@@ -84,9 +81,16 @@ public class NoticeController {
         if (!StringUtils.hasText(dto.getTitle()) || dto.getTitle().trim().length() > 200) return Result.error("标题不能为空且不能超过200字");
         if (!StringUtils.hasText(dto.getType())) return Result.error("公告类型不能为空");
         if (!StringUtils.hasText(dto.getPublisherName()) || dto.getPublisherName().trim().length() > 100) return Result.error("发布人不能为空且不能超过100字");
-        String fileError = fileAccessPolicy.validatePublicFiles(dto.getAttachmentIds(), SecurityUtils.currentUser(request));
-        if (fileError == null) fileError = fileAccessPolicy.validatePublicFile(dto.getCoverFileId(), SecurityUtils.currentUser(request), true);
-        if (fileError == null) fileError = fileAccessPolicy.validatePublicContent(dto.getContent(), SecurityUtils.currentUser(request));
+        PublicFileReferences previousFiles = null;
+        if (dto.getInfoId() != null) {
+            Notice previous = noticeMapper.selectOne(new QueryWrapper<Notice>().eq("info_id", dto.getInfoId()).last("FOR UPDATE"));
+            if (previous == null) return Result.error("公告不存在");
+            previousFiles = new PublicFileReferences(previous.getContent(),
+                    fileAccessPolicy.linkedFileIds("notice", previous.getInfoId()), previous.getCoverFileId());
+        }
+        String fileError = fileAccessPolicy.validatePublicPublication(
+                new PublicFileReferences(dto.getContent(), dto.getAttachmentIds(), dto.getCoverFileId()),
+                previousFiles, SecurityUtils.currentUser(request));
         if (fileError != null) return Result.error(fileError);
         Notice notice = new Notice();
         BeanUtils.copyProperties(dto, notice);
@@ -95,7 +99,7 @@ public class NoticeController {
         notice.setCreateTime(dto.getCreateTime() == null ? LocalDateTime.now() : dto.getCreateTime());
 
         if (dto.getInfoId() != null) {
-            noticeMapper.updateById(notice);
+            if (noticeMapper.updateById(notice) == 0) return Result.error("公告不存在");
             fileRelationMapper.delete(new QueryWrapper<FileRelation>().eq("biz_type", "notice").eq("business_id", dto.getInfoId()));
         } else {
             noticeMapper.insert(notice);
@@ -120,25 +124,32 @@ public class NoticeController {
         Long userId = SecurityUtils.currentUserId(request);
         if (userId == null) return Result.error("未登录或会话已失效");
         if (!hasManageNoticePermission(request)) return Result.error("权限不足，无法操作公告管理");
-        Notice notice = noticeMapper.selectById(id);
-        if (notice == null) return Result.error("公告不存在");
-
+        if (noticeMapper.deleteById(id) == 0) return Result.error("公告不存在");
         fileRelationMapper.delete(new QueryWrapper<FileRelation>().eq("biz_type", "notice").eq("business_id", id));
-        noticeMapper.deleteById(id);
 
         return Result.success("删除成功");
     }
 
-    private NoticeVO convertToVO(Notice notice) {
-        NoticeVO vo = new NoticeVO();
-        BeanUtils.copyProperties(notice, vo);
-        List<FileRelation> relations = fileRelationMapper.selectList(new QueryWrapper<FileRelation>().eq("biz_type", "notice").eq("business_id", notice.getInfoId()));
-        if (!relations.isEmpty()) {
-            List<Long> fileIds = relations.stream().map(FileRelation::getFileId).collect(Collectors.toList());
-            List<FileSystem> files = fileMapper.selectBatchIds(fileIds);
-            vo.setAttachments(files.stream().filter(f -> fileAccessPolicy.canAccess(f, null)).toList());
-        }
-        return vo;
+    private List<NoticeVO> withAttachments(List<Notice> notices) {
+        if (notices.isEmpty()) return List.of();
+        List<FileRelation> relations = fileRelationMapper.selectList(new QueryWrapper<FileRelation>()
+                .eq("biz_type", "notice").in("business_id", notices.stream().map(Notice::getInfoId).toList()));
+        var relationsByNotice = relations.stream().collect(Collectors.groupingBy(FileRelation::getBusinessId));
+        var fileIds = relations.stream().map(FileRelation::getFileId).distinct().toList();
+        Map<Long, FileSystem> files = fileIds.isEmpty() ? Map.of() : fileMapper.selectBatchIds(fileIds).stream()
+                .filter(file -> fileAccessPolicy.canAccess(file, null))
+                .collect(Collectors.toMap(FileSystem::getFileId, Function.identity()));
+
+        return notices.stream().map(notice -> {
+            NoticeVO vo = new NoticeVO();
+            BeanUtils.copyProperties(notice, vo);
+            var linkedFiles = relationsByNotice.get(notice.getInfoId());
+            if (linkedFiles != null) {
+                vo.setAttachments(linkedFiles.stream().map(FileRelation::getFileId).distinct()
+                        .filter(files::containsKey).map(files::get).toList());
+            }
+            return vo;
+        }).toList();
     }
 
     private boolean hasManageNoticePermission(HttpServletRequest request) {

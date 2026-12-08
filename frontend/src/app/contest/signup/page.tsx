@@ -6,6 +6,8 @@ import axios from 'axios';
 import dayjs from 'dayjs';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import MobileActivityCard from '@/app/components/MobileActivityCard';
+import { getEventStatus, orderEvents } from '../../activitySchedule';
 import ActivityLayout from '../ContestNav';
 
 const { Title, Text } = Typography;
@@ -23,15 +25,6 @@ interface EventItem {
   maxSignup: number;
 }
 
-const getEventStatus = (item: EventItem) => {
-  const now = dayjs();
-  if (now.isBefore(item.signupStart)) return { text: '报名未开始', color: 'orange', status: 'pending', order: 2 };
-  if (now.isBefore(item.signupEnd)) return { text: '报名进行中', color: 'green', status: 'registering', order: 1 };
-  if (now.isBefore(item.eventStart)) return { text: '等待开赛', color: 'blue', status: 'waiting', order: 3 };
-  if (now.isBefore(item.eventEnd)) return { text: '正在比赛中', color: 'red', status: 'ongoing', order: 4 };
-  return { text: '已结束', color: 'default', status: 'ended', order: 5 };
-};
-
 export default function ActivitySignupPage() {
   const router = useRouter();
   const [keyword, setKeyword] = useState('');
@@ -41,8 +34,7 @@ export default function ActivitySignupPage() {
 
   useEffect(() => {
     axios.get('/api/event/list').then(res => {
-      const data = [...(res.data.data || [])].sort((a, b) => getEventStatus(a).order - getEventStatus(b).order);
-      setList(data);
+      setList(orderEvents<EventItem>(res.data.data || []));
     }).finally(() => setLoading(false));
   }, []);
 
@@ -67,8 +59,9 @@ export default function ActivitySignupPage() {
               const status = getEventStatus(item);
               const percent = item.maxSignup > 0 ? Math.min(100, Math.round((item.signupCount / item.maxSignup) * 100)) : 0;
               return (
-                <List.Item style={{ width: '100%', padding: '12px 0' }}>
-                  <div style={{ width: '100%' }}>
+                <List.Item className="activity-list-entry">
+                  <MobileActivityCard href={`/contest/signup/${item.eventId}`} name={item.name} start={item.eventStart} deadline={item.signupEnd} status={status.text} open={status.status === 'registering'} detail={item.isTeam ? '团队赛' : '个人赛'} count={item.signupCount} limit={item.maxSignup} />
+                  <div className="public-desktop-activity" style={{ width: '100%' }}>
                     <Badge.Ribbon text={status.text} color={status.color}>
                       <Card className="bits-card activity-list-card uniform-activity-card" variant="borderless" hoverable onClick={() => router.push(`/contest/signup/${item.eventId}`)}>
                         <Row gutter={[18, 14]} align="middle">

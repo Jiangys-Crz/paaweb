@@ -41,7 +41,9 @@ public class BotTaskService {
         jdbc.update("DELETE FROM qq_bot_task WHERE id=?",id);
     }
     public List<BotTask> due(LocalDateTime now) {
-        return jdbc.query("SELECT payload FROM qq_bot_task WHERE enabled=TRUE AND due_at<=? ORDER BY due_at LIMIT 100",(rs,n)->decode(rs.getString(1)),now);
+        return jdbc.query("SELECT payload FROM qq_bot_task WHERE enabled=TRUE AND due_at<=? "
+                        + "AND (payload::jsonb->>'groupId') ~ ? ORDER BY due_at LIMIT 100",
+                (rs,n)->decode(rs.getString(1)),now,BotValidation.GROUP_OPEN_ID_PATTERN);
     }
     public void delivered(String id, String revision, LocalDateTime occurrence, LocalDateTime now, String error) {
         // Lock the task so an administrator's concurrent edit cannot be overwritten by delivery completion.

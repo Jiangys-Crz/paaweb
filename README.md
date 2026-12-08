@@ -72,7 +72,7 @@ Nginx gateway :3403
 │   └── seed.sql             # 最小基础数据与默认管理员
 ├── deploy/
 │   ├── nginx/               # 网关及转发配置
-│   ├── napcat/              # 可选 QQ 机器人部署示例
+│   ├── napcat/              # 旧版 NapCat 部署示例
 │   └── compose.dev.yml      # 本地开发用数据库端口覆盖配置
 ├── hydro-api/               # 可选 Hydro 扩展，独立安装
 ├── Board-Tools/             # 可选榜单采集工具
@@ -211,6 +211,7 @@ bash scripts/reset-admin-password.sh
 | `CERTIFICATE_EXTERNAL_PUBLIC_BASE_URL` | 证书文件链接对外 API 根地址（含 `/api`），留空时根据请求生成 |
 | `NEXT_PUBLIC_SCHOOL_OJ_URL` | 默认空；前端学校 OJ 跳转地址，修改后需要重新构建前端 |
 | `QQ_BOT_IMAGE_HOSTS` | 默认空；额外允许机器人读取图片的 HTTPS 主机，多个主机用逗号分隔；站点自身主机自动允许 |
+| `QQ_BOT_ASSOCIATION_SIGNATURE` | 群审核保护的组织署名。默认「程序设计算法协会」，部署者可改为自己的组织全称 |
 | `CRAWLER_SERVICE_URL` | `http://localhost:8000`；可选练习统计采集服务地址；Compose 不内置该服务 |
 | `JAVA_TOOL_OPTIONS` | 可在 `.env` 中覆盖 JVM 内存参数，默认最大堆内存为 `768m` |
 
@@ -309,8 +310,9 @@ docker compose down
 # 重新启动现有服务
 docker compose up -d
 
-# 获取更新并重新构建（先完成备份）
+# 获取更新前先备份
 git pull --ff-only
+# 如有待执行的数据库迁移，先按下文“已有部署升级”完成迁移
 bash up.sh
 ```
 
@@ -455,7 +457,7 @@ Java 源码包名和部分历史接口字段保留兼容命名；它们属于程
 
 ### QQ 机器人
 
-参见 [deploy/napcat/README.md](deploy/napcat/README.md)。NapCat/OneBot 服务单独启动，然后在后台配置连接和权限。使用不同的 Compose 项目名时，将 `PAAWEB_NETWORK` 指向对应的 `<项目名>_app_network`。
+超级管理员在 `/admin/qq-bot` 填写 QQ 开放平台的 AppID 和 AppSecret，配置查询群、分类推送和定时消息。旧版 OneBot 部署升级后需要重新启用官方连接，并用已识别的群 OpenID 替换原群号。客户端可用 `/Rating` 查询官网线下赛积分，或用 `/OJRating` 查询 Hydro OJ 积分。[QQ 机器人管理与 Hydro 联动](docs/QQ机器人管理与Hydro联动.md) · [官方后台命令配置](docs/QQ机器人官方后台命令配置.md)
 
 机器人图片只允许从本站及额外配置的 HTTPS 主机读取。需要其他图片来源时，将主机名填入 `QQ_BOT_IMAGE_HOSTS`；保持为空不允许其他远程图片来源。
 
@@ -495,7 +497,7 @@ PostgreSQL 初始化环境变量只在空数据目录时生效。仅修改 `.env
 
 ### 中文证书乱码或字体不同
 
-后端随包提供 Noto Sans SC 和 EB Garamond 及各自的 OFL 许可。模板可分别选择汉字和字母数字的字体。部署者可以用 `CERTIFICATE_FONTS_PATH` 指定后端进程可读的额外字体目录。缺少可选字库时，Garamond 使用随包的 EB Garamond，其余选项使用 Noto Sans SC。仓库不附带商业证书字库、机构印章或真实证书背景。
+后端随包提供 Noto Sans SC 和 EB Garamond 及各自的 OFL 许可。模板可分别选择汉字和字母数字的字体。Compose 部署可将额外授权字体放在 `./data/certificate-fonts`，或通过 `CERTIFICATE_FONTS_DIR` 指定宿主机目录。直接运行后端时，可通过 `CERTIFICATE_FONTS_PATH` 指定字体目录。缺少可选字库时，Garamond 使用随包的 EB Garamond，其余选项使用 Noto Sans SC。仓库不附带商业证书字库、机构印章或真实证书背景。
 
 ### 构建时无法下载依赖
 
@@ -523,7 +525,7 @@ docker compose config --quiet
 
 ## 外榜、滚榜与报名更新
 
-外榜支持 XCPC、天梯赛和蓝桥杯，提供响应式题格、按排名排列的搜索置顶、悬浮提交详情和完整长图 PDF 导出。外榜名称按“比赛名称 - 场次”显示；场次可填写正式赛、热身赛或自定义文字。滚榜开场以比赛名称为主标题、场次为副标题。
+外榜支持 XCPC、天梯赛和蓝桥杯，提供响应式题格、按排名排列的搜索置顶、悬浮提交详情和完整长图 PDF 导出。外榜可以独立创建或关联报名赛事。独立榜使用自定义标题，关联榜按“比赛名称 - 场次”显示。可按赛季搜索公开外榜，配置补题链接，并决定每场外榜是否计入赛事 Rating。滚榜开场以比赛名称为主标题、场次为副标题。
 
 外榜与滚榜分别配置。XCPC 的滚榜在每个外榜中独立开启，可设置密码、封榜时间、播放间隔、队伍照片、中央赛事封面、学校/学院 LOGO 和奖项。默认显示冠军、亚军、季军及“最佳女队 Best Female”，均可调整；打星队伍不计正式名次。滚榜开场使用中央赛事图片、平台版本和 ICPC Tools Resolver 署名。桌面可按空格推进、Shift+Q 退出，手机可用底部按钮控制播放。状态色统一为一血 `#1B5E20`、封榜 `#1447E6`、AC `#4CAF50`、WA `#D32F2F`。
 
@@ -535,15 +537,22 @@ docker compose config --quiet
 
 在「接口管理」可为外部 API Key 独立授予「证书信息读取」和「CP Tracker数据获取」。证书接口按学校和学号查询，文件链接有效期为 15 分钟。Tracker 接口提供刷题概览、提交分页、按时间段统计首次通过题数及 OJ 账号绑定信息。学校 OJ 的题目链接使用 `HYDRO_BASE_URL`。接口示例见 [证书查询 API](docs/证书信息查询API.md)。
 
-在「系统配置 → 实名认证 AI 审核」可配置兼容 Chat Completions 的视觉模型。启用后，待审学生材料会进入队列，接口错误最多重试 5 次；管理员也可从待审队列发起审核。请按部署要求配置服务地址、模型和 API Key。
+个人设置支持 QQ 头像和通行密钥。用户可按平台提示绑定 Codeforces、AtCoder、牛客、洛谷及学校 OJ 的账号。邮箱发码支持鼠标、触屏、键盘或语音验证。[登录会话与实时鉴权](docs/登录会话与实时鉴权.md)
+
+在「系统配置 → 实名认证 AI 审核」可配置兼容 Chat Completions 的视觉模型。启用后，待审学生材料会进入队列，接口错误最多重试 5 次；管理员也可从待审队列发起审核。获奖证书自动审核使用同一视觉模型，管理员可单独开启。工作人员可查看待审证书的 AI 意见与重复材料线索。个人主页的荣誉墙按学期和权重排序，赛事 Rating 由已计分的外榜生成。[证书发放接口与兼容说明](docs/证书发放接口影响面与兼容说明.md)
 
 ### 已有部署升级
 
-先备份数据库和上传数据，再在**启动新后端之前**按以下顺序执行新增迁移：
+先备份数据库和上传数据，暂停旧后端及榜单同步任务的写入，再在**启动新后端之前**执行尚未应用的迁移。从上一开源版本 `bc1c3be` 升级时，直接执行「本次升级」命令。更早版本先补齐历史迁移。
+
+<details>
+<summary>历史迁移（仅用于更早版本）</summary>
+
 
 ```bash
 bash -e <<'BASH'
 for migration in \
+  migration_multiple_external_boards.sql \
   migration_external_board_resolver.sql \
   migration_external_board_photos.sql \
   migration_organization_logos.sql \
@@ -566,6 +575,41 @@ for migration in \
   migration_external_board_score_precision.sql \
   migration_identity_review.sql \
   migration_identity_review_retries.sql
+do
+  docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "SQL/$migration"
+done
+BASH
+```
+
+</details>
+
+**本次升级**
+
+每个文件由独立的 `psql` 调用执行，以支持 `CREATE INDEX CONCURRENTLY`。
+
+```bash
+bash -e <<'BASH'
+for migration in \
+  migration_board_admission_tickets.sql \
+  migration_board_admission_ticket_rules.sql \
+  migration_external_board_medal_modes.sql \
+  migration_hot_read_indexes.sql \
+  migration_association_department_permissions.sql \
+  migration_school_certificate_scope.sql \
+  migration_external_board_practice_url.sql \
+  migration_independent_external_boards.sql \
+  migration_external_board_season.sql \
+  migration_external_board_public_contest_accounts.sql \
+  migration_external_board_score_display_precision.sql \
+  migration_external_board_rating_staff.sql \
+  migration_contest_rating.sql \
+  migration_qq_bot_official.sql \
+  migration_qq_bot_identities.sql \
+  migration_qq_bot_governance.sql \
+  migration_qq_bot_audit_sender.sql \
+  migration_user_qq_avatar.sql \
+  migration_user_passkeys.sql \
+  migration_certificate_ai_review.sql
 do
   docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "SQL/$migration"
 done

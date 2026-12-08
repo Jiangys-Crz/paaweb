@@ -39,15 +39,21 @@ public class ExternalBoardAwardGroupService {
                                boolean firstToSolve, boolean solvedCount, boolean customAwards) {
         public static final AwardOptions DEFAULT = new AwardOptions(true, false, false, false, false, false);
     }
-    public record GroupRequest(String name, BigDecimal gold, BigDecimal silver, BigDecimal bronze, AwardOptions awards) {}
-    public record AdminGroup(Long id, String name, int gold, int silver, int bronze, int participantCount, AwardOptions awards) {}
+    public record GroupRequest(String name, BigDecimal gold, BigDecimal silver, BigDecimal bronze, AwardOptions awards,
+                               Boolean proportionalMedals) {
+        public GroupRequest(String name, BigDecimal gold, BigDecimal silver, BigDecimal bronze, AwardOptions awards) {
+            this(name, gold, silver, bronze, awards, null);
+        }
+    }
+    public record AdminGroup(Long id, String name, int gold, int silver, int bronze, int participantCount,
+                             AwardOptions awards, boolean proportionalMedals) {}
     public record ParticipantIdentity(String name, String school, String numberId) {}
     public record EditableParticipant(long participantId, List<ParticipantIdentity> members, Boolean isRanking) {}
     public record MemberChanges(List<Long> add, List<Long> remove, Boolean isRanking) {}
     public record PublicGroup(Long id, String name, int gold, int silver, int bronze, Set<Long> participantIds,
-                              Set<Long> rankingParticipantIds, AwardOptions awards) {
+                              Set<Long> rankingParticipantIds, AwardOptions awards, boolean proportionalMedals) {
         public PublicGroup(Long id, String name, int gold, int silver, int bronze, Set<Long> participantIds, AwardOptions awards) {
-            this(id, name, gold, silver, bronze, participantIds, participantIds, awards);
+            this(id, name, gold, silver, bronze, participantIds, participantIds, awards, false);
         }
     }
 
@@ -63,7 +69,7 @@ public class ExternalBoardAwardGroupService {
     }
 
     private record Member(Identity identity, long participantId, long personalId, String name) {}
-    private record GroupSettings(String name, int gold, int silver, int bronze, AwardOptions awards) {}
+    private record GroupSettings(String name, int gold, int silver, int bronze, AwardOptions awards, Boolean proportionalMedals) {}
 
     private final JdbcTemplate jdbc;
     private final NamedParameterJdbcTemplate namedJdbc;
@@ -96,9 +102,9 @@ public class ExternalBoardAwardGroupService {
         var key = new GeneratedKeyHolder();
         try {
             namedJdbc.update("""
-                    INSERT INTO external_board_award_group (board_id, name, gold, silver, bronze,
+                    INSERT INTO external_board_award_group (board_id, name, gold, silver, bronze, proportional_medals,
                         show_medals, show_podium, best_female_team, first_to_solve, solved_count, custom_awards)
-                    VALUES (:boardId, :name, :gold, :silver, :bronze,
+                    VALUES (:boardId, :name, :gold, :silver, :bronze, COALESCE(:proportionalMedals, FALSE),
                         :showMedals, :showPodium, :bestFemaleTeam, :firstToSolve, :solvedCount, :customAwards)
                     """, parameters(boardId, null, settings), key, new String[]{"group_id"});
         } catch (DuplicateKeyException exception) {
@@ -114,6 +120,7 @@ public class ExternalBoardAwardGroupService {
         try {
             int affected = namedJdbc.update("""
                     UPDATE external_board_award_group SET name = :name, gold = :gold, silver = :silver, bronze = :bronze,
+                        proportional_medals = COALESCE(:proportionalMedals, proportional_medals),
                         show_medals = :showMedals, show_podium = :showPodium, best_female_team = :bestFemaleTeam,
                         first_to_solve = :firstToSolve, solved_count = :solvedCount, custom_awards = :customAwards
                     WHERE board_id = :boardId AND group_id = :groupId
@@ -205,7 +212,8 @@ public class ExternalBoardAwardGroupService {
             PublicGroup group = groups.get(groupId);
             if (group == null) {
                 group = new PublicGroup(groupId, row.getString("name"), row.getInt("gold"), row.getInt("silver"),
-                        row.getInt("bronze"), new LinkedHashSet<>(), new LinkedHashSet<>(), readOptions(row));
+                        row.getInt("bronze"), new LinkedHashSet<>(), new LinkedHashSet<>(), readOptions(row),
+                        row.getBoolean("proportional_medals"));
                 groups.put(groupId, group);
             }
             Long memberId = row.getObject("participant_id", Long.class);
@@ -234,13 +242,13 @@ public class ExternalBoardAwardGroupService {
                 rankingIds = expandedRanking;
             }
             result.add(new PublicGroup(group.id(), group.name(), group.gold(), group.silver(), group.bronze(),
-                    Set.copyOf(ids), Set.copyOf(rankingIds), group.awards()));
+                    Set.copyOf(ids), Set.copyOf(rankingIds), group.awards(), group.proportionalMedals()));
         }
         return List.copyOf(result);
     }
 
     private List<Member> candidates(Long boardId, Long eventId) {
-        List<Member> members = jdbc.query("""
+        List<Member> members = eventId == null ? List.of() : jdbc.query("""
                 SELECT u.number_id, s.signup_id AS participant_id, u.user_id AS personal_id, un.university_name, u.real_name
                 FROM signup_team s JOIN event e ON e.event_id = s.event_id AND e.is_team = 1
                 JOIN signup_team_detail d ON d.signup_team_id = s.signup_id
@@ -306,7 +314,8 @@ public class ExternalBoardAwardGroupService {
         if (groupId != null) sql += " AND g.group_id = ?";
         sql += " ORDER BY g.group_id";
         return jdbc.query(sql, (row, index) -> new AdminGroup(row.getLong("group_id"), row.getString("name"),
-                row.getInt("gold"), row.getInt("silver"), row.getInt("bronze"), row.getInt("participant_count"), readOptions(row)),
+                row.getInt("gold"), row.getInt("silver"), row.getInt("bronze"), row.getInt("participant_count"), readOptions(row),
+                row.getBoolean("proportional_medals")),
                 groupId == null ? new Object[]{boardId} : new Object[]{boardId, groupId});
     }
 
@@ -319,7 +328,8 @@ public class ExternalBoardAwardGroupService {
         AwardOptions awards = settings.awards();
         return new MapSqlParameterSource().addValue("boardId", boardId).addValue("groupId", groupId)
                 .addValue("name", settings.name()).addValue("gold", settings.gold()).addValue("silver", settings.silver())
-                .addValue("bronze", settings.bronze()).addValue("showMedals", awards.showMedals())
+                .addValue("bronze", settings.bronze()).addValue("proportionalMedals", settings.proportionalMedals(), java.sql.Types.BOOLEAN)
+                .addValue("showMedals", awards.showMedals())
                 .addValue("showPodium", awards.showPodium()).addValue("bestFemaleTeam", awards.bestFemaleTeam())
                 .addValue("firstToSolve", awards.firstToSolve()).addValue("solvedCount", awards.solvedCount())
                 .addValue("customAwards", awards.customAwards());
@@ -342,7 +352,7 @@ public class ExternalBoardAwardGroupService {
             throw invalid("金、银、铜奖数量均须为 0–" + MAX_MEDAL_COUNT + " 的整数");
         }
         return new GroupSettings(name, request.gold().intValueExact(), request.silver().intValueExact(), request.bronze().intValueExact(),
-                request.awards() == null ? AwardOptions.DEFAULT : request.awards());
+                request.awards() == null ? AwardOptions.DEFAULT : request.awards(), request.proportionalMedals());
     }
 
     private static boolean validCount(BigDecimal count) {

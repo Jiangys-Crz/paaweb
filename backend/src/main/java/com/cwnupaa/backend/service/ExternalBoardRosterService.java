@@ -37,8 +37,9 @@ public class ExternalBoardRosterService {
     private static final List<String> TEAM_HEADERS = List.of("队名", "学校", "竞赛账号", "学号", "姓名");
     private static final List<String> INDIVIDUAL_HEADERS = List.of("学校", "竞赛账号", "学号", "姓名");
     private static final List<String> OPTIONAL_HEADERS = List.of("参赛组别", "是否参与排名", "指导老师");
-    private static final Set<String> GPLT_TYPES = Set.of("星芒初绽", "长风破浪", "凌霄问鼎");
-    private static final Set<String> LANQIAO_TYPES = Set.of("C/C++程序设计", "Python程序设计", "Java软件开发");
+    private static final List<String> XCPC_TYPES = List.of("正式队伍", "女生队伍", "打星队伍");
+    static final List<String> GPLT_TYPES = List.of("星芒初绽", "长风破浪", "凌霄问鼎");
+    private static final List<String> LANQIAO_TYPES = List.of("C/C++程序设计", "Python程序设计", "Java软件开发");
 
     private final JdbcTemplate jdbc;
     private final NamedParameterJdbcTemplate namedJdbc;
@@ -46,6 +47,9 @@ public class ExternalBoardRosterService {
     private final EventMapper events;
     private final SchoolMapper schools;
     private final UniversityMapper universities;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private BoardAdmissionTicketService boardTickets;
 
     public ExternalBoardRosterService(JdbcTemplate jdbc, ExternalBoardMapper boards, EventMapper events,
                                       SchoolMapper schools, UniversityMapper universities) {
@@ -97,12 +101,20 @@ public class ExternalBoardRosterService {
     }
 
     public byte[] template(Long boardId, String type) {
-        requireEvent(boards.selectById(boardId));
+        Event event = requireEvent(boards.selectById(boardId));
         boolean team = teamType(type);
         List<String> headers = new ArrayList<>(team ? TEAM_HEADERS : INDIVIDUAL_HEADERS);
+        int groupColumn = headers.size();
         headers.addAll(OPTIONAL_HEADERS);
-        return ExternalBoardWorkbook.template(team ? "团队名单" : "个人名单", headers,
-                team ? Set.of(2, 3, 7) : Set.of(1, 2, 6));
+        String format = Objects.toString(event.getType(), "XCPC");
+        List<String> groups = switch (format) {
+            case "GPLT" -> GPLT_TYPES;
+            case "LANQIAO" -> LANQIAO_TYPES;
+            default -> XCPC_TYPES;
+        };
+        return ExternalBoardWorkbook.template(format + (team ? "团队名单" : "个人名单"), headers,
+                team ? Set.of(2, 3, 7) : Set.of(1, 2, 6),
+                Map.of(groupColumn, groups, groupColumn + 1, List.of("是", "否")));
     }
 
     public List<Participant> list(Long boardId) {
@@ -153,7 +165,9 @@ public class ExternalBoardRosterService {
         ExternalBoard board = requireBoard(boards.selectById(boardId));
         lockEventForImport(board.getEventId());
         Event event = requireEvent(boards.lockById(boardId));
-        if (isTeam(event) != team) throw invalid("请使用与赛事报名类型一致的外榜模板");
+        if (isTeam(event) != team) {
+            throw invalid(event.getEventId() == null ? "请使用与外榜参赛形式一致的模板" : "请使用与赛事报名类型一致的外榜模板");
+        }
 
         Set<Identity> officialIdentities = officialIdentities(event);
         Set<Identity> seen = new HashSet<>();
@@ -179,7 +193,7 @@ public class ExternalBoardRosterService {
         teamRows.forEach((display, memberRows) -> inputs.add(new InputParticipant(display, memberRows)));
         List<Member> existing = members(boardId);
         List<PlannedParticipant> planned = planImport(inputs, existing, event, team);
-        validateAccounts(planned, existing, officialAccounts(event), !team || "GPLT".equals(event.getType()));
+        validateAccounts(planned, existing, officialAccounts(boardId, event), !team || "GPLT".equals(event.getType()));
         Map<Long, Set<Long>> destinations = movedParticipants(planned, existing);
         Set<Long> retained = planned.stream().map(PlannedParticipant::id).filter(Objects::nonNull).collect(Collectors.toSet());
         destinations.forEach((source, targets) -> {
@@ -468,11 +482,34 @@ public class ExternalBoardRosterService {
                 .stream().map(id -> -id).collect(Collectors.toSet());
     }
 
-    public Map<Long, Long> participantCounts(List<Long> boardIds) {
+    ExternalBoardStaffVisibility staffVisibility(long boardId, Long eventId, Set<Long> staff) {
+        return ExternalBoardStaffVisibility.load(jdbc, boardId, eventId, staff);
+    }
+
+    record SummaryStats(long signupCount, Boolean ratingOverride) {}
+
+    Map<Long, SummaryStats> summaryStats(List<Long> boardIds) {
+        // One registration belongs to the parent event; an imported roster belongs only to its board.
         return namedJdbc.query("""
-                SELECT board_id, COUNT(*) FROM external_board_participant WHERE board_id IN (:boards) GROUP BY board_id
-                """, Map.of("boards", boardIds), (row, ignored) -> Map.entry(row.getLong(1), row.getLong(2)))
-                .stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+            SELECT b.board_id, COALESCE(i.total,0) + CASE WHEN e.is_team=1 THEN COALESCE(t.total,0)
+                    ELSE COALESCE(p.total,0) END, b.rating_enabled
+            FROM external_board b LEFT JOIN event e ON e.event_id=b.event_id
+            LEFT JOIN (
+                SELECT board_id,COUNT(*) AS total FROM external_board_participant
+                WHERE board_id IN (:boards) GROUP BY board_id
+            ) i ON i.board_id=b.board_id
+            LEFT JOIN (
+                SELECT event_id,COUNT(*) AS total FROM signup_personal WHERE status='approved'
+                AND event_id IN (SELECT event_id FROM external_board WHERE board_id IN (:boards)) GROUP BY event_id
+            ) p ON p.event_id=b.event_id
+            LEFT JOIN (
+                SELECT event_id,COUNT(*) AS total FROM signup_team WHERE status='approved'
+                AND event_id IN (SELECT event_id FROM external_board WHERE board_id IN (:boards)) GROUP BY event_id
+            ) t ON t.event_id=b.event_id
+            WHERE b.board_id IN (:boards)
+            """, Map.of("boards", boardIds), (row, ignored) ->
+                Map.entry(row.getLong(1),new SummaryStats(row.getLong(2),row.getObject(3, Boolean.class))))
+                .stream().collect(Collectors.toMap(Map.Entry::getKey,Map.Entry::getValue));
     }
 
     public Map<Long, String> participantNames(Long boardId, Set<Long> ids) {
@@ -495,6 +532,113 @@ public class ExternalBoardRosterService {
         return members(boardId).stream().map(member -> new AwardMember(member.numberId(), member.name(),
                 -member.participantId(), isTeam(event) && "GPLT".equals(event.getType()) ? -member.id() : -member.participantId(),
                 member.organization())).toList();
+    }
+
+    public Map<Long, String> publicTeamAccounts(Long boardId, Long eventId) {
+        // A shared handle or the verified positional aliases used by the CCPCOJ and NovaJudge importers identify a team.
+        // Registered teams have explicit team-owned credentials. A board credential supersedes the event credential.
+        String sql = """
+                SELECT item_id, account FROM (
+                  SELECT candidates.*, COUNT(*) OVER (PARTITION BY account) AS team_count FROM (
+                    SELECT -p.participant_id AS item_id, TRIM(leader.contest_account) AS account
+                    FROM external_board_participant p
+                    JOIN external_board_participant_member m ON m.participant_id = p.participant_id
+                    JOIN external_board_participant_member leader ON leader.participant_id = p.participant_id AND leader.position = 1
+                    WHERE p.board_id = ? AND NULLIF(TRIM(leader.contest_account), '') IS NOT NULL
+                    GROUP BY p.participant_id, leader.contest_account
+                    HAVING (COUNT(*) >= 2 AND COUNT(CASE WHEN TRIM(m.contest_account) = TRIM(leader.contest_account)
+                                THEN 1 END) = COUNT(*))
+                        OR (MAX(m.position) = COUNT(*) AND COUNT(CASE
+                              WHEN ((leader.number_id LIKE 'ccpcoj:%' AND m.number_id LIKE 'ccpcoj:%')
+                                  OR (leader.number_id LIKE 'novajudge:%' AND m.number_id LIKE 'novajudge:%'))
+                                AND (m.position = 1 OR m.contest_account = CONCAT(leader.contest_account, ':member:', m.position))
+                              THEN 1 END) = COUNT(*))
+                    UNION ALL
+                    SELECT t.signup_id AS item_id, COALESCE(NULLIF(TRIM(c.contest_account), ''),
+                            NULLIF(TRIM(t.contest_account), '')) AS account
+                    FROM signup_team t
+                    LEFT JOIN external_board_admission_credential c ON c.board_id = ?
+                        AND c.team_signup_id = t.signup_id AND c.team_detail_id IS NULL AND c.personal_signup_id IS NULL
+                    WHERE t.event_id = ? AND NOT EXISTS (
+                        SELECT 1 FROM external_board_admission_credential member_credential
+                        WHERE member_credential.board_id = ? AND member_credential.team_signup_id = t.signup_id
+                          AND member_credential.team_detail_id IS NOT NULL
+                          AND NULLIF(TRIM(member_credential.contest_account), '') IS NOT NULL
+                          AND TRIM(member_credential.contest_account) <> COALESCE(NULLIF(TRIM(c.contest_account), ''), TRIM(t.contest_account))
+                    ) AND (NULLIF(TRIM(c.contest_account), '') IS NOT NULL OR NOT EXISTS (
+                        SELECT 1 FROM signup_team_detail detail WHERE detail.signup_team_id = t.signup_id
+                          AND NULLIF(TRIM(detail.contest_account), '') IS NOT NULL
+                          AND TRIM(detail.contest_account) <> TRIM(t.contest_account)
+                    ))
+                  ) candidates
+                ) candidate
+                WHERE team_count = 1 AND account IS NOT NULL AND account NOT LIKE '%@%'
+                  AND NOT EXISTS (SELECT 1 FROM external_board_participant_member m
+                      JOIN external_board_participant p ON p.participant_id = m.participant_id
+                      WHERE p.board_id = ? AND LOWER(TRIM(m.number_id)) = LOWER(candidate.account))
+                  AND NOT EXISTS (SELECT 1 FROM users u WHERE LOWER(candidate.account) IN
+                      (LOWER(u.user_name), LOWER(u.number_id), LOWER(u.email), u.phone))
+                """;
+        Map<Long, String> result = new HashMap<>();
+        jdbc.query(sql, row -> { result.put(row.getLong(1), row.getString(2)); }, boardId, boardId, eventId, boardId, boardId);
+        return result;
+    }
+
+    public Map<Long, String> publicContestAccounts(Long boardId, Long eventId, boolean teamEvent, boolean personalRows) {
+        boolean teamRows = teamEvent && !personalRows;
+        Map<Long, String> result = teamRows ? publicTeamAccounts(boardId, eventId)
+                : publicPersonalAccounts(boardId, eventId, teamEvent);
+        // Independently verified archive accounts preserve older submission-routing keys and roster identities.
+        jdbc.query("SELECT item_id, account FROM external_board_public_contest_account WHERE board_id = ? AND scope = ?",
+                row -> { result.put(row.getLong(1), row.getString(2)); }, boardId, teamRows ? "team" : "personal");
+        return result;
+    }
+
+    private Map<Long, String> publicPersonalAccounts(Long boardId, Long eventId, boolean memberRows) {
+        String registered = memberRows ? """
+                SELECT d.user_id AS item_id, COALESCE(NULLIF(TRIM(c.contest_account), ''),
+                    CASE WHEN team_c.team_signup_id IS NULL THEN NULLIF(TRIM(d.contest_account), '') END) AS account
+                FROM signup_team t JOIN signup_team_detail d ON d.signup_team_id = t.signup_id
+                LEFT JOIN external_board_admission_credential c ON c.board_id = ? AND c.team_signup_id = t.signup_id
+                    AND c.team_detail_id = d.detail_id
+                LEFT JOIN external_board_admission_credential team_c ON team_c.board_id = ?
+                    AND team_c.team_signup_id = t.signup_id AND team_c.team_detail_id IS NULL
+                WHERE t.event_id = ? AND t.status = 'approved'
+                """ : """
+                SELECT s.user_id AS item_id, COALESCE(NULLIF(TRIM(c.contest_account), ''), NULLIF(TRIM(s.contest_account), '')) AS account
+                FROM signup_personal s LEFT JOIN external_board_admission_credential c ON c.board_id = ?
+                    AND c.personal_signup_id = s.signup_id
+                WHERE s.event_id = ? AND s.status = 'approved'
+                """;
+        String importedId = memberRows ? "m.member_id" : "p.participant_id";
+        String sql = """
+                SELECT item_id, account FROM (
+                    SELECT unique_row.*, COUNT(*) OVER (PARTITION BY account) AS owners FROM (
+                        SELECT item_id, MIN(account) AS account FROM (
+                            SELECT -%s AS item_id, NULLIF(TRIM(m.contest_account), '') AS account
+                            FROM external_board_participant p JOIN external_board_participant_member m ON m.participant_id = p.participant_id
+                            WHERE p.board_id = ?
+                            UNION ALL %s
+                        ) individual GROUP BY item_id HAVING COUNT(DISTINCT account) = 1 AND COUNT(account) = COUNT(*)
+                    ) unique_row
+                ) candidate WHERE owners = 1 AND account NOT LIKE '%%@%%'
+                    AND LOWER(account) NOT LIKE 'domjudge:%%' AND LOWER(account) NOT LIKE 'nowcoder:%%:roster:%%'
+                    AND LOWER(account) NOT LIKE 'ccpcoj:%%' AND LOWER(account) NOT LIKE 'novajudge:%%'
+                    AND LOWER(account) NOT LIKE '%%:member:%%'
+                    AND NOT EXISTS (SELECT 1 FROM external_board_participant_member m
+                        JOIN external_board_participant p ON p.participant_id = m.participant_id
+                        WHERE p.board_id = ? AND LOWER(TRIM(m.number_id)) = LOWER(candidate.account))
+                    AND NOT EXISTS (SELECT 1 FROM users u WHERE LOWER(candidate.account) IN
+                        (LOWER(u.user_name), LOWER(u.number_id), LOWER(u.email), u.phone))
+                """.formatted(importedId, registered);
+        Object[] parameters = memberRows ? new Object[]{boardId, boardId, boardId, eventId, boardId}
+                : new Object[]{boardId, boardId, eventId, boardId};
+        Map<Long, String> result = new HashMap<>();
+        jdbc.query(sql, row -> {
+            String account = row.getString(2);
+            if (!account.matches("(?:[+]?(?:86))?1[3-9][0-9]{9}")) result.put(row.getLong(1), account);
+        }, parameters);
+        return result;
     }
 
     public Map<Long, RankItemVO> rankRows(Long boardId, boolean team, boolean gpltPersonal, boolean admin) {
@@ -589,18 +733,22 @@ public class ExternalBoardRosterService {
                 row.getString(10), row.getBoolean(11)), boardId);
     }
 
-    private Set<String> officialAccounts(Event event) {
+    private Set<String> officialAccounts(Long boardId, Event event) {
+        if (event.getEventId() == null) return Set.of();
         String sql = isTeam(event) ? """
                 SELECT contest_account FROM signup_team WHERE event_id = ?
                 UNION
                 SELECT d.contest_account FROM signup_team_detail d JOIN signup_team s ON s.signup_id = d.signup_team_id WHERE s.event_id = ?
                 """ : "SELECT contest_account FROM signup_personal WHERE event_id = ?";
         Object[] args = isTeam(event) ? new Object[]{event.getEventId(), event.getEventId()} : new Object[]{event.getEventId()};
-        return jdbc.queryForList(sql, String.class, args).stream().filter(Objects::nonNull)
+        Set<String> accounts = jdbc.queryForList(sql, String.class, args).stream().filter(Objects::nonNull)
                 .map(String::strip).filter(s -> !s.isBlank()).collect(Collectors.toCollection(HashSet::new));
+        accounts.addAll(boardTickets.accounts(boardId).values());
+        return accounts;
     }
 
     private Set<Identity> officialIdentities(Event event) {
+        if (event.getEventId() == null) return Set.of();
         String sql = isTeam(event) ? """
                 SELECT u.number_id, un.university_name
                 FROM signup_team s JOIN signup_team_detail d ON s.signup_id = d.signup_team_id
@@ -625,7 +773,9 @@ public class ExternalBoardRosterService {
     }
 
     private Event requireEvent(ExternalBoard board) {
-        Event event = events.selectById(requireBoard(board).getEventId());
+        Long eventId = requireBoard(board).getEventId();
+        if (eventId == null) return board.toStandaloneEvent();
+        Event event = events.selectById(eventId);
         if (event == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "赛事不存在");
         return event;
     }
@@ -636,6 +786,7 @@ public class ExternalBoardRosterService {
     }
 
     private void lockEventForImport(Long eventId) {
+        if (eventId == null) return;
         // Match the event -> board order of cascading event deletion. KEY SHARE blocks format edits
         // (which acquire FOR UPDATE), but permits the event foreign-key checks of concurrent submissions.
         Boolean locked = jdbc.execute((ConnectionCallback<Boolean>) connection -> {

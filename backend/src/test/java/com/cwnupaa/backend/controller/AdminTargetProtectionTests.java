@@ -1,6 +1,10 @@
 package com.cwnupaa.backend.controller;
 
 import com.cwnupaa.backend.entity.Users;
+import com.cwnupaa.backend.entity.OjUserAccount;
+import com.cwnupaa.backend.dto.OjAccountUpdateDTO;
+import com.cwnupaa.backend.mapper.OjUserAccountMapper;
+import com.cwnupaa.backend.service.LuoguAccountResolver;
 import com.cwnupaa.backend.mapper.UserMapper;
 import com.cwnupaa.backend.service.AccountSecurityService;
 import com.cwnupaa.backend.service.IdentityReviewDecisionService;
@@ -33,6 +37,31 @@ class AdminTargetProtectionTests {
         var actor = new UserProfileVO(); actor.setUserId(2L); actor.setUserAccount("operator"); actor.setRole(role); actor.setAccountStatus("normal"); actor.setPermissions(permissions);
         var request = new MockHttpServletRequest(); request.setAttribute("user", actor); return request;
     }
+    @Test void changingOtherPlatformsPreservesLegacyLuoguNamesUntilTheAdminRebinds() {
+        target("student", "student");
+        var request = operator("stu_admin", List.of("manage_user"));
+        var accounts = mock(OjUserAccountMapper.class);
+        var resolver = mock(LuoguAccountResolver.class);
+        ReflectionTestUtils.setField(controller, "ojUserAccountMapper", accounts);
+        ReflectionTestUtils.setField(controller, "luoguAccounts", resolver);
+        var saved = new OjUserAccount();
+        saved.setUserId(1L);
+        saved.setLuoguId("历史用户名");
+        when(accounts.selectById(1L)).thenReturn(saved);
+        var dto = new OjAccountUpdateDTO();
+        dto.setUserId(1L);
+        dto.setCodeforcesId("cf");
+        dto.setLuoguId(saved.getLuoguId());
+        assertThat(controller.updateOjAccount(dto, request).getCode()).isEqualTo(200);
+        assertThat(saved.getLuoguId()).isEqualTo("历史用户名");
+        verifyNoInteractions(resolver);
+
+        when(resolver.resolve("新用户名")).thenReturn("456");
+        dto.setLuoguId("新用户名");
+        assertThat(controller.updateOjAccount(dto, request).getCode()).isEqualTo(200);
+        assertThat(saved.getLuoguId()).isEqualTo("456");
+        verify(accounts, times(2)).updateById(saved);
+    }
     @Test void manageUserCannotReplaceRootMailboxEvenWithoutRoleChange() {
         var root = target("supper_admin", "admin"); var update = new Users(); update.setUserId(1L); update.setEmail("new@example.invalid");
         assertThat(controller.updateUserInfo(update, operator("stu_admin", List.of("manage_user", "manage_user_email"))).getCode()).isEqualTo(403);
@@ -42,6 +71,22 @@ class AdminTargetProtectionTests {
         target("stu_admin", "peer"); var update = new Users(); update.setUserId(1L); update.setAccountStatus("normal");
         assertThat(controller.updateUserInfo(update, operator("stu_admin", List.of("manage_user", "manage_user_status"))).getCode()).isEqualTo(403);
         verify(users, never()).updateById(any(Users.class));
+    }
+    @Test void identityEditsNormalizePastedValuesAndRejectBlankNamesAndNumbers() {
+        var student = target("student", "student");
+        var request = operator("stu_admin", List.of("manage_user"));
+        var update = new Users();
+        update.setUserId(1L);
+        update.setRealName("　测试同学　");
+        update.setNumberId(" 00123 ");
+        assertThat(controller.updateUserInfo(update, request).getCode()).isEqualTo(200);
+        assertThat(student.getRealName()).isEqualTo("测试同学");
+        assertThat(student.getNumberId()).isEqualTo("00123");
+        update.setNumberId("　");
+        assertThat(controller.updateUserInfo(update, request).getMsg()).contains("学号不能为空");
+        update.setRealName("　");
+        assertThat(controller.updateUserInfo(update, request).getMsg()).contains("真实姓名不能为空");
+        verify(users, times(1)).updateById(student);
     }
     @Test void genericUserPermissionDoesNotAuthorizeMailboxOrStatusChange() {
         target("student", "student"); var update = new Users(); update.setUserId(1L); update.setEmail("new@example.invalid");

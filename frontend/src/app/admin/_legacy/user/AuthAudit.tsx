@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from 'react';
-import { Alert, Card, Button, Image, Input, message, Tag, Row, Col, Typography, Empty, Spin, Tabs, Table, Modal, Descriptions, List, Badge, Space } from 'antd';
+import { Alert, Card, Button, Image, Input, message, Tag, Row, Col, Typography, Empty, Spin, Tabs, Descriptions, List, Badge, Space } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { CheckCircleOutlined, CloseCircleOutlined, ReloadOutlined, SearchOutlined, EyeOutlined, AuditOutlined, LeftOutlined, RightOutlined, RobotOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
@@ -514,7 +516,7 @@ const AuthAudit: React.FC = () => {
             )}
             {activeTab === 'pending' ? renderWorkbench() : renderList()}
 
-            <Modal
+            <FormScreen
                 title="认证详情"
                 open={viewModalOpen}
                 footer={null}
@@ -579,7 +581,7 @@ const AuthAudit: React.FC = () => {
                         </Col>
                     </Row>
                 )}
-            </Modal>
+            </FormScreen>
         </Card>
     );
 };

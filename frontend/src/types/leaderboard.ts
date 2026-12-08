@@ -1,9 +1,16 @@
+export type ExternalBoardType = 'XCPC' | 'GPLT' | 'LANQIAO';
+
 export interface ExternalBoardConfig {
   configSection?: 'board' | 'resolver';
   boardId: number;
   name: string;
+  season?: string | null;
   overallGroupName?: string;
-  eventId: number;
+  practiceUrl?: string | null;
+  eventId: number | null;
+  eventName?: string | null;
+  type: ExternalBoardType;
+  isTeam: number;
   isExternalOpen: boolean;
   isUnfrozen: boolean;
   actualStartTime: string | null;
@@ -17,12 +24,13 @@ export interface ExternalBoardConfig {
   resolverSpeed?: number;
   resolverSettings?: {
     awards: { showMedals: boolean; showPodium?: boolean; championLabel?: string; runnerUpLabel?: string; secondRunnerUpLabel?: string; firstToSolve: boolean; solvedCount: boolean; bestFemaleTeam: boolean; bestFemaleLabel: string; goldLabel: string; silverLabel: string; bronzeLabel: string; customAwards: { citation: string; participantIds: number[]; displayMode: 'detail' | 'list' | 'photos' }[] };
-    display: { rowsPerScreen: number; nameTemplate?: string; theme: 'dark' | 'light'; showOrganizationLogo: boolean; showTeamPhoto: boolean; showOrganization: boolean; showMembers: boolean };
+    display: { rowsPerScreen: number; nameTemplate?: string; theme: 'dark' | 'light'; showOrganizationLogo: boolean; showTeamPhoto: boolean; showOrganization: boolean; showMembers: boolean; showMedalLists?: boolean };
   };
   medalConfig: {
     gold: number;
     silver: number;
     bronze: number;
+    proportionalMedals?: boolean;
   };
   problems: BoardProblemConfig[];
 }
@@ -38,11 +46,12 @@ export interface BoardProblemConfig {
 
 export interface BoardVO {
     boardId: number;
-    eventId: number;
+    eventId: number | null;
     title: string;
     sessionName?: string;
     overallGroupName?: string;
-    type: 'XCPC' | 'GPLT' | 'LANQIAO'; 
+    practiceUrl?: string | null;
+    type: ExternalBoardType;
     status: 'PENDING' | 'RUNNING' | 'FROZEN' | 'ENDED';
     unfrozen?: boolean;
     isUnfrozen?: boolean;
@@ -96,6 +105,8 @@ export interface RankItem {
   submitted?: boolean;
   rank: number;
   itemId: number; 
+  contestAccount?: string | null;
+  teamContestAccount?: string | null;
   name: string;   
   members?: string;
   memberInfos?: MemberInfo[];
@@ -165,9 +176,10 @@ export interface SubmissionVO {
 }
 export interface ExternalBoardSummary {
   boardId: number;
-  eventId: number;
+  eventId: number | null;
   name: string;
-  eventName: string;
+  season?: string | null;
+  eventName?: string | null;
   type: string;
   isTeam: number;
   signupCount: number;
@@ -178,4 +190,24 @@ export interface ExternalBoardSummary {
   actualStartTime?: string | null;
   actualEndTime?: string | null;
   freezeTime?: string | null;
+}
+
+export interface AdminExternalBoardSummary extends ExternalBoardSummary {
+  ratingEnabled: boolean;
+  ratingEnabledOverride: boolean | null;
+}
+
+export interface ExternalBoardListPage {
+  boards: ExternalBoardSummary[];
+  seasons: string[];
+  season: string;
+  resolvedSeason: string | null;
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+export interface ExternalBoardSeasonOptions {
+  seasons: string[];
+  currentSeason: string;
 }

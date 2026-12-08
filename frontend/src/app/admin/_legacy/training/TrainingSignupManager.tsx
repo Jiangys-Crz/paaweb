@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from 'react';
-import { Table, Card, Button, Tag, Space, Modal, Input, message, Statistic, Breadcrumb, Tooltip, Row, Col, Select, Upload } from 'antd';
+import { Card, Button, Tag, Space, Modal, Input, message, Statistic, Breadcrumb, Tooltip, Row, Col, Select, Upload } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { UploadOutlined, CheckCircleOutlined, StopOutlined, ArrowLeftOutlined, ReloadOutlined, SearchOutlined, DownloadOutlined, FileExcelOutlined } from '@ant-design/icons';
 import { useParams, useNavigate } from '@/app/admin/_legacy/router';
 import axios from 'axios';
@@ -322,7 +324,7 @@ const TrainingSignupManager: React.FC = () => {
                     </Row>
                 </div>
 
-                <div style={{ background: '#f6ffed', border: '1px solid #b7eb8f', padding: '15px 24px', borderRadius: 6, marginBottom: 20, display:'flex', gap: 60 }}>
+                <div style={{ background: 'var(--neu-surface, #f0f0f3)', border: '1px solid var(--neu-shade, #c9cbd4)', padding: '15px 24px', borderRadius: 6, marginBottom: 20, display:'flex', gap: 60 }}>
                     <Statistic title="最大名额" value={trainingInfo.maxCount || 0} />
                     <Statistic 
                         title="报名成功(已占用)" 
@@ -384,7 +386,7 @@ const TrainingSignupManager: React.FC = () => {
                 />
             </Card>
 
-            <Modal 
+            <FormScreen
                 title="批量导入报名名单" 
                 open={isImportModalOpen} 
                 onCancel={closeImport}
@@ -406,9 +408,9 @@ const TrainingSignupManager: React.FC = () => {
                 </Space>
                 {importRows.length > 0 && <div style={{ marginTop: 8, color: '#666' }}>已读取 {importRows.length} 条数据</div>}
                 {importResult && <ImportPreview data={importResult} />}
-            </Modal>
+            </FormScreen>
 
-            <Modal
+            <FormScreen
                 title="拒绝报名"
                 open={isRejectModalOpen}
                 onCancel={() => setIsRejectModalOpen(false)}
@@ -428,7 +430,7 @@ const TrainingSignupManager: React.FC = () => {
                     onChange={e => setRejectReason(e.target.value)}
                     placeholder="请输入拒绝原因（必填）"
                 />
-            </Modal>
+            </FormScreen>
         </div>
     );
 };

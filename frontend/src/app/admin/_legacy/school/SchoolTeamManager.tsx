@@ -2,10 +2,14 @@
 
 /* eslint-disable react-hooks/set-state-in-effect */
 
+import RatedName from '@/app/components/RatedName';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, message } from 'antd';
+import { Button, Card, Form, Input, Popconfirm, Space, Tag, message } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import type { ColumnsType } from 'antd/es/table';
-import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { UserIdsSelect, UserLookup } from '@/app/components/UserLookup';
 import axios from 'axios';
 
 interface StudentOption {
@@ -47,19 +51,6 @@ const SchoolTeamManager: React.FC = () => {
   useEffect(() => {
     fetchTeams();
   }, []);
-
-  const searchStudents = async (keyword: string) => {
-    if (!keyword) return;
-    const res = await axios.get('/api/admin/school-signup/students/search', { params: { keyword } });
-    if (res.data.code === 200) {
-      const next = res.data.data || [];
-      setStudentOptions(prev => {
-        const map = new Map<number, StudentOption>();
-        [...prev, ...next].forEach(item => map.set(item.userId, item));
-        return Array.from(map.values());
-      });
-    }
-  };
 
   const openCreate = () => {
     setEditingTeam(null);
@@ -119,7 +110,7 @@ const SchoolTeamManager: React.FC = () => {
 
   const columns: ColumnsType<TeamItem> = [
     { title: '队伍名称', dataIndex: 'teamName', width: 180 },
-    { title: '队长', dataIndex: 'leaderName', width: 120, render: text => <Tag color="gold">{text || '-'}</Tag> },
+    { title: '队长', dataIndex: 'leaderName', width: 120, render: (text, team) => <Tag color="gold">{text ? <RatedName name={text} userId={team.leaderId} /> : '-'}</Tag> },
     { title: '队伍成员（含队长）', dataIndex: 'membersContent', render: text => text || '-' },
     { title: '队伍宣言', dataIndex: 'introduce', ellipsis: true },
     {
@@ -156,7 +147,7 @@ const SchoolTeamManager: React.FC = () => {
         scroll={{ x: 900 }}
       />
 
-      <Modal
+      <FormScreen
         title={editingTeam ? '编辑队伍' : '创建队伍'}
         open={modalOpen}
         onCancel={() => setModalOpen(false)}
@@ -169,31 +160,16 @@ const SchoolTeamManager: React.FC = () => {
             <Input maxLength={15} showCount />
           </Form.Item>
           <Form.Item name="leaderId" label="队长" rules={[{ required: true, message: '请选择队长' }]}>
-            <Select
-              showSearch
-              filterOption={false}
-              onSearch={searchStudents}
-              suffixIcon={<SearchOutlined />}
-              placeholder="输入姓名或学号搜索本校学生"
-              options={selectOptions}
-            />
+            <UserLookup directory="school" selectedLabel={editingTeam?.leaderName} placeholder="输入姓名或学号搜索本校学生" />
           </Form.Item>
           <Form.Item name="memberIds" label="队伍成员">
-            <Select
-              mode="multiple"
-              showSearch
-              filterOption={false}
-              onSearch={searchStudents}
-              suffixIcon={<SearchOutlined />}
-              placeholder="输入姓名或学号添加成员，队长会自动包含在内"
-              options={selectOptions}
-            />
+            <UserIdsSelect directory="school" initialOptions={selectOptions} placeholder="输入姓名或学号添加成员，队长会自动包含在内" />
           </Form.Item>
           <Form.Item name="introduce" label="队伍宣言">
             <Input.TextArea rows={3} maxLength={100} showCount />
           </Form.Item>
         </Form>
-      </Modal>
+      </FormScreen>
     </Card>
   );
 };

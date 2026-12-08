@@ -8,6 +8,7 @@ import com.cwnupaa.backend.entity.*;
 import com.cwnupaa.backend.mapper.*;
 import com.cwnupaa.backend.service.EmailService;
 import com.cwnupaa.backend.service.FileAccessPolicy;
+import com.cwnupaa.backend.service.FileAccessPolicy.PublicFileReferences;
 import com.cwnupaa.backend.utils.SecurityUtils;
 import com.cwnupaa.backend.utils.StudentNumberValidator;
 import com.cwnupaa.backend.vo.TrainingSignupVO;
@@ -31,11 +32,14 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @RestController
@@ -67,29 +71,38 @@ public class TrainingController {
     @GetMapping("/list")
     public Result<List<TrainingVO>> list() {
         List<Training> trainings = trainingMapper.selectList(new QueryWrapper<Training>().orderByDesc("signup_start"));
-        List<TrainingVO> voList = trainings.stream().map(t -> {
-            TrainingVO vo = new TrainingVO();
-            BeanUtils.copyProperties(t, vo);
-            populateTeachers(t, vo);
-            Term term = termMapper.selectById(t.getTermId());
+        if (trainings.isEmpty()) return Result.success(List.of());
+        List<Long> trainIds = trainings.stream().map(Training::getTrainId).toList();
+        Map<Long, List<Long>> teachers = trainingTeacherMapper.selectList(new QueryWrapper<TrainingTeacher>()
+                        .in("train_id", trainIds).orderByAsc("sort_order", "training_teacher_id")).stream()
+                .collect(Collectors.groupingBy(TrainingTeacher::getTrainId, Collectors.mapping(TrainingTeacher::getTeacherId, Collectors.toList())));
+        Set<Long> userIds = new LinkedHashSet<>();
+        for (Training training : trainings) {
+            List<Long> ids = teacherIds(training, teachers.getOrDefault(training.getTrainId(), List.of()));
+            teachers.put(training.getTrainId(), ids);
+            userIds.addAll(ids);
+            if (!StringUtils.hasText(training.getPublisherName()) && training.getPublisherId() != null) userIds.add(training.getPublisherId());
+        }
+        Map<Long, Users> users = userIds.isEmpty() ? Collections.emptyMap() : userMapper.selectBatchIds(userIds).stream()
+                .collect(Collectors.toMap(Users::getUserId, Function.identity()));
+        List<Long> termIds = trainings.stream().map(Training::getTermId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, Term> terms = termIds.isEmpty() ? Collections.emptyMap() : termMapper.selectBatchIds(termIds).stream()
+                .collect(Collectors.toMap(Term::getTermId, Function.identity()));
+        Map<Long, Long> signupCounts = new HashMap<>();
+        for (Map<String, Object> row : trainingSignupMapper.selectMaps(new QueryWrapper<TrainingSignup>()
+                .select("train_id", "COUNT(*) AS signup_count").eq("status", "approved").in("train_id", trainIds).groupBy("train_id"))) {
+            signupCounts.put(((Number) row.get("train_id")).longValue(), ((Number) row.get("signup_count")).longValue());
+        }
+        LocalDateTime now = LocalDateTime.now();
+        return Result.success(trainings.stream().map(t -> {
+            TrainingVO vo = trainingView(t, now);
+            populateTeachers(vo, teachers.get(t.getTrainId()), users::get);
+            Term term = terms.get(t.getTermId());
             if (term != null) vo.setTermName(term.getTermName());
-            populatePublisherName(t, vo);
-            Long count = trainingSignupMapper.countApproved(t.getTrainId());
-            vo.setSignupCount(count);
-            
-            // 计算业务状态
-            LocalDateTime now = LocalDateTime.now();
-            if (now.isBefore(t.getSignupStart())) {
-                vo.setState("pending"); // 报名未开始
-            } else if (now.isBefore(t.getSignupEnd())) {
-                vo.setState("registering"); // 报名进行中
-            } else {
-                vo.setState("ended"); // 报名已结束
-            }
-            
+            populatePublisherName(t, vo, users::get);
+            vo.setSignupCount(signupCounts.getOrDefault(t.getTrainId(), 0L));
             return vo;
-        }).collect(Collectors.toList());
-        return Result.success(voList);
+        }).toList());
     }
 
     @GetMapping("/detail/{id}")
@@ -97,24 +110,13 @@ public class TrainingController {
         Training training = trainingMapper.selectById(id);
         if (training == null) return Result.error("培训不存在");
 
-        TrainingVO vo = new TrainingVO();
-        BeanUtils.copyProperties(training, vo);
-        populateTeachers(training, vo);
+        TrainingVO vo = trainingView(training, LocalDateTime.now());
+        populateTeachers(vo, getTeacherIds(training), userMapper::selectById);
         Term term = termMapper.selectById(training.getTermId());
         if (term != null) vo.setTermName(term.getTermName());
-        populatePublisherName(training, vo);
+        populatePublisherName(training, vo, userMapper::selectById);
 
         vo.setSignupCount(trainingSignupMapper.countApproved(id));
-
-        // 计算业务状态
-        LocalDateTime now = LocalDateTime.now();
-        if (now.isBefore(training.getSignupStart())) {
-            vo.setState("pending"); // 报名未开始
-        } else if (now.isBefore(training.getSignupEnd())) {
-            vo.setState("registering"); // 报名进行中
-        } else {
-            vo.setState("ended"); // 报名已结束
-        }
 
         List<FileRelation> relations = fileRelationMapper.selectList(new QueryWrapper<FileRelation>().eq("biz_type", "training").eq("business_id", id));
         if (!relations.isEmpty()) {
@@ -124,6 +126,15 @@ public class TrainingController {
         }
 
         return Result.success(vo);
+    }
+
+    private static TrainingVO trainingView(Training training, LocalDateTime now) {
+        TrainingVO vo = new TrainingVO();
+        BeanUtils.copyProperties(training, vo);
+        if (now.isBefore(training.getSignupStart())) vo.setState("pending");
+        else if (now.isBefore(training.getSignupEnd())) vo.setState("registering");
+        else vo.setState("ended");
+        return vo;
     }
 
     @PostMapping("/publish")
@@ -136,8 +147,8 @@ public class TrainingController {
         Result<String> validation = validateTrainingDTO(dto, false);
         if (validation != null) return validation;
         if (!checkPublishPermission(currentUserId)) return Result.error("无权发布培训");
-        String fileError = fileAccessPolicy.validatePublicFiles(dto.getAttachmentIds(), SecurityUtils.currentUser(request));
-        if (fileError == null) fileError = fileAccessPolicy.validatePublicContent(dto.getDescription(), SecurityUtils.currentUser(request));
+        String fileError = fileAccessPolicy.validatePublicPublication(
+                new PublicFileReferences(dto.getDescription(), dto.getAttachmentIds(), null), null, SecurityUtils.currentUser(request));
         if (fileError != null) return Result.error(fileError);
 
         Training training = new Training();
@@ -169,7 +180,7 @@ public class TrainingController {
 
         Result<String> validation = validateTrainingDTO(dto, true);
         if (validation != null) return validation;
-        Training oldTraining = trainingMapper.selectById(dto.getTrainId());
+        Training oldTraining = trainingMapper.selectOne(new QueryWrapper<Training>().eq("train_id", dto.getTrainId()).last("FOR UPDATE"));
         if (oldTraining == null) return Result.error("培训不存在");
 
         if (!checkManagePermission(currentUserId, oldTraining)) {
@@ -177,8 +188,10 @@ public class TrainingController {
         }
 
         dto.setPublisherId(oldTraining.getPublisherId());
-        String fileError = fileAccessPolicy.validatePublicFiles(dto.getAttachmentIds(), SecurityUtils.currentUser(request));
-        if (fileError == null) fileError = fileAccessPolicy.validatePublicContent(dto.getDescription(), SecurityUtils.currentUser(request));
+        String fileError = fileAccessPolicy.validatePublicPublication(
+                new PublicFileReferences(dto.getDescription(), dto.getAttachmentIds(), null),
+                new PublicFileReferences(oldTraining.getDescription(), fileAccessPolicy.linkedFileIds("training", oldTraining.getTrainId()), null),
+                SecurityUtils.currentUser(request));
         if (fileError != null) return Result.error(fileError);
         List<Long> oldTeacherIds = getTeacherIds(oldTraining);
         List<Long> newTeacherIds = dto.getTeacherIds();
@@ -186,7 +199,7 @@ public class TrainingController {
         BeanUtils.copyProperties(oldTraining, oldTrainingState);
 
         BeanUtils.copyProperties(dto, oldTraining);
-        trainingMapper.updateById(oldTraining);
+        if (trainingMapper.updateById(oldTraining) == 0) return Result.error("培训不存在");
         replaceTrainingTeachers(oldTraining.getTrainId(), newTeacherIds);
 
         List<Long> newFileIds = dto.getAttachmentIds() == null ? new ArrayList<>() : dto.getAttachmentIds();
@@ -225,7 +238,7 @@ public class TrainingController {
         Long userId = SecurityUtils.currentUserId(request);
         if (userId == null) return Result.error("未登录或会话已失效");
 
-        Training training = trainingMapper.selectById(trainId);
+        Training training = trainingMapper.selectOne(new QueryWrapper<Training>().eq("train_id", trainId).last("FOR UPDATE"));
         if (training == null) return Result.error("培训不存在");
 
         if (!checkManagePermission(userId, training)) {
@@ -234,7 +247,6 @@ public class TrainingController {
 
         fileRelationMapper.delete(new QueryWrapper<FileRelation>().eq("biz_type", "training").eq("business_id", trainId));
         trainingTeacherMapper.delete(new QueryWrapper<TrainingTeacher>().eq("train_id", trainId));
-
         trainingMapper.deleteById(trainId);
         return Result.success("删除成功");
     }
@@ -590,17 +602,16 @@ public class TrainingController {
     }
 
     private List<Long> getTeacherIds(Training training) {
-        List<Long> teacherIds = trainingTeacherMapper.selectList(new QueryWrapper<TrainingTeacher>()
+        List<Long> ids = trainingTeacherMapper.selectList(new QueryWrapper<TrainingTeacher>()
                         .eq("train_id", training.getTrainId())
                         .orderByAsc("sort_order", "training_teacher_id"))
-                .stream()
-                .map(TrainingTeacher::getTeacherId)
-                .distinct()
-                .collect(Collectors.toList());
-        if (teacherIds.isEmpty() && training.getTeacherId() != null) {
-            teacherIds.add(training.getTeacherId());
-        }
-        return teacherIds;
+                .stream().map(TrainingTeacher::getTeacherId).toList();
+        return teacherIds(training, ids);
+    }
+
+    private static List<Long> teacherIds(Training training, List<Long> ids) {
+        if (ids.isEmpty() && training.getTeacherId() != null) return List.of(training.getTeacherId());
+        return ids.stream().distinct().toList();
     }
 
     private void replaceTrainingTeachers(Long trainId, List<Long> teacherIds) {
@@ -614,10 +625,10 @@ public class TrainingController {
         }
     }
 
-    private void populateTeachers(Training training, TrainingVO vo) {
+    private static void populateTeachers(TrainingVO vo, List<Long> teacherIds, Function<Long, Users> loadUser) {
         List<TrainingTeacherVO> teachers = new ArrayList<>();
-        for (Long teacherId : getTeacherIds(training)) {
-            Users teacher = userMapper.selectById(teacherId);
+        for (Long teacherId : teacherIds) {
+            Users teacher = loadUser.apply(teacherId);
             if (teacher == null) continue;
             TrainingTeacherVO teacherVO = new TrainingTeacherVO();
             teacherVO.setTeacherId(teacherId);
@@ -630,12 +641,12 @@ public class TrainingController {
         if (!teachers.isEmpty()) vo.setTeacherAccount(teachers.get(0).getTeacherAccount());
     }
 
-    private void populatePublisherName(Training training, TrainingVO vo) {
+    private static void populatePublisherName(Training training, TrainingVO vo, Function<Long, Users> loadUser) {
         if (StringUtils.hasText(training.getPublisherName())) {
             vo.setPublisherName(training.getPublisherName());
             return;
         }
-        Users publisher = training.getPublisherId() == null ? null : userMapper.selectById(training.getPublisherId());
+        Users publisher = training.getPublisherId() == null ? null : loadUser.apply(training.getPublisherId());
         vo.setPublisherName(publisher != null && StringUtils.hasText(publisher.getRealName())
                 ? publisher.getRealName()
                 : DEFAULT_PUBLISHER_NAME);

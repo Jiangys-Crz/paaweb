@@ -7,10 +7,22 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 @RestController
 @RequestMapping("/external")
 public class ExternalSubmitController {
+    private final Map<Long, BoardQueue> boardQueues = new ConcurrentHashMap<>();
+    private final Semaphore writeSlots = new Semaphore(4, true);
+
+    private static final class BoardQueue {
+        private final ReentrantLock lock = new ReentrantLock(true);
+        private int requests;
+    }
 
     @Autowired
     private ExternalBoardService externalBoardService;
@@ -54,9 +66,8 @@ public class ExternalSubmitController {
             }
 
             // 4. 调用Service进行批量处理并优化性能
-            int savedCount = externalBoardService.processExternalSubmissionsBatch(boardId, submissions);
-
-            return Result.success("成功处理并保存了 " + savedCount + " 条提交记录");
+            return push(boardId, () -> Result.success("成功处理并保存了 "
+                    + externalBoardService.processExternalSubmissionsBatch(boardId, submissions) + " 条提交记录"));
 
         } catch (Exception e) {
             org.slf4j.LoggerFactory.getLogger(ExternalSubmitController.class).warn("操作失败，请检查请求参数和服务配置");
@@ -98,14 +109,38 @@ public class ExternalSubmitController {
                 return Result.success("接收成功，但题目列表为空");
             }
 
-            int savedCount = externalBoardService.processExternalProblemsBatch(boardId, problems, !Boolean.FALSE.equals(fullSnapshot));
-            return Result.success("成功更新了 " + savedCount + " 个题目信息");
+            return push(boardId, () -> Result.success("成功更新了 "
+                    + externalBoardService.processExternalProblemsBatch(boardId, problems, !Boolean.FALSE.equals(fullSnapshot))
+                    + " 个题目信息"));
 
         } catch (IllegalArgumentException e) {
             return Result.error(400, e.getMessage());
         } catch (Exception e) {
             org.slf4j.LoggerFactory.getLogger(ExternalSubmitController.class).warn("操作失败，请检查请求参数和服务配置");
             return Result.error("批量接收题目失败: " + e.getMessage());
+        }
+    }
+    private Result<String> push(Long boardId, Supplier<Result<String>> write) {
+        BoardQueue queue = boardQueues.compute(boardId, (id, current) -> {
+            BoardQueue next = current == null ? new BoardQueue() : current;
+            next.requests++;
+            return next;
+        });
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        boolean locked = false;
+        boolean admitted = false;
+        try {
+            locked = queue.lock.tryLock(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+            if (locked) admitted = writeSlots.tryAcquire(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+            if (!admitted) return Result.error(429, "外榜正在处理其他推送，请稍后重试");
+            return write.get();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return Result.error(429, "外榜推送等待已中断，请稍后重试");
+        } finally {
+            if (admitted) writeSlots.release();
+            if (locked) queue.lock.unlock();
+            boardQueues.computeIfPresent(boardId, (id, current) -> --current.requests == 0 ? null : current);
         }
     }
 }

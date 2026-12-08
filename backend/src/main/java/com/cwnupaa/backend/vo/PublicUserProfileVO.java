@@ -11,5 +11,7 @@ public class PublicUserProfileVO {
     private String avatarUrl;
     private String backgroundUrl;
     private Integer rating;
+    private int ratedCount;
+    private String role;
     private Integer rank;
 }

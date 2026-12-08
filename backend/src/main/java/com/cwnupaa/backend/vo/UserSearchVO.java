@@ -2,11 +2,13 @@ package com.cwnupaa.backend.vo;
 
 import lombok.Data;
 
-/** 公开搜索字段白名单，不包含任何登录标识或身份资料。 */
+/** Directory results omit identifiers used for login. Anonymous searches also omit the real name. */
 @Data
 public class UserSearchVO {
     private Long userId;
     private String userName;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String realName;
     private Long avatarFileId;
     private String avatarUrl;
 }

@@ -1,5 +1,7 @@
 package com.cwnupaa.backend.vo;
 
+import com.cwnupaa.backend.service.BoardAdmissionTicketService.Session;
+
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -15,6 +17,15 @@ public class MySignupInfoVO {
     private String contestPassword;
     private String seatNumber;
     private List<MemberCredential> memberCredentials;
+    private List<Session> admissionTickets;
+
+    public List<Session> getAdmissionTickets() {
+        return admissionTickets;
+    }
+
+    public void setAdmissionTickets(List<Session> admissionTickets) {
+        this.admissionTickets = admissionTickets;
+    }
     private List<SimpleMemberInfo> members;
 
     public String getStatus() {

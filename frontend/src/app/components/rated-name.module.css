@@ -1,0 +1,17 @@
+.identity { overflow-wrap: anywhere; }
+.name { overflow-wrap: anywhere; }
+.richInitial { display: inline-block; }
+.richInitial::first-letter { color: var(--first-color); }
+.level, .superAdmin, .moderator {
+  display: inline-block;
+  margin-inline-start: .35em;
+  padding: 3px 4px;
+  vertical-align: middle;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1;
+}
+.level { border: 1px solid; border-radius: 2px; }
+.superAdmin, .moderator { color: white; font-weight: 500; }
+.superAdmin { background: #f00; }
+.moderator { background: #cf70ab; }

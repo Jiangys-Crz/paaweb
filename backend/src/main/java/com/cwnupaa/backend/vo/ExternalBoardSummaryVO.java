@@ -2,13 +2,26 @@ package com.cwnupaa.backend.vo;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.LocalDateTime;
 
 @Data
 public class ExternalBoardSummaryVO {
+    @Getter
+    @Setter
+    public static class Admin extends ExternalBoardSummaryVO {
+        private boolean ratingEnabled;
+        @JsonInclude(JsonInclude.Include.ALWAYS)
+        private Boolean ratingEnabledOverride;
+    }
+
     private Long boardId;
     private Long eventId;
     private String name;
+    private String season;
+    private String practiceUrl;
     private String eventName;
     private String type;
     private Integer isTeam;

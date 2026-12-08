@@ -1,16 +1,21 @@
 package com.cwnupaa.backend.service.qqbot;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.Data;
+import lombok.ToString;
 import java.util.ArrayList;
 import java.util.List;
 
 @Data
+@JsonIgnoreProperties({"wsUrl", "accessToken", "accessTokenConfigured"})
 public class BotConfig {
     private boolean enabled;
-    private String wsUrl = "ws://127.0.0.1:3001";
-    private String accessToken;
-    private boolean accessTokenConfigured;
+    private String appId;
+    @ToString.Exclude
+    private String appSecret;
+    private boolean appSecretConfigured;
     private String hydroBaseUrl = com.cwnupaa.backend.utils.DeploymentUrls.hydro();
+    @ToString.Exclude
     private String hydroApiKey;
     private boolean hydroApiKeyConfigured;
     private int reconnectSeconds = 10;

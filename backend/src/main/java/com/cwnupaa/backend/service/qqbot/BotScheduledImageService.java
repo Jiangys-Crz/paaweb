@@ -12,7 +12,6 @@ import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -24,10 +23,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Downloads trusted website images locally; NapCat never fetches an administrator-supplied URL. */
+/** Downloads and normalizes trusted website images before upload to QQ. */
 @Service
 public class BotScheduledImageService {
-    static final int MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+    static final int MAX_IMAGE_BYTES = QqBotApi.MAX_IMAGE_BYTES;
     private final HttpClient http;
     private final Duration deadline;
 
@@ -41,25 +40,25 @@ public class BotScheduledImageService {
         this.deadline = deadline;
     }
 
-    public List<String> prepare(List<String> urls) {
+    public List<byte[]> prepare(List<String> urls) {
         if (urls == null || urls.isEmpty()) return List.of();
         if (urls.size() > 5) throw new IllegalArgumentException("每条消息最多5张图片");
         // Validate the entire list before making any network request.
         List<URI> images = urls.stream().map(BotScheduledImageService::imageUri).toList();
         long endsAt = System.nanoTime() + deadline.toNanos();
-        List<String> result = new ArrayList<>();
+        List<byte[]> result = new ArrayList<>();
         for (URI uri : images) {
             byte[] bytes = download(uri, endsAt);
             try {
                 var image = BotCardRenderer.decodeImage(bytes);
                 if (image == null) throw new IOException("Unsupported image");
                 var output = new LimitedOutput();
-                // Re-encoding removes non-image payloads and metadata before OneBot receives the file.
+                // Re-encoding removes non-image payloads and metadata before upload.
                 if (!ImageIO.write(image, "png", output)) throw new IOException("Unsupported PNG encoder");
                 if (System.nanoTime() >= endsAt) throw new IllegalArgumentException("图片处理超时，请使用较小的官网图片");
-                result.add("base64://" + Base64.getEncoder().encodeToString(output.toByteArray()));
+                result.add(output.toByteArray());
             } catch (IOException e) {
-                throw new IllegalArgumentException("图片无效、尺寸过大或转换后的图片超过5MiB");
+                throw new IllegalArgumentException("图片无效、尺寸过大或转换后的图片超过 5 MiB");
             }
         }
         return List.copyOf(result);
@@ -89,7 +88,7 @@ public class BotScheduledImageService {
             if (failure == null) {
                 try {
                     if (info.headers().firstValueAsLong("Content-Length").orElse(0) > MAX_IMAGE_BYTES)
-                        failure = "图片超过5MiB";
+                        failure = "图片超过 5 MiB";
                 } catch (NumberFormatException e) { failure = "图片响应格式不合法"; }
             }
             var subscriber = new BoundedBodySubscriber(failure);
@@ -100,7 +99,7 @@ public class BotScheduledImageService {
             // Unlike an InputStream body, this future completes only after the bounded body finishes.
             HttpResponse<byte[]> result = response.get(Math.max(1, endsAt - System.nanoTime()), TimeUnit.NANOSECONDS);
             if (result.statusCode() != 200 || result.body() == null || result.body().length > MAX_IMAGE_BYTES)
-                throw new IllegalArgumentException("图片下载失败或超过5MiB");
+                throw new IllegalArgumentException("图片下载失败或超过 5 MiB");
             return result.body();
         } catch (InterruptedException e) {
             response.cancel(true);
@@ -110,7 +109,7 @@ public class BotScheduledImageService {
         } catch (TimeoutException | ExecutionException e) {
             response.cancel(true);
             if (active.get() != null) active.get().cancel();
-            throw new IllegalArgumentException("图片下载失败或超时，请确认官网图片可公开访问且不超过5MiB");
+            throw new IllegalArgumentException("图片下载失败或超时，请确认官网图片可公开访问且不超过 5 MiB");
         }
     }
 
@@ -136,7 +135,7 @@ public class BotScheduledImageService {
             if (body.isDone()) { cancel(); return; }
             for (ByteBuffer item : items) {
                 if ((long) bytes.size() + item.remaining() > MAX_IMAGE_BYTES) {
-                    body.completeExceptionally(new IOException("Image response exceeds 5MiB"));
+                    body.completeExceptionally(new IOException("Image response exceeds 5 MiB"));
                     cancel();
                     return;
                 }
@@ -163,7 +162,7 @@ public class BotScheduledImageService {
         }
         private void check(int length) {
             if ((long) count + length > MAX_IMAGE_BYTES)
-                throw new IllegalArgumentException("转换后的图片超过5MiB，请使用较小的官网图片");
+                throw new IllegalArgumentException("转换后的图片超过 5 MiB，请使用较小的官网图片");
         }
     }
 }

@@ -6,6 +6,7 @@ import com.cwnupaa.backend.entity.OjRecentContest;
 import com.cwnupaa.backend.mapper.OjPlatformMapper;
 import com.cwnupaa.backend.mapper.OjRecentContestMapper;
 import com.cwnupaa.backend.vo.OjRecentContestVO;
+import com.cwnupaa.backend.service.qqbot.HydroBotClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +22,9 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Objects;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -33,6 +37,7 @@ public class OjRecentContestService {
     private final OjRecentContestMapper ojRecentContestMapper;
     private final OjPlatformMapper ojPlatformMapper;
     private final RestTemplate restTemplate;
+    private final HydroBotClient hydro;
 
     @Value("${crawler.service.url}")
     private String crawlerServiceUrl;
@@ -43,7 +48,8 @@ public class OjRecentContestService {
     private Map<String, Long> platformIdMap;
 
     @Autowired
-    public OjRecentContestService(OjRecentContestMapper ojRecentContestMapper, OjPlatformMapper ojPlatformMapper, RestTemplate restTemplate) {
+    public OjRecentContestService(OjRecentContestMapper ojRecentContestMapper, OjPlatformMapper ojPlatformMapper, RestTemplate restTemplate, HydroBotClient hydro) {
+        this.hydro = hydro;
         this.ojRecentContestMapper = ojRecentContestMapper;
         this.ojPlatformMapper = ojPlatformMapper;
         this.restTemplate = restTemplate;
@@ -58,15 +64,50 @@ public class OjRecentContestService {
     }
 
     public List<OjRecentContest> getUpcomingContests() {
-        QueryWrapper<OjRecentContest> query = new QueryWrapper<>();
-        // 只展示未开始的比赛，按时间排序
-        query.gt("contests_starttime", LocalDateTime.now()).orderByAsc("contests_starttime");
-        return ojRecentContestMapper.selectList(query);
+        return upcoming(ojPlatformMapper.selectList(null));
+    }
+
+    private List<OjRecentContest> upcoming(List<OjPlatform> platforms) {
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
+        var rows = new ArrayList<>(ojRecentContestMapper.selectList(new QueryWrapper<OjRecentContest>()
+                .and(q -> q.gt("contests_starttime", now).or().gt("contests_endtime", now)).orderByAsc("contests_starttime")));
+        Long source = platforms.stream().filter(p -> "CWNU".equalsIgnoreCase(p.getOjName()))
+                .map(OjPlatform::getOjId).findFirst().orElse(null);
+        try {
+            List<HydroBotClient.HydroContest> official = hydro.contests();
+            // The live System-domain calendar is authoritative, including an empty calendar.
+            rows.removeIf(row -> (source != null && source.equals(row.getSourceId())) || isAssociationContest(row.getUrl()));
+            for (var entry : official) {
+                if (!entry.endAt().isAfter(now)) continue;
+                OjRecentContest row = new OjRecentContest();
+                row.setSourceId(source);
+                row.setContestsId(entry.id());
+                row.setContestsName(entry.title());
+                row.setContestsStarttime(entry.beginAt());
+                row.setContestsEndtime(entry.endAt());
+                row.setRegistrationStart(entry.registrationStart());
+                row.setRegistrationEnd(entry.registrationEnd());
+                row.setUrl(entry.url());
+                rows.add(row);
+            }
+        } catch (HydroBotClient.HydroUnavailableException unavailable) {
+            // Third-party fixtures can still be displayed during a Hydro outage.
+        }
+        rows.removeIf(row -> row.getContestsStarttime() == null);
+        rows.sort(Comparator.comparing(OjRecentContest::getContestsStarttime)
+                .thenComparing(row -> Objects.toString(row.getUrl(), ""))
+                .thenComparing(row -> Objects.toString(row.getContestsId(), "")));
+        return rows;
+    }
+
+    private static boolean isAssociationContest(String url) {
+        String base = com.cwnupaa.backend.utils.DeploymentUrls.hydro();
+        return !base.isEmpty() && url != null && url.startsWith(base + "/contest/");
     }
 
     public List<OjRecentContestVO> getUpcomingContestsVO() {
-        List<OjRecentContest> list = getUpcomingContests();
         List<OjPlatform> platforms = ojPlatformMapper.selectList(null);
+        List<OjRecentContest> list = upcoming(platforms);
         Map<Long, String> idToNameMap = platforms.stream().collect(Collectors.toMap(OjPlatform::getOjId, OjPlatform::getOjName));
 
         return list.stream().map(e -> {
@@ -75,7 +116,7 @@ public class OjRecentContestService {
             vo.setContestName(e.getContestsName());
             vo.setStartTime(e.getContestsStarttime());
             vo.setLink(e.getUrl());
-            vo.setOjName(idToNameMap.getOrDefault(e.getSourceId(), "Unknown"));
+            vo.setOjName(isAssociationContest(e.getUrl()) ? "协会OJ" : idToNameMap.getOrDefault(e.getSourceId(), "Unknown"));
             return vo;
         }).collect(Collectors.toList());
     }

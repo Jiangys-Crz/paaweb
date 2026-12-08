@@ -1,8 +1,12 @@
 import type { Metadata } from "next";
 import { headers } from 'next/headers';
 import "./globals.css";
+import "./public-app.css";
+import "./neumorphism.css";
+import PublicAppFrame from "./components/PublicAppFrame";
 import "md-editor-rt/lib/style.css";
 import "katex/dist/katex.min.css";
+import "cropperjs/dist/cropper.min.css";
 import GlobalFerrofluidBackground from "./components/GlobalFerrofluidBackground";
 import GlobalRouteLoader from "./components/GlobalRouteLoader";
 import SiteFooter from "./components/SiteFooter";
@@ -45,10 +49,7 @@ export default async function RootLayout({
         <AntdRegistry>
           <GlobalRouteLoader />
           <ClientRuntime />
-          <div className="app-content-layer">
-            {children}
-            <SiteFooter />
-          </div>
+          <PublicAppFrame footer={<SiteFooter />}>{children}</PublicAppFrame>
         </AntdRegistry>
       </body>
     </html>

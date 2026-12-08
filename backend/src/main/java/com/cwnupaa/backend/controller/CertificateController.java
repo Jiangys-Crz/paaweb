@@ -7,10 +7,11 @@ import com.cwnupaa.backend.common.Result;
 import com.cwnupaa.backend.dto.CertificateVerifyDTO;
 import com.cwnupaa.backend.entity.*;
 import com.cwnupaa.backend.mapper.*;
-import com.cwnupaa.backend.service.EmailService;
+import com.cwnupaa.backend.service.CertificateReviewService;
 import com.cwnupaa.backend.service.FileAccessPolicy;
 import com.cwnupaa.backend.service.CertificateIdentityService;
 import com.cwnupaa.backend.utils.SecurityUtils;
+import com.cwnupaa.backend.utils.UserDirectory;
 import com.cwnupaa.backend.utils.StudentNumberValidator;
 import com.cwnupaa.backend.vo.CertificateVerifyVO;
 import com.cwnupaa.backend.vo.HonorWallVO;
@@ -27,10 +28,12 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 @RestController
@@ -56,7 +59,7 @@ public class CertificateController {
     @Autowired
     private UniversityMapper universityMapper;
     @Autowired
-    private EmailService emailService;
+    private CertificateReviewService certificateReviews;
     @Autowired
     private CertificateGrantMapper certificateGrantMapper;
     @Autowired
@@ -68,8 +71,6 @@ public class CertificateController {
     @Autowired
     private FileAccessPolicy fileAccessPolicy;
     @Autowired private CertificateIdentityService certificateIdentityService;
-    @Autowired private TeamMapper teamMapper;
-    @Autowired private TeamMemberMapper teamMemberMapper;
 
     @PostMapping("/submit")
     @Transactional(rollbackFor = Exception.class)
@@ -95,7 +96,6 @@ public class CertificateController {
                 CertificateMember member = new CertificateMember();
                 if (input.getUserId() != null) {
                     if (!includedUsers.add(input.getUserId())) continue;
-                    if (!canUseInternalMember(sessionUserId, input.getUserId())) return Result.error("站内队员须为您所带队伍中已接受邀请的成员；其他获奖人请手工填写并由管理员核实归属");
                     Users verified = certificateIdentityService.verifiedUser(input.getUserId());
                     if (verified == null) return Result.error("站内成员须已实名审核通过");
                     member.setUserId(verified.getUserId()); member.setName(verified.getRealName()); member.setStudentId(verified.getNumberId());
@@ -109,7 +109,8 @@ public class CertificateController {
             }
         }
         boolean update = dto.getCertificateVerifyId() != null;
-        CertificateVerify certificate = update ? certificateVerifyMapper.selectById(dto.getCertificateVerifyId()) : new CertificateVerify();
+        CertificateVerify certificate = update ? certificateVerifyMapper.selectOne(new QueryWrapper<CertificateVerify>()
+                .eq("certificate_verify_id",dto.getCertificateVerifyId()).last("FOR UPDATE")) : new CertificateVerify();
         if (certificate == null) return Result.error("记录不存在");
         if (update && (!sessionUserId.equals(certificate.getUserId()) || !"rejected".equals(certificate.getStatus()))) return Result.error("仅能修改本人被驳回的记录");
         UserProfileVO actor = new UserProfileVO();
@@ -120,7 +121,7 @@ public class CertificateController {
         if (fileError != null) return Result.error(fileError);
         BeanUtils.copyProperties(dto, certificate);
         certificate.setUserId(sessionUserId); certificate.setFileId(fileId); certificate.setTerm(dto.getTermId());
-        certificate.setTime(dto.getTime().toInstant().atZone(ZoneId.systemDefault()).toLocalDate());
+        certificate.setTime(dto.getTime().toInstant().atZone(ZoneId.of("Asia/Shanghai")).toLocalDate());
         certificate.setStatus("pending"); certificate.setComments(""); certificate.setAuditUserId(null); certificate.setReplayTime(null);
         if (update) {
             certificateVerifyMapper.updateById(certificate);
@@ -131,25 +132,16 @@ public class CertificateController {
         for (CertificateMember member : members) {
             member.setCertificateVerifyId(certificate.getCertificateVerifyId()); certificateMemberMapper.insert(member);
         }
+        certificateReviews.queue(certificate.getCertificateVerifyId());
         if (oldFileId != null && !oldFileId.equals(fileId)) fileAccessPolicy.deleteIfUnreferenced(oldFileId, actor);
         return Result.success(update ? "修改成功，请等待审核" : "提交成功，请等待审核");
-    }
-
-    private boolean canUseInternalMember(Long applicantId, Long memberId) {
-        for (Team team : teamMapper.selectList(new QueryWrapper<Team>().eq("leader_id", applicantId))) {
-            if (teamMemberMapper.selectCount(new QueryWrapper<TeamMember>().eq("team_id", team.getTeamId())
-                    .eq("member_id", applicantId).eq("status", "1")) > 0
-                    && teamMemberMapper.selectCount(new QueryWrapper<TeamMember>().eq("team_id", team.getTeamId())
-                    .eq("member_id", memberId).eq("status", "1")) > 0) return true;
-        }
-        return false;
     }
 
     @GetMapping("/honor-wall")
     public Result<List<HonorWallVO>> getHonorWall(@RequestParam Long userId) {
         List<HonorWallVO> honorList = new ArrayList<>();
 
-        List<CertificateLevel> levels = certificateLevelMapper.selectList(null);
+        List<CertificateLevel> levels = certificateLevelMapper.selectList(new QueryWrapper<CertificateLevel>().orderByAsc("level_id"));
         Map<Long, CertificateLevel> levelMap = levels.stream().collect(Collectors.toMap(CertificateLevel::getLevelId, l -> l));
 
         // Use custom mapper method to include team certificates
@@ -158,8 +150,10 @@ public class CertificateController {
         for (CertificateVerify v : verifies) {
             HonorWallVO vo = new HonorWallVO();
             vo.setId("V-" + v.getCertificateVerifyId());
+            vo.setSource("verified");
             vo.setName(v.getEventName());
-            vo.setAwardDate(v.getTime() != null ? v.getTime() : v.getCreateTime().toLocalDate());
+            vo.setTermId(v.getTerm());
+            vo.setAwardDate(v.getTime());
 
             CertificateLevel level = levelMap.get(v.getLevelId());
             fillLevelInfo(vo, level);
@@ -167,8 +161,10 @@ public class CertificateController {
         }
 
         Users currentUser = certificateIdentityService.verifiedUser(userId);
+        String userSchool = certificateIdentityService.schoolName(currentUser);
         List<CertificateGrant> grants = certificateGrantMapper.selectList(new QueryWrapper<CertificateGrant>().eq("user_id", userId))
-                .stream().filter(g -> certificateIdentityService.owns(currentUser, g)).toList();
+                .stream().filter(g -> currentUser != null && currentUser.getUserId().equals(g.getUserId())
+                        && CertificateIdentityService.matches(currentUser, userSchool, g.getSchoolName(), g.getUserAccount(), g.getRealName())).toList();
 
         if (!grants.isEmpty()) {
             Set<Long> typeIds = grants.stream().map(CertificateGrant::getCertificateTypeId).filter(Objects::nonNull).collect(Collectors.toSet());
@@ -182,30 +178,53 @@ public class CertificateController {
                 CertificateType type = typeMap.get(g.getCertificateTypeId());
                 if (type != null) {
                     CertificateIssue issue = g.getIssueId() == null ? null : issueMap.get(g.getIssueId());
-                    if (issue != null && !"active".equals(issue.getStatus())) continue;
+                    if (g.getIssueId() != null && (issue == null || !"active".equals(issue.getStatus()))) continue;
                     HonorWallVO vo = new HonorWallVO();
                     vo.setId("G-" + g.getCertificateDownloadId());
+                    vo.setSource("official");
                     vo.setName(type.getTypeName());
+                    vo.setTermId(type.getTerm());
                     vo.setAwardDate(issue != null && issue.getIssueDate() != null ? issue.getIssueDate() : type.getTime());
 
                     CertificateLevel level = resolveGrantLevel(type, issue, levels, levelMap);
                     fillLevelInfo(vo, level);
-                    applyIssueHonorSnapshot(vo, issue, type);
+                    applyGrantHonorLabels(vo, issue, type);
                     honorList.add(vo);
                 }
             }
         }
 
-        honorList.sort((a, b) -> {
-            int weightCompare = b.getSortWeight().compareTo(a.getSortWeight());
-            if (weightCompare != 0) return weightCompare;
-
-            if (b.getAwardDate() == null) return -1;
-            if (a.getAwardDate() == null) return 1;
-            return b.getAwardDate().compareTo(a.getAwardDate());
-        });
-
+        sortProfileHonors(honorList);
         return Result.success(honorList);
+    }
+
+    private void sortProfileHonors(List<HonorWallVO> honors) {
+        if (honors.isEmpty()) return;
+        List<Term> terms = termMapper.selectList(new QueryWrapper<Term>().orderByDesc("start_time", "term_id"));
+        Map<Long, Integer> termOrder = new HashMap<>();
+        for (int i = 0; i < terms.size(); i++) {
+            termOrder.put(terms.get(i).getTermId(), i);
+        }
+        for (HonorWallVO honor : honors) {
+            Integer position = termOrder.get(honor.getTermId());
+            Term term = position == null ? termForAwardDate(terms, honor.getAwardDate()) : terms.get(position);
+            honor.setTermId(term == null ? null : term.getTermId());
+            honor.setTermName(term == null ? null : term.getTermName());
+        }
+        honors.sort(Comparator.comparingInt((HonorWallVO honor) -> termOrder.getOrDefault(honor.getTermId(), Integer.MAX_VALUE))
+                .thenComparing(HonorWallVO::getSortWeight, Comparator.reverseOrder())
+                .thenComparing(HonorWallVO::getAwardDate, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(HonorWallVO::getId));
+    }
+
+    private Term termForAwardDate(List<Term> terms, LocalDate date) {
+        if (date == null) return null;
+        for (Term term : terms) {
+            if (!date.isBefore(term.getStartTime()) && (term.getEndTime() == null || !date.isAfter(term.getEndTime()))) {
+                return term;
+            }
+        }
+        return null;
     }
 
     private void fillLevelInfo(HonorWallVO vo, CertificateLevel level) {
@@ -213,6 +232,7 @@ public class CertificateController {
             vo.setLevelName(level.getName());
             vo.setLevelType(level.getLevelType());
             vo.setRankType(level.getRankType());
+            vo.setAwardName(level.getRankType());
             vo.setSortWeight(level.getSortWeight() != null ? level.getSortWeight() : 0);
         } else {
             vo.setLevelName("未知等级");
@@ -236,26 +256,24 @@ public class CertificateController {
         if (StringUtils.hasText(type.getLevelScope())) {
             return levels.stream()
                     .filter(level -> type.getLevelScope().equals(level.getLevelType()))
-                    .min(Comparator.comparingInt(level -> level.getSortWeight() == null ? 0 : level.getSortWeight()))
-                    .orElse(null);
+                    .filter(level -> StringUtils.hasText(level.getRankType()) && level.getRankType().contains("其他"))
+                    .findFirst().orElse(null);
         }
         return null;
     }
 
-    private void applyIssueHonorSnapshot(HonorWallVO vo, CertificateIssue issue, CertificateType type) {
-        if (issue == null) return;
-        String levelScope = StringUtils.hasText(type.getLevelScope()) ? type.getLevelScope() : issue.getLevelScope();
+    private void applyGrantHonorLabels(HonorWallVO vo, CertificateIssue issue, CertificateType type) {
+        String levelScope = type.getLevelScope();
+        if (!StringUtils.hasText(levelScope) && issue != null) levelScope = issue.getLevelScope();
         if (StringUtils.hasText(levelScope)) {
             vo.setLevelType(levelScope);
             if (!StringUtils.hasText(vo.getLevelName()) || "未知等级".equals(vo.getLevelName())) {
                 vo.setLevelName(levelScope);
             }
-            if (vo.getSortWeight() == null || vo.getSortWeight() == 0) {
-                vo.setSortWeight(calculateWeight(levelScope));
-            }
         }
-        if (StringUtils.hasText(issue.getAwardName())) {
+        if (issue != null && StringUtils.hasText(issue.getAwardName())) {
             vo.setRankType(issue.getAwardName());
+            vo.setAwardName(issue.getAwardName());
         }
     }
 
@@ -286,15 +304,6 @@ public class CertificateController {
         return value.replaceAll("[\\s（）()【】\\[\\]、,，/\\\\-]", "");
     }
 
-    private int calculateWeight(String levelType) {
-        if (!StringUtils.hasText(levelType)) return 0;
-        if (levelType.contains("国") || levelType.contains("National")) return 40;
-        if (levelType.contains("省") || levelType.contains("Provincial")) return 30;
-        if (levelType.contains("校") || levelType.contains("School") || levelType.contains("市")) return 20;
-        if (levelType.contains("院") || levelType.contains("College")) return 10;
-        return 0;
-    }
-
     @GetMapping("/admin/list")
     public Result<Page<CertificateVerifyVO>> getAdminList(@RequestParam(defaultValue = "1") Integer current, @RequestParam(defaultValue = "10") Integer size, @RequestParam(defaultValue = "pending") String status, @RequestParam(required = false) String keyword) {
 
@@ -307,7 +316,8 @@ public class CertificateController {
 
         if (StringUtils.hasText(keyword)) {
             QueryWrapper<Users> userWrapper = new QueryWrapper<>();
-            userWrapper.select("user_id").and(w -> w.like("real_name", keyword).or().like("user_name", keyword));
+            userWrapper.select("user_id");
+            UserDirectory.match(userWrapper, keyword);
             List<Object> userIds = userMapper.selectObjs(userWrapper);
 
             if (userIds.isEmpty()) {
@@ -348,7 +358,9 @@ public class CertificateController {
         Page<CertificateVerify> page = new Page<>(SecurityUtils.normalizePage(current), SecurityUtils.clampPageSize(size));
         IPage<CertificateVerify> result = certificateVerifyMapper.selectMyCertificates(page, userId);
 
-        List<CertificateVerifyVO> voList = result.getRecords().stream().map(this::convertToVo).collect(Collectors.toList());
+        List<CertificateVerifyVO> voList = result.getRecords().stream()
+                .map(record -> convertToVo(record, member -> member.getUserId() == null || userId.equals(member.getUserId())))
+                .toList();
 
         Page<CertificateVerifyVO> resultPage = new Page<>();
         BeanUtils.copyProperties(result, resultPage);
@@ -367,26 +379,15 @@ public class CertificateController {
 
         if (!StringUtils.hasText(comment)) return Result.error("审核意见必须填写");
 
-        CertificateVerify verify = certificateVerifyMapper.selectById(verifyId);
-        if (verify == null) return Result.error("记录不存在");
-
-        verify.setStatus(pass ? "approved" : "rejected");
-        verify.setComments(comment);
-        verify.setAuditUserId(operatorId);
-        verify.setReplayTime(LocalDateTime.now());
-
-        certificateVerifyMapper.updateById(verify);
-
-        Users user = userMapper.selectById(verify.getUserId());
-        if (user != null && StringUtils.hasText(user.getEmail())) {
-            emailService.sendCertificateAuditResultEmail(user.getEmail(), user.getRealName(), verify.getEventName(), pass, comment);
-        }
-        return Result.success("审核完成");
+        return certificateReviews.manualDecision(verifyId,pass,comment,operatorId,Boolean.TRUE.equals(params.get("confirmDistinct")),
+                "approved".equals(params.get("expectedStatus")));
     }
 
-    private CertificateVerifyVO convertToVo(CertificateVerify entity) {
+    private CertificateVerifyVO convertToVo(CertificateVerify entity, Predicate<CertificateMember> canViewStudentId) {
         CertificateVerifyVO vo = new CertificateVerifyVO();
         BeanUtils.copyProperties(entity, vo);
+        // Detailed AI findings belong in the audit workspace. Applicants receive the final audit comment.
+        vo.setAiReviewReason(null);
 
         if (entity.getLevelId() != null) {
             CertificateLevel level = certificateLevelMapper.selectById(entity.getLevelId());
@@ -422,8 +423,9 @@ public class CertificateController {
         if (!members.isEmpty()) {
             List<CertificateVerifyVO.MemberVO> memberVOs = members.stream().map(m -> {
                 CertificateVerifyVO.MemberVO mvo = new CertificateVerifyVO.MemberVO();
+                mvo.setUserId(m.getUserId());
                 mvo.setName(m.getName());
-                mvo.setStudentId(m.getStudentId());
+                if (canViewStudentId.test(m)) mvo.setStudentId(m.getStudentId());
                 mvo.setIsCaptain(m.getIsCaptain());
                 mvo.setSortOrder(m.getSortOrder());
                 return mvo;
@@ -440,7 +442,8 @@ public class CertificateController {
     }
 
     private CertificateVerifyVO convertToFullVo(CertificateVerify entity) {
-        CertificateVerifyVO vo = convertToVo(entity);
+        CertificateVerifyVO vo = convertToVo(entity, member -> true);
+        vo.setAiReviewReason(entity.getAiReviewReason());
 
         if (entity.getUserId() != null) {
             Users user = userMapper.selectById(entity.getUserId());

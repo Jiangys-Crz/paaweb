@@ -99,6 +99,21 @@ class ExternalBoardAwardGroupIntegrationTests {
     }
 
     @Test
+    void standaloneAwardWorkbookIncludesOnlyItsImportedRosterInBothScopes() throws Exception {
+        jdbc.update("INSERT INTO external_board (board_id, event_id) VALUES (13, NULL)");
+        mockBoard(13L, null);
+        when(roster.listAwardMembers(13L)).thenReturn(List.of(
+                new ExternalBoardRosterService.AwardMember("008", "外部参赛者", -60L, -80L, "外部学校")));
+        var group = service.create(13L, config("独立榜评奖", 1));
+
+        assertThatThrownBy(() -> service.replaceMembers(13L, group.id(), workbook(13L, "甲大学", "001", "张一", "是")))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("没有匹配");
+        service.replaceMembers(13L, group.id(), workbook(13L, "外部学校", "008", "外部参赛者", "是"));
+        assertThat(service.listPublic(13L, "team").getFirst().rankingParticipantIds()).containsExactly(-60L);
+        assertThat(service.listPublic(13L, "personal").getFirst().rankingParticipantIds()).containsExactly(-80L);
+    }
+
+    @Test
     void editsOnlyTheRequestedGroupAndRejectsParticipantsFromAnotherBoard() throws Exception {
         var group = service.create(10L, config("编辑名单", 1));
         var overlapping = service.create(10L, config("重叠组别", 1));
@@ -301,7 +316,7 @@ class ExternalBoardAwardGroupIntegrationTests {
                 .andExpect(jsonPath("$.msg", containsString("整数")));
     }
 
-    private void mockBoard(long boardId, long eventId) {
+    private void mockBoard(long boardId, Long eventId) {
         ExternalBoard board = new ExternalBoard();
         board.setBoardId(boardId);
         board.setEventId(eventId);
@@ -337,6 +352,7 @@ class ExternalBoardAwardGroupIntegrationTests {
         @Bean JdbcTemplate jdbcTemplate(DataSource source) { return new JdbcTemplate(source); }
         @Bean PlatformTransactionManager transactionManager(DataSource source) { return new DataSourceTransactionManager(source); }
         @Bean ExternalBoardMapper boards() { return mock(ExternalBoardMapper.class); }
+        @Bean BoardAdmissionTicketService boardTickets() { return mock(BoardAdmissionTicketService.class); }
         @Bean ExternalBoardRosterService roster() { return mock(ExternalBoardRosterService.class); }
 
         @Bean ExternalBoardAwardGroupService groupService(JdbcTemplate jdbc, ExternalBoardMapper boards, ExternalBoardRosterService roster) {

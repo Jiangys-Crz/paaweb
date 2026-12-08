@@ -9,12 +9,13 @@ import com.cwnupaa.backend.mapper.UserMapper;
 import com.cwnupaa.backend.service.AuthStateChangeService;
 import com.cwnupaa.backend.service.AccountSecurityService;
 import com.cwnupaa.backend.service.SecurityAuditService;
+import com.cwnupaa.backend.service.DepartmentPermissionService;
+import com.cwnupaa.backend.utils.PermissionGrants;
 import com.cwnupaa.backend.utils.SecurityUtils;
 import org.springframework.transaction.annotation.Transactional;
 import com.cwnupaa.backend.vo.UserProfileVO;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpSession;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
@@ -27,12 +28,6 @@ import java.util.Map;
 @RestController
 @RequestMapping("/admin/permission")
 public class AdminPermissionsController {
-    private static final List<String> ALLOWED_PERMISSIONS = List.of(
-            "manage_notice", "manage_training", "manage_category", "manage_contest",
-            "manage_user", "manage_user_email", "manage_user_role", "manage_user_status", "manage_oj", "manage_sys", "manage_api", "manage_cert_grant",
-            "manage_org", "manage_term", "manage_permission"
-    );
-
     @Autowired
     private AdminPermissionsMapper adminPermissionsMapper;
     
@@ -43,6 +38,7 @@ public class AdminPermissionsController {
     private AuthStateChangeService authStateChangeService;
     @Autowired private AccountSecurityService accountSecurityService;
     @Autowired private SecurityAuditService securityAuditService;
+    @Autowired private DepartmentPermissionService departmentPermissionService;
 
     private boolean checkIsAdminUser(HttpServletRequest request) {
         return SecurityUtils.isRoot(SecurityUtils.currentUser(request))
@@ -52,18 +48,30 @@ public class AdminPermissionsController {
     @GetMapping("/get/{userId}")
     public Result<List<String>> getPermissions(@PathVariable Long userId, HttpServletRequest request) {
         if (!checkIsAdminUser(request)) return Result.error("只有超级管理员admin可以查看权限");
-        
-        AdminPermissions perm = adminPermissionsMapper.selectOne(new QueryWrapper<AdminPermissions>().eq("user_id", userId));
-        List<String> permsList = new ArrayList<>();
-        if (perm != null && StringUtils.hasText(perm.getPermissions())) {
-            try {
-                ObjectMapper mapper = new ObjectMapper();
-                permsList = mapper.readValue(perm.getPermissions(), mapper.getTypeFactory().constructCollectionType(List.class, String.class));
-            } catch (Exception e) {
-                org.slf4j.LoggerFactory.getLogger(AdminPermissionsController.class).warn("操作失败，请检查请求参数和服务配置");
-            }
-        }
-        return Result.success(permsList);
+        Users target = userMapper.selectById(userId);
+        if (target != null && "school_admin".equals(target.getRole())) return Result.error(403, "学校管理员使用学校范围授权");
+        return Result.success(PermissionGrants.direct(adminPermissionsMapper, userId));
+    }
+
+    @GetMapping("/details/{userId}")
+    public Result<PermissionGrants.Details> getPermissionDetails(@PathVariable Long userId, HttpServletRequest request) {
+        if (!checkIsAdminUser(request)) return Result.error(403, "只有超级管理员admin可以查看权限");
+        Users target = userMapper.selectById(userId);
+        if (target == null) return Result.error("用户不存在");
+        if ("school_admin".equals(target.getRole())) return Result.error(403, "学校管理员使用学校范围授权");
+        return Result.success(PermissionGrants.details(adminPermissionsMapper, userId, target.getRole(), target.getUserAccount()));
+    }
+
+    @GetMapping("/departments")
+    public Result<DepartmentPermissionService.DepartmentList> getDepartmentPermissions(HttpServletRequest request) {
+        if (!checkIsAdminUser(request)) return Result.error(403, "只有超级管理员admin可以查看权限");
+        return Result.success(departmentPermissionService.list());
+    }
+
+    @PostMapping("/department/set")
+    public Result<String> setDepartmentPermissions(@RequestBody DepartmentPermissionService.DepartmentUpdate update, HttpServletRequest request) {
+        if (!checkIsAdminUser(request)) return Result.error(403, "只有超级管理员admin可以设置权限");
+        return departmentPermissionService.set(update, SecurityUtils.currentUser(request));
     }
 
     @PostMapping("/set")
@@ -72,26 +80,23 @@ public class AdminPermissionsController {
         if (!checkIsAdminUser(request)) return Result.error("只有超级管理员admin可以设置权限");
         
         Long userId = Long.valueOf(params.get("userId").toString());
-        List<String> suppliedPerms = (List<String>) params.get("permissions");
-        List<String> perms = suppliedPerms == null ? new ArrayList<>() : new ArrayList<>(suppliedPerms);
-        perms.removeIf(p -> !ALLOWED_PERMISSIONS.contains(p));
-        
         Users targetUser = userMapper.selectOne(new QueryWrapper<Users>().eq("user_id", userId).last("FOR UPDATE"));
         if (targetUser == null) return Result.error("用户不存在");
         if (!SecurityUtils.canManageTarget(SecurityUtils.currentUser(request), targetUser)) return Result.error(403, "无权管理该账号");
-        
-        // Validation: Normal admins can't have super permissions
-        boolean isTargetSuper = "supper_admin".equals(targetUser.getRole()) || "super_admin".equals(targetUser.getRole());
-        
-        // Remove super perms if not super admin
-        if (!isTargetSuper) {
-            String[] superPerms = {"manage_sys", "manage_api", "manage_cert_grant", "manage_org", "manage_term", "manage_permission"};
-            perms.removeIf(p -> {
-                for (String sp : superPerms) {
-                    if (sp.equals(p)) return true;
+        if ("school_admin".equals(targetUser.getRole())) return Result.error(403, "学校管理员使用学校范围授权");
+
+        Object rawPermissions = params.get("permissions");
+        if (rawPermissions != null && !(rawPermissions instanceof List<?>)) return Result.error("权限格式不正确");
+        List<String> perms = new ArrayList<>();
+        boolean targetSuper = PermissionGrants.isSuperAdmin(targetUser.getRole());
+        if (rawPermissions instanceof List<?> supplied) {
+            for (Object value : supplied) {
+                if (value instanceof String permission && !perms.contains(permission)
+                        && (PermissionGrants.DEPARTMENT_PERMISSIONS.contains(permission)
+                        || (targetSuper && PermissionGrants.SUPER_ADMIN_PERMISSIONS.contains(permission)))) {
+                    perms.add(permission);
                 }
-                return false;
-            });
+            }
         }
         
         if ("admin".equals(targetUser.getUserAccount())) {
@@ -154,8 +159,7 @@ public class AdminPermissionsController {
                 try {
                     ObjectMapper mapper = new ObjectMapper();
                     List<String> perms = mapper.readValue(perm.getPermissions(), mapper.getTypeFactory().constructCollectionType(List.class, String.class));
-                    String[] superPerms = {"manage_sys", "manage_api", "manage_cert_grant", "manage_org", "manage_term", "manage_permission"};
-                    perms.removeIf(p -> List.of(superPerms).contains(p));
+                    perms.removeIf(PermissionGrants.SUPER_ADMIN_PERMISSIONS::contains);
                     perm.setPermissions(mapper.writeValueAsString(perms));
                     perm.setUpdateTime(LocalDateTime.now());
                     adminPermissionsMapper.updateById(perm);

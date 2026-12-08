@@ -1,21 +1,31 @@
 "use client";
 
 import React, { useEffect, useState } from 'react';
-import { Table, Card, Button, Tag, Space, Modal, Input, message, Statistic, Breadcrumb, Row, Col, Alert, Select, Radio, Popconfirm, Typography, Tooltip, Upload } from 'antd';
-import { ArrowLeftOutlined, ReloadOutlined, SearchOutlined, FileExcelOutlined, UploadOutlined, CheckCircleOutlined, StopOutlined, ImportOutlined, DownloadOutlined } from '@ant-design/icons';
+import { Card, Button, Checkbox, Grid, List, Tag, Space, Input, message, Statistic, Breadcrumb, Row, Col, Alert, Select, Radio, Popconfirm, Upload } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
+import { ArrowLeftOutlined, ReloadOutlined, SearchOutlined, FileExcelOutlined, UploadOutlined, CheckCircleOutlined, StopOutlined, DownloadOutlined } from '@ant-design/icons';
 import { useParams, useNavigate } from '@/app/admin/_legacy/router';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import ImportPreview, { ImportPreviewData } from '../components/ImportPreview';
+import AdmissionTicketManagerModal from './AdmissionTicketManagerModal';
 import { downloadExcelTemplate, readExcelRows, rowsToTsv } from '@/utils/excelImport';
 
 const { TextArea } = Input;
 const { Option } = Select;
-const { Text } = Typography;
+interface SignupRecord {
+    signupId: number;
+    numberId?: string;
+    realName?: string;
+    teamName?: string;
+    schoolName?: string;
+}
 
 const EventSignupManager: React.FC = () => {
     const { eventId } = useParams();
     const navigate = useNavigate();
+    const compact = Grid.useBreakpoint().md === false;
     
     const [list, setList] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
@@ -29,12 +39,7 @@ const EventSignupManager: React.FC = () => {
     const [isImportOpen, setIsImportOpen] = useState(false);
     const [importRows, setImportRows] = useState<string[][]>([]);
     const [importPreview, setImportPreview] = useState<ImportPreviewData | null>(null);
-    const [isCredImportOpen, setIsCredImportOpen] = useState(false);
-    const [credImportRows, setCredImportRows] = useState<string[][]>([]);
-    const [credImportPreview, setCredImportPreview] = useState<ImportPreviewData | null>(null);
-    const [isRuleModalOpen, setIsRuleModalOpen] = useState(false);
-    const [admissionTicketRules, setAdmissionTicketRules] = useState('');
-    const [ruleSaving, setRuleSaving] = useState(false);
+    const [isTicketManagerOpen, setIsTicketManagerOpen] = useState(false);
 
     const [rejectReason, setRejectReason] = useState('');
     const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
@@ -81,8 +86,11 @@ const EventSignupManager: React.FC = () => {
         } finally { setLoading(false); }
     };
 
+    const rowKey = (record: SignupRecord) =>
+        viewType === 'detail' && record.numberId ? `${record.signupId}_${record.numberId}` : record.signupId;
+
     const handleBatchUpdate = async (status: string, ids?: any[]) => {
-        const targetIds = ids || selectedRowKeys;
+        const targetIds = ids || [...new Set(list.filter(record => selectedRowKeys.includes(rowKey(record))).map(record => record.signupId))];
         if (targetIds.length === 0) return message.warning('请先选择记录');
 
         if (status === 'rejected') {
@@ -141,26 +149,6 @@ const EventSignupManager: React.FC = () => {
         } catch (e) { message.error('导入请求失败'); } finally { setImportLoading(false); }
     };
 
-    const handleImportCredentials = async () => {
-        if(!credImportRows.length) return message.warning('请先上传填写好的 Excel 文件');
-        setImportLoading(true);
-        try {
-            const confirming = Boolean(credImportPreview);
-            const res = await axios.post('/api/event/admin/import-credentials', { eventId, content: rowsToTsv(credImportRows), preview: !confirming });
-            if(res.data.code === 200) {
-                if (!confirming) {
-                    setCredImportPreview(res.data.data);
-                    return;
-                }
-                message.success(`导入完成：成功 ${res.data.data.success} 条，失败 ${res.data.data.failure} 条`);
-                setIsCredImportOpen(false);
-                setCredImportRows([]);
-                setCredImportPreview(null);
-                fetchSignups(pagination.current, pagination.pageSize); 
-            } else { message.error(res.data.msg); }
-        } catch (e) { message.error('请求失败'); } finally { setImportLoading(false); }
-    };
-
     const signupGroups = eventInfo.type === 'GPLT'
         ? ['星芒初绽', '长风破浪', '凌霄问鼎']
         : eventInfo.type === 'LANQIAO'
@@ -173,24 +161,15 @@ const EventSignupManager: React.FC = () => {
         header === '队伍类型' || header === '参赛组别'
             ? `${header}（${signupGroups.join('、')}）`
             : header === '是否参与排名' ? '是否参与排名（是/否）' : header);
-    const credentialHeaders = eventInfo.isTeam === 1
-        ? ['队伍名称', '学校', '成员学号', '账号', '密码', '座位号']
-        : ['学校', '学号', '账号', '密码', '座位号'];
-
-    const selectExcel = async (file: File, kind: 'signup' | 'credential') => {
+    const selectExcel = async (file: File) => {
         try {
-            const rows = await readExcelRows(file, kind === 'signup' ? signupHeaders : credentialHeaders, kind === 'signup' ? signupTemplateHeaders : undefined);
+            const rows = await readExcelRows(file, signupHeaders, signupTemplateHeaders);
             if (!rows.length) {
                 message.warning('Excel 中没有待导入数据');
                 return false;
             }
-            if (kind === 'signup') {
-                setImportRows(rows);
-                setImportPreview(null);
-            } else {
-                setCredImportRows(rows);
-                setCredImportPreview(null);
-            }
+            setImportRows(rows);
+            setImportPreview(null);
             message.success(`已读取 ${rows.length} 条数据，请上传校验`);
         } catch (error) {
             message.error(error instanceof Error ? error.message : 'Excel 读取失败');
@@ -199,53 +178,6 @@ const EventSignupManager: React.FC = () => {
     };
 
     const closeSignupImport = () => { setIsImportOpen(false); setImportRows([]); setImportPreview(null); };
-    const closeCredentialImport = () => { setIsCredImportOpen(false); setCredImportRows([]); setCredImportPreview(null); };
-
-    const handleToggleAdmissionTicketOpen = async () => {
-        const nextOpen = !eventInfo.admissionTicketOpen;
-        try {
-            const res = await axios.post('/api/event/admin/admission-ticket-open', {
-                eventId,
-                open: nextOpen
-            });
-            if (res.data.code === 200) {
-                message.success(res.data.data || (nextOpen ? '已开放参赛证明下载' : '已关闭参赛证明下载'));
-                setEventInfo((prev: any) => ({ ...prev, admissionTicketOpen: nextOpen }));
-                fetchEventInfo();
-            } else {
-                message.error(res.data.msg || '操作失败');
-            }
-        } catch (e) {
-            message.error('操作失败');
-        }
-    };
-
-    const openRuleModal = () => {
-        setAdmissionTicketRules(eventInfo.admissionTicketRules || '');
-        setIsRuleModalOpen(true);
-    };
-
-    const handleSaveAdmissionTicketRules = async () => {
-        setRuleSaving(true);
-        try {
-            const res = await axios.post('/api/event/admin/admission-ticket-rules', {
-                eventId,
-                rules: admissionTicketRules
-            });
-            if (res.data.code === 200) {
-                message.success(res.data.data || '保存成功');
-                setIsRuleModalOpen(false);
-                setEventInfo((prev: any) => ({ ...prev, admissionTicketRules }));
-                fetchEventInfo();
-            } else {
-                message.error(res.data.msg || '保存失败');
-            }
-        } catch (e) {
-            message.error('保存失败');
-        } finally {
-            setRuleSaving(false);
-        }
-    };
 
     const [exportLoading, setExportLoading] = useState(false);
     const handleExport = () => {
@@ -349,23 +281,6 @@ const EventSignupManager: React.FC = () => {
             width: 90, 
             render: (v: number) => v === 0 ? <Tag>否</Tag> : <Tag color="green">是</Tag> 
         },
-        { 
-            title: '比赛账号', 
-            dataIndex: 'contestAccount', 
-            width: 140,
-            render: (t:any) => t ? <Text copyable style={{fontSize: 13}}>{t}</Text> : <span style={{color:'#ccc'}}>-</span> 
-        },
-        { 
-            title: '密码', 
-            dataIndex: 'contestPassword', 
-            width: 100,
-            render: (t:any) => t ? <Tooltip title={t}><Text copyable={{text:t}} style={{fontSize: 13}}>******</Text></Tooltip> : <span style={{color:'#ccc'}}>-</span> 
-        },
-        { 
-            title: '座位', 
-            dataIndex: 'seatNumber', 
-            width: 80 
-        },
         { title: '报名时间', dataIndex: 'signupTime', render: (t:string) => dayjs(t).format('MM-DD HH:mm'), width: 120 },
         { 
             title: '状态', 
@@ -397,40 +312,44 @@ const EventSignupManager: React.FC = () => {
         }
     );
 
+    const paginationProps = {
+        ...pagination,
+        showSizeChanger: true,
+        showQuickJumper: !compact,
+        showTotal: (total: number) => `共 ${total} 条`,
+        onChange: (page: number, size: number) => fetchSignups(page, size),
+    };
+    const renderCell = (column: typeof columns[number], record: typeof list[number]) => {
+        const value = record[column.dataIndex];
+        return column.render ? column.render(value, record) : value ?? '—';
+    };
+    const identityKey = eventInfo.isTeam === 1 && viewType !== 'detail' ? 'teamName' : 'realName';
+    const mobileStatus = columns.find(column => column.dataIndex === 'status');
+    const mobileActions = columns.find(column => column.key === 'action');
+    const mobileFields = columns.filter(column => column.dataIndex && ![identityKey, 'status', 'schoolName'].includes(column.dataIndex));
+
     return (
         <div>
             <Breadcrumb items={[{ title: '后台' }, { title: '赛事管理', href: '/admin/contest' }, { title: '报名名单' }]} style={{ marginBottom: 16 }} />
             <Card>
-                <div style={{ marginBottom: 16, display:'flex', justifyContent:'space-between' }}>
+                <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                     <Space>
                         <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/admin/contest')}>返回</Button>
                         <h3 style={{margin:0}}>{eventInfo.name}</h3>
                     </Space>
-                    <Space>
+                    <Space wrap>
                         <Button onClick={() => {fetchEventInfo(); fetchSignups(1,10)}} icon={<ReloadOutlined />}>刷新</Button>
                         
-                        <Button icon={<ImportOutlined />} onClick={() => setIsCredImportOpen(true)}>导入参赛证明信息</Button>
-                        <Button onClick={openRuleModal}>参赛选手须知</Button>
-                        <Popconfirm
-                            title={eventInfo.admissionTicketOpen ? '确认关闭参赛证明下载？' : '确认开放参赛证明下载？'}
-                            description={eventInfo.admissionTicketOpen ? '关闭后，参赛用户将不能继续下载参赛证明。' : '开放后，已通过且已导入考室信息的用户可下载参赛证明 PDF。'}
-                            onConfirm={handleToggleAdmissionTicketOpen}
-                        >
-                            <Button type={eventInfo.admissionTicketOpen ? 'default' : 'primary'} danger={eventInfo.admissionTicketOpen}>
-                                {eventInfo.admissionTicketOpen ? '关闭参赛证明下载' : '开放参赛证明下载'}
-                            </Button>
-                        </Popconfirm>
-                        
+                        <Button disabled={!eventInfo.eventId} onClick={() => setIsTicketManagerOpen(true)}>管理参赛证明</Button>
                         <Button icon={<FileExcelOutlined />} onClick={handleExport} loading={exportLoading}>导出Excel</Button>
                         <Button icon={<UploadOutlined />} onClick={() => setIsImportOpen(true)}>批量报名</Button>
                     </Space>
                 </div>
                 
-                <Row gutter={16} style={{marginBottom: 16, background: '#f6ffed', padding: '12px', border: '1px solid #b7eb8f', borderRadius: 6}}>
-                    <Col span={6}><Statistic title="最大名额" value={eventInfo.maxSignup} suffix={eventInfo.isTeam?"队":"人"} /></Col>
-                    <Col span={6}><Statistic title="已报名" value={eventInfo.signupCount} valueStyle={{ color: '#3f8600' }} suffix={eventInfo.isTeam?"队":"人"} /></Col>
-                    <Col span={6}><Statistic title="剩余名额" value={Math.max(0, (eventInfo.maxSignup||0) - (eventInfo.signupCount||0))} /></Col>
-                    <Col span={6}><Statistic title="参赛证明下载" value={eventInfo.admissionTicketOpen ? '已开放' : '未开放'} valueStyle={{ color: eventInfo.admissionTicketOpen ? '#3f8600' : '#999' }} /></Col>
+                <Row gutter={16} style={{marginBottom: 16, background: 'var(--neu-surface, #f0f0f3)', padding: '12px', border: '1px solid var(--neu-shade, #c9cbd4)', borderRadius: 6}}>
+                    <Col span={8}><Statistic title="最大名额" value={eventInfo.maxSignup} suffix={eventInfo.isTeam?"队":"人"} /></Col>
+                    <Col span={8}><Statistic title="已报名" value={eventInfo.signupCount} valueStyle={{ color: '#3f8600' }} suffix={eventInfo.isTeam?"队":"人"} /></Col>
+                    <Col span={8}><Statistic title="剩余名额" value={Math.max(0, (eventInfo.maxSignup||0) - (eventInfo.signupCount||0))} /></Col>
                 </Row>
 
                 <div style={{ marginBottom: 16, display:'flex', justifyContent:'space-between', alignItems:'center' }}>
@@ -481,24 +400,47 @@ const EventSignupManager: React.FC = () => {
                     </Space>
                 </div>
 
-                <Table 
-                    rowKey={(record) => (viewType === 'detail' && record.numberId) ? `${record.signupId}_${record.numberId}` : record.signupId}
-                    columns={columns}  
-                    dataSource={list} 
+                {compact ? <>
+                    <Checkbox className="admin-signup-select-all" disabled={!list.length}
+                        checked={!!list.length && list.every(record => selectedRowKeys.includes(rowKey(record)))}
+                        indeterminate={selectedRowKeys.length > 0 && selectedRowKeys.length < list.length}
+                        onChange={event => setSelectedRowKeys(event.target.checked ? list.map(rowKey) : [])}>
+                        全选当前页
+                    </Checkbox>
+                    <List className="admin-signup-records" loading={loading} dataSource={list} rowKey={rowKey}
+                        pagination={{ ...paginationProps, simple: true, showSizeChanger: false }}
+                        renderItem={record => {
+                            const key = rowKey(record);
+                            const label = record[identityKey] || record.teamName || '报名记录';
+                            return <List.Item>
+                                <div className="admin-signup-summary">
+                                    <Checkbox aria-label={`选择${label}`} checked={selectedRowKeys.includes(key)}
+                                        onChange={event => setSelectedRowKeys(keys => event.target.checked ? [...new Set([...keys, key])] : keys.filter(item => item !== key))} />
+                                    <strong>{label}</strong>
+                                    {renderCell(mobileStatus, record)}
+                                </div>
+                                {record.schoolName && <p>{record.schoolName}</p>}
+                                <details>
+                                    <summary>报名资料</summary>
+                                    <dl>{mobileFields.map(column => <div key={column.dataIndex}>
+                                        <dt>{column.title}</dt><dd>{renderCell(column, record) || '—'}</dd>
+                                    </div>)}</dl>
+                                </details>
+                                <div className="admin-signup-actions">{renderCell(mobileActions, record)}</div>
+                            </List.Item>;
+                        }} />
+                </> : <Table
+                    rowKey={rowKey}
+                    columns={columns}
+                    dataSource={list}
                     loading={loading}
-                    pagination={{
-                        ...pagination, 
-                        showSizeChanger: true, 
-                        showQuickJumper: true,
-                        showTotal: (total) => `共 ${total} 条`,
-                        onChange: (page, size) => fetchSignups(page, size)
-                    }}
+                    pagination={paginationProps}
                     rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
                     scroll={{ x: 1600 }}
-                />
+                />}
             </Card>
 
-            <Modal title="批量导入报名" open={isImportOpen} onCancel={closeSignupImport} onOk={handleImport} okText={importPreview ? '确认导入可用数据' : '上传并校验'} confirmLoading={importLoading} width={760}>
+            <FormScreen title="批量导入报名" open={isImportOpen} onCancel={closeSignupImport} onOk={handleImport} okText={importPreview ? '确认导入可用数据' : '上传并校验'} confirmLoading={importLoading} width={760}>
                 <Alert 
                     message="导入格式说明"
                     description={
@@ -519,76 +461,24 @@ const EventSignupManager: React.FC = () => {
                         headers: signupTemplateHeaders,
                         examples: eventInfo.isTeam === 1 ? [['示例队伍', signupGroups[0], '是', '李老师']] : [['示例大学', '20230001', '张三', signupGroups[0], '是', '王老师']],
                     })}>下载 Excel 模板</Button>
-                    <Upload accept=".xlsx,.xls" maxCount={1} beforeUpload={(file) => selectExcel(file as File, 'signup')} onRemove={() => { setImportRows([]); setImportPreview(null); }}>
+                    <Upload accept=".xlsx,.xls" maxCount={1} beforeUpload={(file) => selectExcel(file as File)} onRemove={() => { setImportRows([]); setImportPreview(null); }}>
                         <Button icon={<UploadOutlined />}>选择填写好的 Excel</Button>
                     </Upload>
                 </Space>
                 {importRows.length > 0 && <div style={{ marginTop: 8, color: '#666' }}>已读取 {importRows.length} 条数据</div>}
                 {importPreview && <ImportPreview data={importPreview} />}
-            </Modal>
+            </FormScreen>
 
-            <Modal
-                title="导入参赛证明信息"
-                open={isCredImportOpen} 
-                onCancel={closeCredentialImport}
-                onOk={handleImportCredentials}
-                okText={credImportPreview ? '确认导入可用数据' : '上传并校验'}
-                confirmLoading={importLoading}
-                width={760}
-            >
-                <Alert 
-                    message="数据格式说明"
-                    description={
-                        <div style={{fontSize: 12}}>
-                            <p><strong>个人赛：</strong>学校 &emsp; 学号 &emsp; 账号 &emsp; 密码 &emsp; 座位号</p>
-                            <p><strong>团队赛 (共享账号)：</strong>队伍名称，学校和成员学号留空，再填写账号、密码、座位号</p>
-                            <p><strong>团队赛 (一人一号)：</strong>队伍名称 &emsp; 学校 &emsp; 成员学号 &emsp; 账号 &emsp; 密码 &emsp; 座位号</p>
-                            <p style={{color: '#999'}}>* 学校需与用户实名认证中的学校（大学）全称一致。请下载模板填写后上传。</p>
-                        </div>
-                    }
-                    type="info" 
-                    showIcon 
-                    style={{marginBottom:16}} 
+            {isTicketManagerOpen && (
+                <AdmissionTicketManagerModal
+                    eventId={eventInfo.eventId}
+                    eventName={eventInfo.name}
+                    isTeam={eventInfo.isTeam === 1}
+                    onClose={() => setIsTicketManagerOpen(false)}
                 />
-                <Space wrap>
-                    <Button icon={<DownloadOutlined />} onClick={() => downloadExcelTemplate({
-                        fileName: eventInfo.isTeam === 1 ? '团队赛参赛凭证导入模板.xlsx' : '个人赛参赛凭证导入模板.xlsx',
-                        headers: credentialHeaders,
-                        examples: eventInfo.isTeam === 1 ? [['示例队伍', '示例大学', '20230001', 'contest01', 'password', 'A01']] : [['示例大学', '20230001', 'contest01', 'password', 'A01']],
-                    })}>下载 Excel 模板</Button>
-                    <Upload accept=".xlsx,.xls" maxCount={1} beforeUpload={(file) => selectExcel(file as File, 'credential')} onRemove={() => { setCredImportRows([]); setCredImportPreview(null); }}>
-                        <Button icon={<UploadOutlined />}>选择填写好的 Excel</Button>
-                    </Upload>
-                </Space>
-                {credImportRows.length > 0 && <div style={{ marginTop: 8, color: '#666' }}>已读取 {credImportRows.length} 条数据</div>}
-                {credImportPreview && <ImportPreview data={credImportPreview} />}
-            </Modal>
+            )}
 
-            <Modal
-                title="参赛选手须知设置"
-                open={isRuleModalOpen}
-                onCancel={() => setIsRuleModalOpen(false)}
-                onOk={handleSaveAdmissionTicketRules}
-                confirmLoading={ruleSaving}
-                okText="保存"
-                width={700}
-            >
-                <Alert
-                    message="参赛选手须知"
-                    description="这里填写的内容会显示在参赛证明表格下方，支持多行文本；留空时使用系统默认须知。"
-                    type="info"
-                    showIcon
-                    style={{ marginBottom: 12 }}
-                />
-                <TextArea
-                    rows={8}
-                    value={admissionTicketRules}
-                    onChange={e => setAdmissionTicketRules(e.target.value)}
-                    placeholder="请输入参赛选手须知，例如：比赛期间不得切屏；迟到 15 分钟不得入场；请携带学生证或身份证。"
-                />
-            </Modal>
-
-            <Modal
+            <FormScreen
                 title="拒绝报名"
                 open={isRejectModalOpen}
                 onCancel={() => setIsRejectModalOpen(false)}
@@ -606,7 +496,7 @@ const EventSignupManager: React.FC = () => {
                     onChange={e => setRejectReason(e.target.value)}
                     placeholder="请输入拒绝原因（必填）"
                 />
-            </Modal>
+            </FormScreen>
         </div>
     );
 };

@@ -17,6 +17,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 class TrackerCrawlerTests {
     private final CrawlerLocalRunner crawler = new CrawlerLocalRunner();
+    private final LuoguAccountResolver luoguAccounts = new LuoguAccountResolver();
     private final ObjectMapper json = new ObjectMapper();
     private MockRestServiceServer server;
 
@@ -25,6 +26,8 @@ class TrackerCrawlerTests {
         RestTemplate http = new RestTemplate();
         server = MockRestServiceServer.bindTo(http).build();
         ReflectionTestUtils.setField(crawler, "restTemplate", http);
+        ReflectionTestUtils.setField(luoguAccounts, "http", http);
+        ReflectionTestUtils.setField(crawler, "luoguAccounts", luoguAccounts);
         ReflectionTestUtils.setField(crawler, "paceRequests", false);
         // Optional metadata is already cached; these tests exercise submission completeness.
         ReflectionTestUtils.setField(crawler, "atcoderLastUpdate", System.currentTimeMillis());
@@ -216,6 +219,25 @@ class TrackerCrawlerTests {
         reply("https://www.luogu.com.cn/user/123/practice", Map.of("data", Map.of(
                 "user", Map.of("uid", 123, "passedProblemCount", count),
                 "passed", Arrays.stream(pids).map(pid -> Map.of("pid", pid)).toList())));
+    }
+
+    @Test
+    void luoguBindingTrimsNumericUidAndResolvesOnlyTheExactPublicName() {
+        assertThat(luoguAccounts.resolve(" 00123 ")).isEqualTo("123");
+        server.expect(requestTo("https://www.luogu.com.cn/api/user/search?keyword=%E7%AE%97%E6%B3%95%2B"))
+                .andExpect(headerDoesNotExist("Cookie")).andExpect(headerDoesNotExist("Authorization"))
+                .andRespond(withSuccess("""
+                        {"users":[{"name":"算法++","uid":456},{"name":"算法+","uid":123}]}
+                        """, MediaType.APPLICATION_JSON));
+        assertThat(luoguAccounts.resolve(" 算法+ ")).isEqualTo("123");
+        server.verify();
+    }
+
+    @Test
+    void luoguBindingRejectsAmbiguousExactNames() throws Exception {
+        reply("https://www.luogu.com.cn/api/user/search?keyword=test", Map.of("users", List.of(
+                Map.of("name", "test", "uid", 123), Map.of("name", "test", "uid", 456))));
+        assertThatThrownBy(() -> luoguAccounts.resolve("test")).hasMessageContaining("唯一匹配");
     }
 
     @Test

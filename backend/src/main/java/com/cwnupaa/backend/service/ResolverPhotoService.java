@@ -72,7 +72,7 @@ public class ResolverPhotoService {
     private Event event(Long boardId, boolean requireOpen) {
         ExternalBoard board = boards.selectById(boardId);
         if (board == null) throw fail(HttpStatus.NOT_FOUND, "外榜不存在");
-        Event event = events.selectById(board.getEventId());
+        Event event = board.getEventId() == null ? board.toStandaloneEvent() : events.selectById(board.getEventId());
         if (event == null || (requireOpen && !Boolean.TRUE.equals(board.getExternalOpen()))) throw fail(HttpStatus.FORBIDDEN,"榜单未开放");
         if (event.getType()!=null && !"XCPC".equals(event.getType())) throw fail(HttpStatus.BAD_REQUEST,"仅 XCPC 外榜支持滚榜照片");
         return event;
@@ -130,6 +130,7 @@ public class ResolverPhotoService {
                     SELECT EXISTS (SELECT 1 FROM external_board_participant WHERE board_id = ? AND participant_id = ?)
                     """, Boolean.class, boardId, -participantId));
         }
+        if (event.getEventId() == null) return false;
         if (Integer.valueOf(1).equals(event.getIsTeam())) {
             return teams.exists(new QueryWrapper<SignupTeam>().eq("event_id", event.getEventId())
                     .eq("status", "approved").eq("signup_id", participantId));
@@ -215,20 +216,23 @@ public class ResolverPhotoService {
 
     private Map<String, Long> contestAccounts(Long boardId, Event event) {
         Map<String, Long> accounts = new LinkedHashMap<>();
-        if (Integer.valueOf(1).equals(event.getIsTeam())) {
-            List<SignupTeam> approvedTeams = teams.selectList(new QueryWrapper<SignupTeam>()
-                    .eq("event_id", event.getEventId()).eq("status", "approved").orderByAsc("signup_id"));
-            for (SignupTeam team : approvedTeams) addAccount(accounts, team.getContestAccount(), team.getSignupId());
-            List<Long> signupIds = approvedTeams.stream().map(SignupTeam::getSignupId).toList();
-            if (!signupIds.isEmpty()) {
-                for (SignupTeamDetail detail : details.selectList(new QueryWrapper<SignupTeamDetail>()
-                        .in("signup_team_id", signupIds).orderByAsc("signup_team_id", "member_order", "detail_id")))
-                    addAccount(accounts, detail.getContestAccount(), detail.getSignupTeamId());
+        Long eventId = event.getEventId();
+        if (eventId != null) {
+            if (Integer.valueOf(1).equals(event.getIsTeam())) {
+                List<SignupTeam> approvedTeams = teams.selectList(new QueryWrapper<SignupTeam>()
+                        .eq("event_id", eventId).eq("status", "approved").orderByAsc("signup_id"));
+                for (SignupTeam team : approvedTeams) addAccount(accounts, team.getContestAccount(), team.getSignupId());
+                List<Long> signupIds = approvedTeams.stream().map(SignupTeam::getSignupId).toList();
+                if (!signupIds.isEmpty()) {
+                    for (SignupTeamDetail detail : details.selectList(new QueryWrapper<SignupTeamDetail>()
+                            .in("signup_team_id", signupIds).orderByAsc("signup_team_id", "member_order", "detail_id")))
+                        addAccount(accounts, detail.getContestAccount(), detail.getSignupTeamId());
+                }
+            } else {
+                for (SignupPersonal person : people.selectList(new QueryWrapper<SignupPersonal>()
+                        .eq("event_id", eventId).eq("status", "approved").orderByAsc("signup_id")))
+                    addAccount(accounts, person.getContestAccount(), person.getUserId());
             }
-        } else {
-            for (SignupPersonal person : people.selectList(new QueryWrapper<SignupPersonal>()
-                    .eq("event_id", event.getEventId()).eq("status", "approved").orderByAsc("signup_id")))
-                addAccount(accounts, person.getContestAccount(), person.getUserId());
         }
         jdbc.query("""
                 SELECT m.contest_account, p.participant_id

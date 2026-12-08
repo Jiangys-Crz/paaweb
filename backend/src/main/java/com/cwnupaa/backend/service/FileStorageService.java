@@ -21,6 +21,8 @@ import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 import java.io.File;
@@ -102,6 +104,22 @@ public class FileStorageService {
         }
         Path path = localPath(storageKey(file));
         return Files.exists(path) ? Files.readAllBytes(path) : null;
+    }
+
+    /** Size for HTTP HEAD, without opening a download stream. */
+    public Long sizeIfPresent(FileSystem file) throws IOException {
+        if (!isObject(file)) {
+            Path path=localPath(storageKey(file));
+            return Files.isRegularFile(path) ? Files.size(path) : null;
+        }
+        ObjectStorageConfigDTO config=systemConfigService.getObjectStorageConfig();
+        systemConfigService.validateStorageForRead(config);
+        try (S3Client client=createClient(config)) {
+            return client.headObject(HeadObjectRequest.builder().bucket(config.getBucket()).key(storageKey(file)).build()).contentLength();
+        } catch (S3Exception failure) {
+            if (failure.statusCode()==404) return null;
+            throw failure;
+        }
     }
 
     /** 本地文件和对象存储都以流响应，避免下载时把整个文件复制到 JVM 堆内存。 */

@@ -3,9 +3,8 @@ package com.cwnupaa.backend.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cwnupaa.backend.entity.*;
 import com.cwnupaa.backend.mapper.*;
+import com.cwnupaa.backend.utils.PermissionGrants;
 import com.cwnupaa.backend.vo.UserProfileVO;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,7 +16,9 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
+import org.springframework.web.util.HtmlUtils;
 
+import java.net.URI;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -47,10 +48,15 @@ public class FileAccessPolicy {
     @Autowired private PlatformTransactionManager transactionManager;
 
     private enum Purpose { GENERAL, IDENTITY, CERTIFICATE, TEMPLATE }
-    private static final Pattern FILE_REFERENCE = Pattern.compile("/(?:api/)?file/(?:image|download)/(\\d+)(?![0-9])");
-    private static final Pattern UPLOAD_REFERENCE = Pattern.compile("/(?:api/)?uploads/([^\\s\\\"'<>?#)]+)");
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Set<String> PUBLIC_SITE_HOSTS = Set.of(URI.create(com.cwnupaa.backend.utils.DeploymentUrls.site()).getHost().toLowerCase(Locale.ROOT));
+    private static final String URL_DELIMITERS = "\\s\\\"'<>`\\[\\](){}，,";
+    private static final Pattern CONTENT_LINK = Pattern.compile("(?<![\\w/:.%@-])(?:(?i:https?://|//)[^/" + URL_DELIMITERS + "]+)?"
+            + "/[^" + URL_DELIMITERS + "]+");
+    private static final Pattern FILE_ID_PATH = Pattern.compile("/(?:api/)?file/(?:image|preview|download)/([0-9]+)");
+    private static final Pattern UPLOAD_PATH = Pattern.compile("/(?:api/)?uploads/(.+)");
     private static final Logger LOGGER = LoggerFactory.getLogger(FileAccessPolicy.class);
+
+    public record PublicFileReferences(String content, Collection<Long> attachmentIds, Long imageId) {}
 
     public boolean canAccess(FileSystem file, UserProfileVO user) {
         if (file == null || file.getFileId() == null) return false;
@@ -62,20 +68,23 @@ public class FileAccessPolicy {
                             .or().eq("id_photo_file_id", file.getFileId()))) > 0);
         }
         if (purpose == Purpose.CERTIFICATE) {
-            return owns(file, user) || hasPermission(user, "manage_cert_grant")
+            return owns(file, user) || isRoot(user)
                     || (user != null && certificateVerifyMapper.selectCount(new QueryWrapper<CertificateVerify>()
                         .eq("file_id", file.getFileId()).eq("user_id", user.getUserId())) > 0);
         }
         if (purpose == Purpose.TEMPLATE) return hasPermission(user, "manage_cert_grant");
-        return hasPublicReference(file) || owns(file, user);
+        return owns(file, user) || hasPublicReference(file);
     }
 
     /** Must be called before inserting any public file reference, within the writer's transaction. */
     public String validatePublicFile(Long fileId, UserProfileVO user, boolean imageOnly) {
         if (fileId == null) return null;
-        FileSystem file = lockFile(fileId);
+        return validatePublicFile(lockFile(fileId), user, imageOnly, false);
+    }
+
+    private String validatePublicFile(FileSystem file, UserProfileVO user, boolean imageOnly, boolean retained) {
         if (file == null) return "引用的文件不存在";
-        if (!owns(file, user) && !isRoot(user)) return "只能引用自己上传的文件";
+        if (!retained && !owns(file, user) && !isRoot(user)) return "只能引用自己上传的文件";
         if (purpose(file) != Purpose.GENERAL) return "实名材料、证件照、证书材料和证书模板不能公开引用";
         if (imageOnly && !isImage(file)) return "只能引用图片文件";
         return null;
@@ -135,22 +144,48 @@ public class FileAccessPolicy {
     }
 
     public String validatePublicContent(String content, UserProfileVO user) {
-        if (!StringUtils.hasText(content)) return null;
-        Set<Long> ids = new TreeSet<>();
-        Matcher idMatcher = FILE_REFERENCE.matcher(content);
-        while (idMatcher.find()) {
-            try { ids.add(Long.parseLong(idMatcher.group(1))); }
-            catch (NumberFormatException e) { return "文件引用不合法"; }
-        }
-        Matcher pathMatcher = UPLOAD_REFERENCE.matcher(content);
-        while (pathMatcher.find()) {
-            String path = pathMatcher.group(1);
+        return validatePublicPublication(new PublicFileReferences(content, null, null), null, user);
+    }
+
+    /** Previous values must come from the same business row after locking it in the writer's transaction. */
+    public String validatePublicPublication(PublicFileReferences next, PublicFileReferences previous, UserProfileVO user) {
+        ContentReferences references = contentReferences(next.content());
+        if (references.invalidId()) return "文件引用不合法";
+        Set<Long> contentIds = new HashSet<>(references.ids());
+        for (String path : references.uploads()) {
             FileSystem file = fileSystemMapper.selectOne(new QueryWrapper<FileSystem>()
-                    .and(q -> q.eq("url", "/uploads/" + path).or().eq("storage_key", path)).last("LIMIT 1"));
+                    .and(q -> q.in("url", "/uploads/" + path, "/api/uploads/" + path).or().eq("storage_key", path)).last("LIMIT 1"));
             if (file == null) return "引用的文件不存在";
-            ids.add(file.getFileId());
+            contentIds.add(file.getFileId());
         }
-        return validatePublicFiles(ids, user);
+        Set<Long> attachments = attachmentSet(next.attachmentIds());
+        Set<Long> ids = new TreeSet<>(contentIds);
+        ids.addAll(attachments);
+        if (next.imageId() != null) ids.add(next.imageId());
+        if (ids.isEmpty()) return null;
+
+        ContentReferences oldContent = contentReferences(previous == null ? null : previous.content());
+        Set<Long> oldAttachments = attachmentSet(previous == null ? null : previous.attachmentIds());
+        Long oldImageId = previous == null ? null : previous.imageId();
+        for (Long id : ids) {
+            FileSystem file = lockFile(id);
+            boolean image = id.equals(next.imageId());
+            boolean retained = file != null && (!image || id.equals(oldImageId))
+                    && (!attachments.contains(id) || oldAttachments.contains(id))
+                    && (!contentIds.contains(id) || contains(oldContent, file));
+            String error = validatePublicFile(file, user, image, retained);
+            if (error != null) return error;
+        }
+        return null;
+    }
+
+    public List<Long> linkedFileIds(String businessType, Long businessId) {
+        return fileRelationMapper.selectList(new QueryWrapper<FileRelation>().select("file_id")
+                .eq("biz_type", businessType).eq("business_id", businessId)).stream().map(FileRelation::getFileId).toList();
+    }
+
+    private static Set<Long> attachmentSet(Collection<Long> ids) {
+        return ids == null ? Set.of() : new HashSet<>(ids.stream().filter(Objects::nonNull).toList());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -224,10 +259,9 @@ public class FileAccessPolicy {
         Users user = userMapper.selectById(actor.getUserId());
         if (user == null || !"normal".equals(user.getAccountStatus())) return false;
         if (rootRole(user.getRole())) return true;
-        AdminPermissions row = adminPermissionsMapper.selectOne(new QueryWrapper<AdminPermissions>().eq("user_id", user.getUserId()));
-        if (row == null || !StringUtils.hasText(row.getPermissions())) return false;
-        try { return JSON.readValue(row.getPermissions(), new TypeReference<List<String>>() {}).contains(permission); }
-        catch (Exception e) { return false; }
+        if ("manage_cert_grant".equals(permission) && !PermissionGrants.inheritsDepartments(user.getRole())) return false;
+        return PermissionGrants.effective(adminPermissionsMapper, user.getUserId(), user.getRole(), user.getUserAccount())
+                .contains(permission);
     }
 
     public boolean isRoot(UserProfileVO actor) {
@@ -301,11 +335,41 @@ public class FileAccessPolicy {
         return values == null ? List.of() : values.stream().filter(Objects::nonNull).toList();
     }
     private static boolean contains(String content, FileSystem file) {
-        if (!StringUtils.hasText(content)) return false;
-        Matcher matcher = FILE_REFERENCE.matcher(content);
-        while (matcher.find()) if (matcher.group(1).equals(String.valueOf(file.getFileId()))) return true;
-        String key = file.getStorageKey();
-        if (!StringUtils.hasText(key) && file.getUrl() != null && file.getUrl().startsWith("/uploads/")) key = file.getUrl().substring(9);
-        return StringUtils.hasText(key) && content.contains("/uploads/" + key);
+        return StringUtils.hasText(content) && contains(contentReferences(content), file);
     }
+
+    private static boolean contains(ContentReferences references, FileSystem file) {
+        if (references.ids().contains(file.getFileId())) return true;
+        if (StringUtils.hasText(file.getStorageKey()) && references.uploads().contains(file.getStorageKey())) return true;
+        Matcher path = UPLOAD_PATH.matcher(Objects.requireNonNullElse(file.getUrl(), ""));
+        return path.matches() && references.uploads().contains(path.group(1));
+    }
+
+    private static ContentReferences contentReferences(String content) {
+        if (!StringUtils.hasText(content)) return new ContentReferences(Set.of(), Set.of(), false);
+        Set<Long> ids = new LinkedHashSet<>();
+        Set<String> uploads = new LinkedHashSet<>();
+        boolean invalidId = false;
+        Matcher links = CONTENT_LINK.matcher(HtmlUtils.htmlUnescape(content.replace("\\/", "/")));
+        while (links.find()) {
+            URI uri;
+            try { uri = URI.create(links.group()); }
+            catch (IllegalArgumentException e) { continue; }
+            if (uri.getRawAuthority() != null && (uri.getUserInfo() != null || uri.getHost() == null
+                    || !PUBLIC_SITE_HOSTS.contains(uri.getHost().toLowerCase(Locale.ROOT)))) continue;
+            String value = uri.getPath();
+            if (value == null) continue;
+            Matcher id = FILE_ID_PATH.matcher(value);
+            if (id.matches()) {
+                try { ids.add(Long.parseLong(id.group(1))); }
+                catch (NumberFormatException e) { invalidId = true; }
+            } else {
+                Matcher path = UPLOAD_PATH.matcher(value);
+                if (path.matches() && !path.group(1).contains("..")) uploads.add(path.group(1));
+            }
+        }
+        return new ContentReferences(ids, uploads, invalidId);
+    }
+
+    private record ContentReferences(Set<Long> ids, Set<String> uploads, boolean invalidId) {}
 }

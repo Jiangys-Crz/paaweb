@@ -1,0 +1,1178 @@
+.cwnu-admin,
+.cwnu-admin-tool,
+.cwnu-admin-sheet,
+.cwnu-admin-modal-wrap,
+body:has(.cwnu-admin, .cwnu-admin-tool) .form-screen {
+  --workspace-accent: var(--ant-color-primary, #1677ff);
+  --workspace-link: var(--ant-color-link, #0958d9);
+  --workspace-ink: var(--ant-color-text, #1f1f1f);
+  --workspace-muted: var(--ant-color-text-secondary, #595959);
+  --workspace-border: var(--ant-color-border-secondary, #f0f0f0);
+  --workspace-field-border: var(--ant-color-border, #d9d9d9);
+  --workspace-hold: var(--workspace-border);
+  --workspace-canvas: var(--ant-color-bg-container, #fff);
+  --workspace-ground: var(--ant-color-bg-layout, #f5f5f5);
+  --workspace-hover: var(--ant-color-fill-quaternary, #fafafa);
+  --workspace-selected: var(--ant-color-primary-bg, #e6f4ff);
+  --workspace-duration: 160ms;
+  --workspace-ease: ease-out;
+  color: var(--workspace-ink);
+  font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* Keep the document as the scroll container for the workspace's sticky navigation. */
+html:has(.cwnu-admin),
+body:has(.cwnu-admin) {
+  overflow-x: clip;
+}
+
+.cwnu-admin {
+  display: grid;
+  grid-template-columns: 228px minmax(0, 1fr);
+  min-height: 100dvh;
+  background: transparent;
+}
+
+.cwnu-admin + .site-footer {
+  display: none;
+}
+
+.cwnu-admin button[class^="cwnu-admin-"],
+.cwnu-admin-nav-group > button {
+  font: inherit;
+}
+
+:is(.cwnu-admin, .cwnu-admin-tool, .cwnu-admin-sheet) :where(a, button, select):focus-visible {
+  outline: 2px solid var(--workspace-accent);
+  outline-offset: 2px;
+}
+
+.cwnu-admin-sidebar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  align-self: start;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 12px max(12px, env(safe-area-inset-bottom));
+  border-inline-end: 1px solid var(--workspace-border);
+  background: var(--workspace-canvas);
+}
+
+.cwnu-admin-brand {
+  display: flex;
+  min-height: 48px;
+  gap: 10px;
+  align-items: center;
+  padding-inline: 4px;
+  margin-bottom: 14px;
+  color: var(--workspace-ink);
+  font-size: 16px;
+  text-decoration: none;
+}
+
+.cwnu-admin-brand-mark {
+  flex: 0 0 36px;
+  object-fit: contain;
+}
+
+.cwnu-admin-search {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid var(--workspace-border);
+  border-radius: 8px;
+  padding: 0 10px;
+  color: var(--workspace-muted);
+  background: var(--workspace-canvas);
+  text-align: start;
+  cursor: pointer;
+}
+
+.cwnu-admin-sidebar-nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-block: 12px;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+}
+
+.cwnu-admin-nav-group {
+  margin-block: 4px;
+}
+
+.cwnu-admin-nav-group > :is(h3, button),
+.cwnu-admin-nav-link {
+  display: flex;
+  width: 100%;
+  min-height: 38px;
+  align-items: center;
+  gap: 9px;
+  border-radius: 7px;
+  padding: 6px 9px;
+  text-align: start;
+  text-decoration: none;
+}
+
+.cwnu-admin-nav-group > :is(h3, button) {
+  margin: 0;
+  border: 0;
+  color: var(--workspace-ink);
+  background: transparent;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.cwnu-admin-nav-group > button {
+  cursor: pointer;
+}
+
+.cwnu-admin-nav-group > button > span:last-child {
+  margin-inline-start: auto;
+}
+
+.cwnu-admin-nav-chevron {
+  flex-shrink: 0;
+  font-size: 10px;
+  transform: rotate(-90deg);
+  transition: transform var(--workspace-duration) var(--workspace-ease);
+}
+
+.cwnu-admin-nav-group > button[aria-expanded='true'] > .cwnu-admin-nav-chevron {
+  transform: rotate(0);
+}
+
+.cwnu-admin-nav-children {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows var(--workspace-duration) var(--workspace-ease), opacity var(--workspace-duration) var(--workspace-ease);
+}
+
+.cwnu-admin-nav-children[inert] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.cwnu-admin-nav-children > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cwnu-admin-nav-children .cwnu-admin-nav-link:focus-visible {
+  outline-offset: -2px;
+}
+
+.cwnu-admin-nav-link {
+  color: var(--workspace-ink);
+  font-size: 14px;
+}
+
+.cwnu-admin-sidebar-nav .cwnu-admin-nav-group .cwnu-admin-nav-link {
+  padding-inline-start: 27px;
+}
+
+.cwnu-admin-nav-link:hover,
+.cwnu-admin-nav-group > button:hover,
+.cwnu-admin-search:hover {
+  color: var(--workspace-link);
+  background: var(--workspace-hover);
+}
+
+.cwnu-admin-nav-link[aria-current='page'] {
+  color: var(--workspace-link);
+  background: var(--workspace-selected);
+  box-shadow: inset 3px 0 var(--workspace-accent);
+  font-weight: 500;
+}
+
+.cwnu-admin-profile {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+  padding: 6px;
+  border: 1px solid var(--workspace-border);
+  border-radius: 8px;
+  color: var(--workspace-ink);
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cwnu-admin-profile-more {
+  margin-inline-start: auto;
+  color: var(--workspace-muted);
+}
+
+.cwnu-admin-profile:hover {
+  background: var(--workspace-hover);
+}
+
+.cwnu-admin-avatar {
+  flex-shrink: 0;
+  color: var(--workspace-link);
+  background: var(--workspace-canvas);
+}
+
+.cwnu-admin-profile-text {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.cwnu-admin-profile-text strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.cwnu-admin-profile-text small {
+  color: var(--workspace-muted);
+  font-size: 12px;
+}
+
+.cwnu-admin-workspace {
+  min-width: 0;
+}
+
+.cwnu-admin-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 19;
+  display: flex;
+  min-height: 63px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px clamp(14px, 2.3vw, 30px);
+  border-bottom: 1px solid var(--workspace-border);
+  background: var(--workspace-canvas);
+}
+
+.cwnu-admin-topbar-leading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+}
+
+.cwnu-admin-back {
+  display: grid;
+  flex: 0 0 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid var(--workspace-border);
+  border-radius: 8px;
+  color: var(--workspace-link);
+}
+
+.cwnu-admin-back:hover {
+  background: var(--workspace-canvas);
+}
+
+.cwnu-admin-location {
+  min-width: 0;
+}
+
+.cwnu-admin-location > span {
+  display: block;
+  color: var(--workspace-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.cwnu-admin-location h1 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--workspace-ink);
+  font-size: clamp(19px, 1.9vw, 25px);
+  font-weight: 600;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cwnu-admin-content {
+  width: 100%;
+  max-width: 1600px;
+  margin-inline: auto;
+  padding: 24px clamp(16px, 2.4vw, 32px) 32px;
+}
+
+.cwnu-admin-panel {
+  min-width: 0;
+}
+
+.cwnu-admin-panel .ant-card {
+  border: 1px solid var(--workspace-border);
+}
+
+.cwnu-admin-panel .ant-card-head {
+  min-height: 48px;
+  border-bottom: 1px solid var(--workspace-border);
+}
+
+.cwnu-admin-panel .ant-card-head-title {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.cwnu-admin-panel .ant-card-head-wrapper {
+  padding-block: 6px;
+  gap: 6px 10px;
+}
+
+.cwnu-admin-panel :is(.ant-card-head, .ant-card-body) {
+  padding-inline: 16px;
+}
+
+.cwnu-admin-panel .ant-card-body {
+  padding-block: 14px;
+}
+
+.cwnu-admin-panel :is(.ant-select, .ant-picker, .ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-space-item) {
+  max-width: 100%;
+}
+
+.cwnu-admin-panel .ant-form-item {
+  margin-bottom: 16px;
+}
+
+.cwnu-admin-panel .ant-form-item-label > label {
+  font-weight: 600;
+}
+
+.cwnu-admin-panel .ant-table-thead > tr > th {
+  background: var(--workspace-ground);
+}
+
+.cwnu-admin-panel .ant-table-wrapper:not(.cwnu-admin-table--records) .ant-table-content {
+  overflow-x: auto;
+}
+
+.cwnu-admin-panel .ant-table-wrapper,
+.cwnu-admin-panel .ant-table-cell {
+  min-width: 0;
+}
+
+.cwnu-admin-mobile-menu {
+  display: none;
+}
+
+.cwnu-admin-functions-sheet .ant-drawer-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cwnu-admin-directory {
+  display: grid;
+  align-content: start;
+  min-height: 0;
+  margin-top: 12px;
+  gap: 6px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.cwnu-admin-directory .cwnu-admin-nav-group > button {
+  min-height: 44px;
+}
+
+.cwnu-admin-directory .cwnu-admin-nav-link {
+  min-height: 44px;
+  border-bottom: 1px solid var(--workspace-border);
+}
+
+.cwnu-admin-directory .cwnu-admin-nav-link > span:last-child {
+  margin-inline-start: auto;
+  color: var(--workspace-muted);
+  font-size: 12px;
+}
+
+@media (max-width: 991px) {
+  .cwnu-admin {
+    display: block;
+  }
+
+  .cwnu-admin-sidebar {
+    display: none;
+  }
+
+  .cwnu-admin-topbar {
+    min-height: 55px;
+    padding-inline-start: max(12px, env(safe-area-inset-left));
+    padding-inline-end: max(12px, env(safe-area-inset-right));
+  }
+
+  .cwnu-admin-back {
+    flex-basis: 40px;
+    height: 40px;
+  }
+
+  .cwnu-admin-content {
+    padding: 12px max(12px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+
+  .cwnu-admin-mobile-menu {
+    display: inline-flex;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    color: var(--workspace-link);
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .cwnu-admin-mobile-menu { font-size: 19px; }
+
+  .cwnu-admin-functions-sheet .ant-drawer-footer {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  .cwnu-admin-drawer-home {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    margin-bottom: 12px;
+    padding-inline: 8px;
+    border-bottom: 1px solid var(--workspace-border);
+    color: var(--workspace-link);
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .cwnu-admin-sheet .ant-drawer-body {
+    padding: 12px max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  }
+}
+
+@media (max-width: 640px) {
+  .cwnu-admin-panel :is(.ant-card-head, .ant-card-body) {
+    padding-inline: 11px;
+  }
+
+  .cwnu-admin-panel .ant-card-head-wrapper,
+  .cwnu-admin-panel .ant-space {
+    flex-wrap: wrap;
+  }
+
+  .cwnu-admin-panel .ant-card-extra {
+    max-width: 100%;
+    margin-inline-start: 0;
+  }
+
+  .cwnu-admin-panel .ant-form-inline > .ant-form-item :is(.ant-select, .ant-picker, .ant-input-number),
+  .cwnu-admin-panel .ant-form-vertical .ant-form-item-control-input :is(.ant-select, .ant-picker, .ant-input-number) {
+    min-width: min(100%, 180px);
+  }
+
+  .cwnu-admin-panel :is(.ant-input, .ant-input-affix-wrapper, .ant-picker) {
+    font-size: 16px;
+  }
+
+  .cwnu-admin-panel .ant-pagination {
+    flex-wrap: wrap;
+    justify-content: center;
+    column-gap: 0;
+  }
+
+  .cwnu-admin-list-filters.ant-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: 8px;
+  }
+
+  .cwnu-admin-list-filters .cwnu-admin-filter-category {
+    grid-column: 1 / -1;
+  }
+
+  .cwnu-admin-list-filters .cwnu-admin-filter-query .ant-input-affix-wrapper {
+    width: 100% !important;
+  }
+
+  .cwnu-admin-user-search.ant-row,
+  .cwnu-admin-user-filters.ant-row {
+    gap: 8px;
+  }
+
+  .cwnu-admin-user-filters.ant-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cwnu-admin-modal-wrap.ant-modal-wrap {
+    display: flex;
+    align-items: flex-end;
+  }
+
+  .cwnu-admin-modal-wrap .ant-modal {
+    top: auto;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 100%;
+    margin: 0 !important;
+    padding-bottom: 0;
+  }
+
+  .cwnu-admin-modal-wrap .ant-modal-container {
+    display: flex;
+    max-height: 92dvh;
+    flex-direction: column;
+    border-radius: 14px 14px 0 0;
+    padding: 14px 14px max(12px, env(safe-area-inset-bottom));
+  }
+
+  .cwnu-admin-modal-wrap .ant-modal-body {
+    min-height: 0;
+    max-height: none;
+    overflow: auto;
+  }
+
+  .cwnu-admin-panel .ant-table-wrapper:not(.cwnu-admin-table--records) .ant-table-cell {
+    padding: 8px;
+  }
+}
+
+@media (max-width: 640px) {
+  .cwnu-admin-table--records .ant-table:has(> .ant-table-container > .ant-table-content > .cwnu-admin-records) {
+    background: transparent;
+  }
+
+  .cwnu-admin-table--records :is(.ant-table-container:has(> .ant-table-content > .cwnu-admin-records), .ant-table-content:has(> .cwnu-admin-records)) {
+    max-height: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+  }
+
+  .cwnu-admin-records {
+    display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .cwnu-admin-records > colgroup,
+  .cwnu-admin-records > tbody > .ant-table-measure-row {
+    display: none;
+  }
+
+  .cwnu-admin-records > thead,
+  .cwnu-admin-records > thead > tr > th:not(.ant-table-selection-column) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .cwnu-admin-records > thead:has(> tr > .ant-table-selection-column input[type='checkbox']) {
+    position: static;
+    display: block;
+    width: auto;
+    height: auto;
+    margin-bottom: 8px;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+  }
+
+  .cwnu-admin-records > thead > tr {
+    display: block;
+  }
+
+  .cwnu-admin-records > thead > tr > .ant-table-selection-column {
+    position: static !important;
+    display: block;
+    border: 1px solid var(--workspace-border);
+    border-radius: 8px;
+    padding: 0 10px !important;
+    background: var(--workspace-canvas) !important;
+    text-align: start;
+  }
+
+  .cwnu-admin-records > thead > tr > .ant-table-selection-column label:has(input[type='checkbox'])::after {
+    margin-inline-start: 7px;
+    color: var(--workspace-ink);
+    content: '全选当前页';
+  }
+
+  .cwnu-admin-records > tbody {
+    display: grid;
+    gap: 10px;
+  }
+
+  .cwnu-admin-records > tbody > :is(.ant-table-row, .ant-table-placeholder, .ant-table-expanded-row) {
+    display: grid;
+    min-width: 0;
+    border: 1px solid var(--workspace-border);
+    border-radius: 9px;
+    padding: 9px 11px;
+    background: var(--workspace-canvas);
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row-selected {
+    border-color: var(--workspace-link);
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-cell {
+    position: static !important;
+    min-width: 0;
+    border: 0 !important;
+    padding: 4px 0 !important;
+    background: transparent !important;
+    text-align: start !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-cell[data-admin-cell-label] {
+    display: grid;
+    grid-template-columns: minmax(5em, 34%) minmax(0, 1fr);
+    align-items: start;
+    gap: 6px;
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-cell[data-admin-cell-label]::before {
+    position: static;
+    width: auto;
+    height: auto;
+    color: var(--workspace-muted);
+    background: transparent !important;
+    box-shadow: none !important;
+    font-size: 12px;
+    line-height: inherit;
+    pointer-events: none;
+    content: attr(data-admin-cell-label);
+  }
+
+  .cwnu-admin-records > :is(thead, tbody) > tr > .ant-table-cell::after {
+    display: none;
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-cell[data-admin-cell-actions] {
+    display: block;
+    margin-top: 5px;
+    border-top: 1px solid var(--workspace-border) !important;
+    padding-top: 9px !important;
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-cell[data-admin-cell-actions]::before {
+    display: none;
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-cell[data-admin-cell-actions] .ant-btn {
+    min-height: 34px;
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-selection-column {
+    order: -1;
+    border-bottom: 1px solid var(--workspace-border) !important;
+    margin-bottom: 3px;
+    padding: 0 !important;
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-selection-column :is(.ant-checkbox-wrapper, .ant-radio-wrapper),
+  .cwnu-admin-records > thead > tr > .ant-table-selection-column .ant-checkbox-wrapper {
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-selection-column label::after {
+    margin-inline-start: 7px;
+    color: var(--workspace-muted);
+    content: '选择此记录';
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-row-expand-icon-cell {
+    order: 1;
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-row-expand-icon-cell:not(:has(button:not(.ant-table-row-expand-icon-spaced))) {
+    display: none;
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-row-expand-icon-cell button {
+    float: none;
+    position: relative;
+    width: auto;
+    min-height: 38px;
+    border: 1px solid var(--workspace-border);
+    border-radius: 7px;
+    padding: 0 9px 0 30px;
+    color: var(--workspace-link);
+    background: var(--workspace-canvas);
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-row-expand-icon-cell button::before {
+    position: absolute;
+    inset: 50% auto auto 9px;
+    width: auto;
+    height: auto;
+    color: var(--workspace-link);
+    background: transparent;
+    font-size: 17px;
+    line-height: 1;
+    transform: translateY(-50%);
+    content: '+';
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-row-expand-icon-cell button[aria-expanded='true']::before {
+    content: '−';
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-row-expand-icon-cell button::after {
+    position: static;
+    display: inline;
+    color: var(--workspace-link);
+    background: transparent;
+    transform: none;
+    content: '查看详情';
+  }
+
+  .cwnu-admin-records > tbody > .ant-table-row > .ant-table-row-expand-icon-cell button[aria-expanded='true']::after {
+    content: '收起详情';
+  }
+
+  .cwnu-admin-records > tbody > :is(.ant-table-placeholder, .ant-table-expanded-row) > td {
+    min-width: 0;
+    border: 0 !important;
+    padding: 5px !important;
+    background: transparent !important;
+  }
+
+  .cwnu-admin-records > tbody > :is(.ant-table-placeholder, .ant-table-expanded-row) > td > .ant-table-expanded-row-fixed {
+    position: static !important;
+    width: 100% !important;
+  }
+}
+
+.cwnu-admin-dashboard {
+  display: grid;
+  gap: 14px;
+}
+
+.cwnu-admin-dashboard h2 {
+  margin: 0 0 10px;
+  color: var(--workspace-ink);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.cwnu-admin-dashboard .ant-alert {
+  margin-bottom: 10px;
+}
+
+.cwnu-admin-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.cwnu-admin-metric {
+  position: relative;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 7px;
+  min-width: 0;
+  padding: 13px;
+  border: 1px solid var(--workspace-border);
+  border-radius: 10px;
+  color: var(--workspace-ink);
+  background: var(--workspace-canvas);
+  text-decoration: none;
+}
+
+a.cwnu-admin-metric:hover,
+.cwnu-admin-quicklinks a:hover {
+  border-color: var(--workspace-link);
+  color: var(--workspace-link);
+}
+
+.cwnu-admin-metric-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--workspace-link);
+  background: var(--workspace-canvas);
+}
+
+.cwnu-admin-metric-label,
+.cwnu-admin-status dt {
+  color: var(--workspace-muted);
+  font-size: 13px;
+}
+
+.cwnu-admin-metric strong {
+  font-size: 27px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.cwnu-admin-metric strong[data-pending] {
+  color: var(--ant-color-error-text, #cf1322);
+}
+
+.cwnu-admin-metric small {
+  margin-inline-start: 4px;
+  color: var(--workspace-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.cwnu-admin-metric-arrow {
+  position: absolute;
+  top: 17px;
+  right: 13px;
+  color: var(--workspace-link);
+  font-size: 12px;
+}
+
+.cwnu-admin-dashboard-card {
+  border: 1px solid var(--workspace-border);
+  border-radius: 10px;
+  padding: 13px;
+  background: var(--workspace-canvas);
+}
+
+.cwnu-admin-quicklinks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cwnu-admin-quicklinks a {
+  display: grid;
+  min-height: 45px;
+  grid-template-columns: 18px minmax(0, 1fr) 12px;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--workspace-border);
+  border-radius: 7px;
+  padding: 0 8px;
+  color: var(--workspace-ink);
+  background: var(--workspace-canvas);
+  text-decoration: none;
+}
+
+.cwnu-admin-quicklinks a > .anticon {
+  color: var(--workspace-link);
+}
+
+.cwnu-admin-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 11px 24px;
+  margin: 0;
+}
+
+.cwnu-admin-status dd {
+  margin: 3px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .cwnu-admin-summary,
+  .cwnu-admin-quicklinks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .cwnu-admin-metric {
+    padding: 10px;
+  }
+
+  .cwnu-admin-quicklinks a {
+    font-size: 13px;
+  }
+}
+
+.cwnu-admin-panel .md-editor {
+  --md-bk-color: var(--workspace-canvas);
+  --md-bk-color-outstand: var(--workspace-canvas);
+  --md-border-color: var(--workspace-field-border);
+  --md-color: var(--workspace-ink);
+  border-radius: 12px;
+}
+
+.cwnu-admin-tool .balloon-page {
+  background: var(--workspace-canvas);
+  color: var(--workspace-ink);
+}
+
+.cwnu-admin-tool :is(.balloon-header, [data-resolver-capture] header) h1 {
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.cwnu-admin-tool .balloon-task-column h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.cwnu-admin-tool .balloon-toolbar a {
+  color: var(--workspace-link);
+}
+
+.cwnu-admin-tool .balloon-panel {
+  border-color: var(--workspace-hold);
+  background: var(--workspace-canvas);
+}
+
+.cwnu-admin-tool :is(.balloon-task-column h2, .balloon-count) {
+  background: var(--workspace-canvas);
+}
+
+.cwnu-admin-tool .balloon-count {
+  color: var(--workspace-link);
+}
+
+.cwnu-admin-tool :is(.balloon-header p, .balloon-empty, .balloon-legend-items li, .balloon-task-summary, .balloon-organization-filter, .balloon-task-color, .balloon-task-organization, .balloon-task-person),
+.cwnu-admin-modal-wrap .balloon-account-empty {
+  color: var(--workspace-muted);
+}
+
+.cwnu-admin-tool :is(.balloon-legend-items strong, .balloon-task-person strong) {
+  color: var(--workspace-ink);
+}
+
+.cwnu-admin-tool .balloon-legend-items li,
+.cwnu-admin-modal-wrap :is(.balloon-account-list, .balloon-account-table th, .balloon-account-table td) {
+  border-color: var(--workspace-hold);
+}
+
+.cwnu-admin-modal-wrap .balloon-account-table th {
+  background: var(--workspace-canvas);
+}
+
+.cwnu-admin :is(.cwnu-admin-metric, .cwnu-admin-quicklinks a, .cwnu-admin-nav-link, .cwnu-admin-search, .cwnu-admin-profile, .cwnu-admin-back),
+.cwnu-admin-sheet :is(.cwnu-admin-nav-link, .cwnu-admin-profile) {
+  transition: color var(--workspace-duration), background-color var(--workspace-duration), border-color var(--workspace-duration);
+}
+@media (hover: hover) {
+  .cwnu-admin :is(a.cwnu-admin-metric, .cwnu-admin-quicklinks a, .cwnu-admin-search, .cwnu-admin-back):hover {
+    border-color: var(--workspace-accent);
+    color: var(--workspace-link);
+  }
+}
+@keyframes cwnu-admin-arrive {
+  from { opacity: 0.72; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes cwnu-admin-tab-arrive {
+  from { opacity: 0.89; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cwnu-admin-dashboard-card,
+  .cwnu-admin-summary,
+  .cwnu-admin-directory .cwnu-admin-nav-group {
+    animation: cwnu-admin-arrive var(--workspace-duration) var(--workspace-ease);
+  }
+
+  .cwnu-admin-panel .ant-tabs-tabpane-active {
+    animation: cwnu-admin-tab-arrive var(--workspace-duration) var(--workspace-ease);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.cwnu-admin, .cwnu-admin-tool, .cwnu-admin-sheet, .cwnu-admin-modal-wrap) *,
+  :is(.cwnu-admin, .cwnu-admin-tool, .cwnu-admin-sheet, .cwnu-admin-modal-wrap) *::before,
+  :is(.cwnu-admin, .cwnu-admin-tool, .cwnu-admin-sheet, .cwnu-admin-modal-wrap) *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* The editor mounts this tool directly below body, outside its React workspace. */
+.cwnu-admin .md-editor-dropdown[data-admin-image-menu-open] {
+  opacity: 1;
+  visibility: visible;
+}
+
+body:has(.cwnu-admin):has(> .md-editor-modal-container > [data-admin-crop-open]) {
+  overflow: hidden;
+}
+
+body:has(.cwnu-admin) .md-editor-modal-clip > .md-editor-modal {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100dvh !important;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #f5f5f5;
+  color: var(--ant-color-text, #1f1f1f);
+  font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+body:has(.cwnu-admin) .md-editor-modal-clip .md-editor-modal-header {
+  align-items: center;
+  min-height: 54px;
+  box-sizing: border-box;
+  padding: max(10px, env(safe-area-inset-top)) 16px 10px max(110px, calc(100px + env(safe-area-inset-left)));
+  border-bottom-color: #f0f0f0;
+  background: #fff;
+  cursor: default;
+  pointer-events: none;
+}
+
+body:has(.cwnu-admin) .md-editor-modal-clip .md-editor-modal-func {
+  inset: max(5px, env(safe-area-inset-top)) auto auto max(12px, env(safe-area-inset-left));
+}
+
+body:has(.cwnu-admin) .md-editor-modal-clip :is(.md-editor-modal-adjust, .md-editor-modal-close svg) {
+  display: none;
+}
+
+body:has(.cwnu-admin) .md-editor-modal-clip .md-editor-modal-close {
+  display: inline-grid;
+  min-height: 44px;
+  width: auto;
+  align-content: center;
+  padding-inline: 7px;
+  border-radius: 8px;
+  color: var(--ant-color-link, #0958d9);
+  font-size: 14px;
+}
+
+body:has(.cwnu-admin) .md-editor-modal-clip .md-editor-modal-close::before {
+  content: '‹ 返回编辑器';
+}
+
+body:has(.cwnu-admin) .md-editor-modal-clip .md-editor-modal-close:focus-visible {
+  outline: 2px solid var(--ant-color-link, #0958d9);
+  outline-offset: -2px;
+}
+
+body:has(.cwnu-admin) .md-editor-modal-clip .md-editor-modal-body {
+  min-height: 0;
+  width: min(100%, 1080px);
+  height: auto;
+  margin-inline: auto;
+  padding: clamp(14px, 3vw, 32px);
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+body:has(.cwnu-admin) .md-editor-modal-clip .md-editor-clip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  height: auto;
+  margin-block-end: 16px;
+}
+
+body:has(.cwnu-admin) .md-editor-modal-clip :is(.md-editor-clip-main, .md-editor-clip-preview) {
+  width: 100%;
+  height: clamp(180px, 54dvh, 500px);
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: #fafafa;
+}
+
+body:has(.cwnu-admin) .md-editor-modal-clip .md-editor-btn {
+  min-height: 44px;
+}
+
+@media (max-width: 688px) {
+  body:has(.cwnu-admin) .md-editor-modal-clip .md-editor-clip {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  body:has(.cwnu-admin) .md-editor-modal-clip :is(.md-editor-clip-main, .md-editor-clip-preview) {
+    height: clamp(138px, 35dvh, 310px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body:has(.cwnu-admin) .md-editor-modal-clip .md-editor-modal {
+    animation: none !important;
+  }
+}
+
+.admin-signup-records .ant-list-items { display: grid; gap: 9px; }
+.admin-signup-select-all { min-height: 40px; margin-block: 0 4px; }
+.admin-signup-records .ant-list-item {
+  display: block; min-width: 0; padding: 10px 12px; border: 1px solid var(--workspace-border);
+  border-radius: 12px; background: var(--workspace-canvas); overflow-wrap: anywhere;
+}
+.admin-signup-summary { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 6px; }
+.admin-signup-summary > .ant-checkbox-wrapper { width: 34px; min-height: 40px; align-items: center; justify-content: center; }
+.admin-signup-summary strong { font-size: 16px; line-height: 1.4; }
+.admin-signup-records .ant-tag { justify-self: start; width: fit-content; max-width: 100%; white-space: normal; margin: 0; }
+.admin-signup-records .ant-list-item > p { margin: 0 0 4px 40px; color: var(--workspace-muted); font-size: 13px; }
+.admin-signup-records summary { padding: 9px 0; cursor: pointer; font-weight: 550; }
+.admin-signup-records dl { display: grid; gap: 6px; margin: 0 0 6px; }
+.admin-signup-records dl > div { display: grid; grid-template-columns: 5em minmax(0,1fr); gap: 8px; }
+.admin-signup-records dt { color: var(--workspace-muted); }
+.admin-signup-records dd { margin: 0; }
+.admin-signup-actions { display: flex; justify-content: flex-end; border-top: 1px solid var(--workspace-border); }
+.admin-signup-actions .ant-btn { min-height: 38px; }
+@media (max-width: 640px) {
+  .cwnu-admin-records [data-admin-cell-label] > .ant-tag { justify-self: start; max-width: 100%; white-space: normal; }
+}
+
+.cwnu-admin-users { padding: 24px; }
+@media (max-width: 640px) {
+  .cwnu-admin-users { padding: 0; }
+  .cwnu-admin-panel .ant-card-head-wrapper:has(> .ant-card-extra) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 12px;
+    gap: 8px;
+  }
+  .cwnu-admin-panel .ant-card-head-wrapper > .ant-card-extra { justify-self: end; }
+  .cwnu-admin-panel .ant-card-extra .ant-btn { min-height: 40px; }
+  .cwnu-admin-panel .cwnu-board-config-tabs > .ant-tabs-nav .ant-tabs-nav-list {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    width: 100%;
+    gap: 2px;
+    transform: none !important;
+  }
+  .cwnu-admin-panel .cwnu-board-config-tabs > .ant-tabs-nav :is(.ant-tabs-nav-operations, .ant-tabs-ink-bar) { display: none; }
+  .cwnu-admin-panel .cwnu-board-config-tabs > .ant-tabs-nav .ant-tabs-tab {
+    justify-content: center;
+    min-width: 0;
+    min-height: 44px;
+    margin: 0;
+    padding: 4px;
+    border-radius: 4px;
+    text-align: center;
+    white-space: normal;
+    line-height: 1.35;
+  }
+  .cwnu-board-config-tabs > .ant-tabs-nav .ant-tabs-tab-active { background: var(--ant-color-primary-bg, #e6f4ff); }
+}

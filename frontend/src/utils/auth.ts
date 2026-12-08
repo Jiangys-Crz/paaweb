@@ -155,7 +155,13 @@ if (typeof window !== 'undefined') {
       // that received the response so the raw JSON body is never shown to the
       // user. The busy page will retry this exact URL after its countdown.
       const trafficLimited = status === 429 || status === 503 || responseCode === 429 || responseCode === 503;
+      const admissionTicketDownload = error.config?.url === '/api/event/admission-ticket';
+      // Standings, resolver and Rating recalculation handle transient failures on the current screen.
+      const boardRequest = /^\/api\/leaderboard\/(?:\d+(?:\/(?:stats|resolver))?|submissions\/\d+|admin\/\d+\/resolver\/preview|admin\/boards\/\d+\/recalculate-rating)$/
+        .test(error.config?.url ?? '');
       if (trafficLimited && !isAuthSyncRequest(error.config)
+          && !admissionTicketDownload
+          && !boardRequest
           && !window.location.pathname.startsWith('/busy') && !redirectingForTraffic) {
         redirectingForTraffic = true;
         const returnTo = window.location.href;

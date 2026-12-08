@@ -68,6 +68,7 @@ public class SystemConfigService {
     public IdentityReviewConfigDTO getIdentityReviewConfig() {
         IdentityReviewConfigDTO config = read(IDENTITY_REVIEW_CATEGORY, IdentityReviewConfigDTO.class);
         if (config == null) config = new IdentityReviewConfigDTO();
+        if (config.getCertificateEnabled() == null) config.setCertificateEnabled(true);
         config.setHasApiKey(StringUtils.hasText(config.getApiKey()));
         return config;
     }
@@ -81,6 +82,7 @@ public class SystemConfigService {
     public void saveIdentityReviewConfig(IdentityReviewConfigDTO config, Long operatorId) {
         sysIntroMapper.lockIdentityReviewConfig();
         IdentityReviewConfigDTO saved = getIdentityReviewConfig();
+        if (config.getCertificateEnabled() == null) config.setCertificateEnabled(saved.getCertificateEnabled());
         config.setEndpoint(stripToNull(config.getEndpoint()));
         config.setModel(stripToNull(config.getModel()));
         config.setApiKey(stripToNull(config.getApiKey()));

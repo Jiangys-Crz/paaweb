@@ -23,8 +23,7 @@ class TrackerSyncFailureTests {
 
     @BeforeEach
     void setup() {
-        tracker = new TrackerService(accounts, records, platforms, mock(RatingCompositionMapper.class),
-                mock(RatingLogMapper.class), mock(OjRecentContestMapper.class), new org.springframework.web.client.RestTemplate());
+        tracker = new TrackerService(accounts, records, platforms, mock(OjRecentContestMapper.class), new org.springframework.web.client.RestTemplate());
         ReflectionTestUtils.setField(tracker, "crawlerLocalRunner", crawler);
         ReflectionTestUtils.setField(tracker, "trackerSnapshotService", snapshots);
         ReflectionTestUtils.setField(tracker, "notificationService", notifications);

@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import { Card, Button, Table, Space, Modal, Form, Input, message, Breadcrumb, Row, Col, Empty, Upload } from 'antd';
+import { Card, Button, Space, Modal, Form, Input, message, Breadcrumb, Row, Col, Empty, Upload } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { PlusOutlined, EditOutlined, DeleteOutlined, UploadOutlined, InfoCircleOutlined, DownloadOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import ImportPreview, { ImportPreviewData } from '../components/ImportPreview';
@@ -375,7 +377,7 @@ const OrganizationManagement: React.FC = () => {
         </Col>
       </Row>
 
-      <Modal
+      <FormScreen
         title="批量导入组织架构"
         open={isImportModalOpen}
         onOk={handleImport}
@@ -404,9 +406,9 @@ const OrganizationManagement: React.FC = () => {
         </Space>
         {importRows.length > 0 && <div style={{ marginTop: 8, color: '#666' }}>已读取 {importRows.length} 条数据</div>}
         {importPreview && <ImportPreview data={importPreview} />}
-      </Modal>
+      </FormScreen>
 
-      <Modal 
+      <FormScreen
         title={editingItem ? "编辑学校" : "添加学校"} 
         open={isUniModalOpen} 
         onOk={() => handleSave('university')} 
@@ -418,9 +420,9 @@ const OrganizationManagement: React.FC = () => {
             <Input />
           </Form.Item>
         </Form>
-      </Modal>
+      </FormScreen>
 
-      <Modal 
+      <FormScreen
         title={editingItem ? "编辑学院" : "添加学院"} 
         open={isSchoolModalOpen} 
         onOk={() => handleSave('school')} 
@@ -432,9 +434,9 @@ const OrganizationManagement: React.FC = () => {
             <Input />
           </Form.Item>
         </Form>
-      </Modal>
+      </FormScreen>
 
-      <Modal 
+      <FormScreen
         title={editingItem ? "编辑专业" : "添加专业"} 
         open={isMajorModalOpen} 
         onOk={() => handleSave('major')} 
@@ -449,7 +451,7 @@ const OrganizationManagement: React.FC = () => {
             <Input type="number" />
           </Form.Item>
         </Form>
-      </Modal>
+      </FormScreen>
 
       <style>{`
         .custom-row-selected td {

@@ -1,4 +1,6 @@
-# 官网 QQ 机器人 NapCat 模板
+# NapCat 旧版部署模板
+
+当前版本通过 QQ 开放平台连接机器人。以下配置供仍运行旧版 OneBot 后端的部署使用。当前版本的接入方式见 [QQ 机器人管理与 Hydro 联动](../../docs/QQ机器人管理与Hydro联动.md)。
 
 此模板将 NapCat 加入官网已有的 `paaweb_app_network`，官网后台连接地址为 **`ws://napcat:3001`**。OneBot 端口不发布到宿主机；WebUI 仅监听宿主机 `127.0.0.1:6099`。先启动主站 Compose，确保该外部网络已经存在；网络名不同可设置 `PAAWEB_NETWORK`。
 

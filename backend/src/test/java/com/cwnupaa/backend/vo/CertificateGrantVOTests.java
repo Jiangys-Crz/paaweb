@@ -11,10 +11,10 @@ class CertificateGrantVOTests {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
-    void exposesRatingSettingForAdminTemplateButNotRecipientCertificate() throws Exception {
+    void omitsRetiredRatingSettingFromTemplateAndCertificate() throws Exception {
         CertificateType adminTemplate = new CertificateType();
         adminTemplate.setRatingEnabled(false);
-        assertThat(objectMapper.writeValueAsString(adminTemplate)).contains("\"ratingEnabled\":false");
+        assertThat(objectMapper.writeValueAsString(adminTemplate)).doesNotContain("ratingEnabled");
 
         CertificateGrantVO recipientCertificate = new CertificateGrantVO();
         recipientCertificate.setRatingEnabled(false);

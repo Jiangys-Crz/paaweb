@@ -2,12 +2,14 @@
 
 /* eslint-disable react-hooks/set-state-in-effect */
 
-import { Alert, Button, Card, Descriptions, Divider, Popconfirm, Result, Skeleton, Space, Tag, Typography, message } from 'antd';
-import { ArrowLeftOutlined, DownloadOutlined, PaperClipOutlined, SmileOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons';
+import TrainingTeachers, { type TrainingTeacher } from '@/app/components/TrainingTeachers';
+import { Button, Card, Descriptions, Divider, Skeleton, Space, Tag, Typography, message } from 'antd';
+import { ArrowLeftOutlined, DownloadOutlined, PaperClipOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import ActivitySignupAction from '@/app/components/ActivitySignupAction';
 import { readStoredUser } from '@/utils/auth';
 import ActivityLayout from '../../contest/ContestNav';
 import MarkdownContent from '../../components/content/MarkdownContent';
@@ -21,6 +23,7 @@ interface TrainingData {
   signupCount: number;
   maxCount: number;
   termName: string;
+  teachers?: TrainingTeacher[];
   teacherName: string;
   publisherName: string;
   trainStart: string;
@@ -31,6 +34,7 @@ interface TrainingData {
 
 export default function TrainingDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const loginHref = '/login?returnTo=' + encodeURIComponent(`/training/${id}#signup-actions`);
   const router = useRouter();
   const user = readStoredUser();
   const [data, setData] = useState<TrainingData | null>(null);
@@ -52,7 +56,7 @@ export default function TrainingDetailPage() {
   }, [id, user?.userId]);
 
   const handleSignup = async () => {
-    if (!user) return router.push('/login');
+    if (!user) return router.push(loginHref);
     if (user.accountStatus !== 'normal') return message.error('账号状态异常，未进行认证或受限');
     setActionLoading(true);
     try {
@@ -88,30 +92,23 @@ export default function TrainingDetailPage() {
     now.isBefore(data.trainEnd) ? <Tag color="red">培训进行中</Tag> :
     <Tag>已结束</Tag>
   ) : null;
-  const canSignup = data && now.isAfter(data.signupStart) && now.isBefore(data.signupEnd) && data.signupCount < data.maxCount;
   const signupEnded = data ? !now.isBefore(data.signupEnd) : false;
-  const isSignedUp = signupStatus === 'approved' || signupStatus === 'pending';
-  const signupButtonText = data
-    ? signupEnded
-      ? '已结束'
-      : data.signupCount >= data.maxCount
-        ? '名额已满'
-        : '立即报名'
-    : '立即报名';
 
   return (
     <ActivityLayout>
-      <section className="activity-content">
+      <section className="activity-content activity-reading">
         <Button className="bits-ghost-button" icon={<ArrowLeftOutlined />} onClick={() => router.push('/training')} style={{ marginBottom: 16 }}>返回培训列表</Button>
         <Skeleton loading={loading} active paragraph={{ rows: 8 }}>
           {data && (
             <Card className="content-main-card intro-content-card" variant="borderless" style={{ width: 'min(980px, 100%)', margin: '0 auto' }}>
-              <div className="activity-detail-heading" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
+              <div className="activity-detail-heading">
                 <Title level={2} style={{ margin: 0 }}>{data.name}</Title>
-                {statusTag}
               </div>
+              <ActivitySignupAction period={statusTag} status={signupStatus} loggedIn={!!user}
+                started={!now.isBefore(data.signupStart)} ended={signupEnded} full={data.signupCount >= data.maxCount}
+                loading={actionLoading} onSignup={handleSignup} onCancel={handleCancel} onLogin={() => router.push(loginHref)} />
               <Space wrap className="activity-meta-row" style={{ marginBottom: 20 }}>
-                <span><UserOutlined /> 讲师：{data.teacherName}</span>
+                <span><UserOutlined /> 讲师：<TrainingTeachers teachers={data.teachers} fallback={data.teacherName} /></span>
                 <span><TeamOutlined /> 报名：{data.signupCount}/{data.maxCount}</span>
                 <span>发布者：{data.publisherName}</span>
               </Space>
@@ -125,7 +122,7 @@ export default function TrainingDetailPage() {
               
               <div className="center-readable">
                 <Title level={4} style={{ marginTop: 24, marginBottom: 16 }}>课程详情</Title>
-                <MarkdownContent content={data.description} />
+                <MarkdownContent readingControls content={data.description} />
               </div>
               
               {!!data.attachments?.length && (
@@ -135,23 +132,6 @@ export default function TrainingDetailPage() {
                 </section>
               )}
               
-              <Divider style={{ margin: '24px 0' }} />
-              
-              <div className="signup-action-zone">
-                {!user ? <Button className="bits-primary-button" onClick={() => router.push('/login')}>请登录后报名</Button> : isSignedUp ? (
-                  <Result
-                    status="success"
-                    icon={<SmileOutlined />}
-                    title={signupStatus === 'approved' ? '您已成功报名本次培训' : '报名审核中'}
-                    extra={signupEnded ? <Button disabled>报名已结束</Button> : <Popconfirm title="确定取消报名？" onConfirm={handleCancel}><Button danger loading={actionLoading}>取消报名</Button></Popconfirm>}
-                  />
-                ) : (
-                  <>
-                    {signupStatus === 'rejected' && <Alert type="error" showIcon message="报名已拒绝，可重新提交报名。" />}
-                    <Button className="bits-primary-button" disabled={!canSignup} loading={actionLoading} onClick={handleSignup}>{signupButtonText}</Button>
-                  </>
-                )}
-              </div>
             </Card>
           )}
         </Skeleton>

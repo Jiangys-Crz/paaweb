@@ -5,34 +5,24 @@ import com.cwnupaa.backend.mapper.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import java.util.List;
-import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.any;
 
 class ManualCertificateIdentityTests {
     private Users verified(Long id) { Users user = new Users();user.setUserId(id);user.setAccountStatus("normal");user.setNumberId("001");user.setRealName("张三");return user; }
-    @Test void historicalWrongAndSchoollessMemberBindingsDoNotReceiveRating() {
-        RatingService rating = new RatingService();
+    @Test void historicalWrongAndSchoollessMemberBindingsDoNotMatch() {
         CertificateIdentityService identities = spy(new CertificateIdentityService());
-        UserMapper users = mock(UserMapper.class); ReflectionTestUtils.setField(identities,"userMapper",users);
-        when(users.selectById(1L)).thenReturn(verified(1L)); when(users.selectById(2L)).thenReturn(verified(2L));
         doReturn("学校A").when(identities).schoolName(any());
-        ReflectionTestUtils.setField(rating,"certificateIdentityService",identities);
-        CertificateMemberMapper members = mock(CertificateMemberMapper.class); ReflectionTestUtils.setField(rating,"certificateMemberMapper",members);
-        CertificateVerify certificate = new CertificateVerify();certificate.setCertificateVerifyId(8L);certificate.setUserId(1L);certificate.setLevelId(3L);
-        CertificateMember member = new CertificateMember();member.setCertificateVerifyId(8L);member.setUserId(2L);member.setStudentId("001");member.setName("张三");
-        when(members.selectList(any())).thenReturn(List.of(member));
+        Users user = verified(2L);
+        CertificateMember member = new CertificateMember();
+        member.setUserId(2L); member.setStudentId("001"); member.setName("张三");
         for (String school : new String[]{null,"学校B","学校A"}) {
             member.setSchoolName(school);
-            RatingComposition applicant = new RatingComposition();applicant.setRatingCertificate(0);
-            RatingComposition recipient = new RatingComposition();recipient.setRatingCertificate(0);
-            ReflectionTestUtils.invokeMethod(rating,"calculateCertificateScoreInTerm",1L,Map.of(1L,applicant,2L,recipient),Map.of(),Map.of(1L,List.of(certificate)),Map.of(3L,100),Map.of(),List.of(),Map.of(),Map.of());
-            assertThat(applicant.getRatingCertificate()).isEqualTo(100);
-            assertThat(recipient.getRatingCertificate()).isEqualTo("学校A".equals(school) ? 100 : 0);
+            assertThat(identities.ownsMember(user,member)).isEqualTo("学校A".equals(school));
         }
         member.setName("李四");
-        assertThat(identities.ownsMember(verified(2L),member)).isFalse();
+        assertThat(identities.ownsMember(user,member)).isFalse();
     }
     @Test void manualMemberConfirmationRequiresApprovedOriginalMaterialAndAuditsBinding() {
         CertificateGrantService service = new CertificateGrantService();

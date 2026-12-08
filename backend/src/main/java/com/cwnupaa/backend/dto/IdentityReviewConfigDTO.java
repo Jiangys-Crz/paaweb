@@ -7,6 +7,9 @@ import lombok.Setter;
 @Setter
 public class IdentityReviewConfigDTO {
     private boolean enabled;
+    private Boolean certificateEnabled;
+
+    public boolean certificatesEnabled() { return !Boolean.FALSE.equals(certificateEnabled); }
     private String endpoint;
     private String model;
     private String apiKey;

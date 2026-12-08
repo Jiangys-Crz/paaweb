@@ -1,8 +1,9 @@
 "use client";
-import { schoolOjProblemUrl } from '@/utils/schoolOj';
+import { isSchoolOjContest, schoolOjProblemUrl } from '@/utils/schoolOj';
 
 /* eslint-disable react-hooks/set-state-in-effect */
 
+import FormScreen from '@/app/components/FormScreen';
 import React, { useEffect, useState } from 'react';
 import {
   Button,
@@ -12,10 +13,10 @@ import {
   DatePicker,
   Empty,
   Form,
+  Grid,
   Input,
   Layout,
   List,
-  Modal,
   Result,
   Row,
   Select,
@@ -50,6 +51,7 @@ import SiteHeader from '../components/SiteHeader';
 import { TrackerService } from '@/services/tracker.service';
 import { readStoredUser } from '@/utils/auth';
 import PageLoader from '../components/PageLoader';
+import PracticeHeatmap, { type HeatmapLevel } from '../components/PracticeHeatmap';
 
 const { Sider, Content } = Layout;
 const { Title, Text } = Typography;
@@ -64,6 +66,18 @@ const DIFF_RANGES = [
 const DIFF_COLORS = [
   '#bfbfbf', '#cccccc', '#77ff77', '#77ddff', '#aaaaff',
   '#ff88ff', '#ffcc88', '#ff7777', '#ff3333', '#aa0000'
+];
+
+const heatmapDifficultyLevels: HeatmapLevel[] = [
+  { min: 3000, label: '3000+', color: '#aa0000' },
+  { min: 2600, max: 2999, label: 'GM', color: '#ff3333' },
+  { min: 2400, max: 2599, label: 'Red', color: '#ff7777' },
+  { min: 2100, max: 2399, label: 'Master', color: '#ffcc88' },
+  { min: 1900, max: 2099, label: 'CM', color: '#ff88ff' },
+  { min: 1600, max: 1899, label: 'Expert', color: '#aaaaff' },
+  { min: 1400, max: 1599, label: 'Spec', color: '#77ddff' },
+  { min: 1200, max: 1399, label: 'Pupil', color: '#77ff77' },
+  { max: 1199, label: 'Newbie', color: '#cccccc' },
 ];
 
 interface PlatformStat {
@@ -145,7 +159,8 @@ const platformNameMap: Record<number, string> = { 1: 'CodeForces', 2: 'AtCoder',
 
 export default function TrackerPage() {
   const router = useRouter();
-  const user = readStoredUser();
+  const compact = Grid.useBreakpoint().md === false;
+  const [user, setUser] = useState<ReturnType<typeof readStoredUser> | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [accounts, setAccounts] = useState<OjAccounts>({});
@@ -209,9 +224,13 @@ export default function TrackerPage() {
   };
 
   useEffect(() => {
-    document.title = "CP Tracker";
+    document.title = 'CP Tracker';
+    setUser(readStoredUser());
+  }, []);
+
+  useEffect(() => {
     if (user) loadAllData();
-    else setLoading(false);
+    else if (user === null) setLoading(false);
   }, [user?.userId]);
 
   useEffect(() => {
@@ -228,6 +247,16 @@ export default function TrackerPage() {
     if (user) loadSubmissions();
   }, [query]);
 
+  if (user === undefined || (user && loading && !dashboard)) {
+    return (
+      <>
+        <PageLoader loading={loading} />
+        <SiteHeader />
+        <div className="tracker-page-shell" style={{ textAlign: 'center', padding: 50 }} />
+      </>
+    );
+  }
+
   if (!user) {
     return (
       <>
@@ -240,34 +269,27 @@ export default function TrackerPage() {
               width: 'min(480px, 100%)', 
               textAlign: 'center', 
               padding: '40px 24px', 
-              background: 'rgba(255, 255, 255, 0.86)', 
-              backdropFilter: 'blur(10px)',
-              borderRadius: '24px',
-              boxShadow: '0 20px 50px rgba(24, 144, 255, 0.1)'
             }}
           >
             <div style={{
               width: 80,
               height: 80,
               borderRadius: '50%',
-              background: 'linear-gradient(135deg, #e6f7ff 0%, #bae7ff 100%)',
+              background: '#e6f4ff',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
               marginBottom: 24,
               color: '#1677ff',
               fontSize: 36,
-              boxShadow: '0 8px 24px rgba(24, 144, 255, 0.15)'
             }}>
               <LockOutlined />
             </div>
             <h2 style={{ 
               fontSize: 24, 
-              fontWeight: 800, 
-              marginBottom: 12, 
-              background: 'linear-gradient(100deg, #17212b 0%, #1677ff 100%)',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent'
+              fontWeight: 600,
+              marginBottom: 12,
+              color: 'var(--ink)'
             }}>
               需要登录
             </h2>
@@ -280,15 +302,7 @@ export default function TrackerPage() {
                 size="large"
                 icon={<LoginOutlined />} 
                 onClick={() => router.push('/login')}
-                style={{
-                  background: 'linear-gradient(135deg, #1677ff 0%, #13c2c2 100%)',
-                  border: 'none',
-                  boxShadow: '0 8px 20px rgba(24, 144, 255, 0.25)',
-                  height: 44,
-                  borderRadius: 22,
-                  padding: '0 28px',
-                  fontWeight: 600
-                }}
+                style={{ minHeight: 44 }}
               >
                 立即登录
               </Button>
@@ -296,14 +310,7 @@ export default function TrackerPage() {
                 size="large"
                 icon={<HomeOutlined />} 
                 onClick={() => router.push('/')}
-                style={{
-                  height: 44,
-                  borderRadius: 22,
-                  padding: '0 24px',
-                  borderColor: '#d9d9d9',
-                  color: '#595959',
-                  fontWeight: 600
-                }}
+                style={{ minHeight: 44 }}
               >
                 返回首页
               </Button>
@@ -444,17 +451,7 @@ export default function TrackerPage() {
       orient: 'horizontal',
       left: 'center',
       bottom: 0,
-      pieces: [
-        { min: 3000, label: '3000+', color: '#aa0000' },
-        { min: 2600, max: 2999, label: 'GM', color: '#ff3333' },
-        { min: 2400, max: 2599, label: 'Red', color: '#ff7777' },
-        { min: 2100, max: 2399, label: 'Master', color: '#ffcc88' },
-        { min: 1900, max: 2099, label: 'CM', color: '#ff88ff' },
-        { min: 1600, max: 1899, label: 'Expert', color: '#aaaaff' },
-        { min: 1400, max: 1599, label: 'Spec', color: '#77ddff' },
-        { min: 1200, max: 1399, label: 'Pupil', color: '#77ff77' },
-        { max: 1199, label: 'Newbie', color: '#cccccc' }
-      ],
+      pieces: heatmapDifficultyLevels,
       textStyle: { fontSize: 9 },
       itemWidth: 10,
       itemHeight: 10
@@ -493,9 +490,10 @@ export default function TrackerPage() {
     };
   };
 
+  const platformLabel = (name: string) => ({ NowCoder: '牛客', Luogu: '洛谷', CWNU: '学校 OJ' }[name] || name);
   const renderSidebar = () => (
     <Card variant="borderless" style={{ height: '100%', boxShadow: 'none', background: 'transparent' }} styles={{ body: { padding: 0 } }}>
-      <div className="tracker-sidebar-block">
+      <div id="tracker-accounts" className="tracker-sidebar-block">
         <Title level={5} style={{ marginBottom: 12 }}>已绑定账号</Title>
         <div style={{ marginBottom: 10, fontSize: 12, color: '#999' }}>请勾选需要同步的平台：</div>
         <List size="small" split={false}>
@@ -514,7 +512,7 @@ export default function TrackerPage() {
                   onChange={event => setSelectedPlatforms(event.target.checked ? [...selectedPlatforms, item.name] : selectedPlatforms.filter(platform => platform !== item.name))}
                   style={{ marginRight: 8 }}
                 />
-                <div style={{ flex: 1 }}><Text style={{ fontSize: 13 }}>{item.name === 'CWNU' ? '学校 OJ' : item.name}</Text></div>
+                <div style={{ flex: 1 }}><Text style={{ fontSize: 13 }}>{platformLabel(item.name)}</Text></div>
                 {item.id ? <Tag color="success" style={{ marginRight: 0 }}>已绑定</Tag> : <Tag style={{ marginRight: 0 }}>未绑定</Tag>}
               </div>
             </List.Item>
@@ -540,18 +538,22 @@ export default function TrackerPage() {
             <List
               size="small"
               dataSource={upcoming}
+              rowKey={item => item.url}
               renderItem={item => {
-                let platformName = 'Unknown';
-                if (item.contestsName.includes('Codeforces')) platformName = 'CodeForces';
-                else if (item.contestsName.includes('AtCoder')) platformName = 'AtCoder';
-                else if (item.contestsName.includes('牛客') || item.url.includes('nowcoder')) platformName = 'NowCoder';
+                const association = isSchoolOjContest(item.url);
+                let platformName = association ? 'CWNU' : platformNameMap[item.sourceId ?? 0];
+                if (!platformName) {
+                  if (item.contestsName.includes('Codeforces')) platformName = 'CodeForces';
+                  else if (item.contestsName.includes('AtCoder')) platformName = 'AtCoder';
+                  else if (item.contestsName.includes('牛客') || item.url?.includes('nowcoder')) platformName = 'NowCoder';
+                }
                 const barColor = getPlatformColor(platformName);
 
                 return (
                   <button className="tracker-contest-item" type="button" onClick={() => window.open(item.url, '_blank')}>
                     <span style={{ width: 4, backgroundColor: barColor, flexShrink: 0 }} />
                     <span style={{ padding: 10, flex: 1 }}>
-                      <strong>{item.contestsName}</strong>
+                      <strong>{association ? `学校 OJ · ${item.contestsName}` : item.contestsName}</strong>
                       <span>
                         <Text type="secondary" style={{ fontSize: 11, display: 'flex', alignItems: 'center' }}>
                           <CalendarOutlined style={{ marginRight: 4, fontSize: 10 }} />
@@ -570,16 +572,6 @@ export default function TrackerPage() {
     </Card>
   );
 
-  if (loading && !dashboard) {
-    return (
-      <>
-        <PageLoader loading={loading} />
-        <SiteHeader />
-        <div className="tracker-page-shell" style={{ textAlign: 'center', padding: 50 }} />
-      </>
-    );
-  }
-
   if (!dashboard) {
     return (
       <>
@@ -590,7 +582,7 @@ export default function TrackerPage() {
   }
 
   const columns: ColumnsType<SubmissionRecord> = [
-    { title: '平台', dataIndex: 'sourceId', width: 100, render: value => { const name = platformNameMap[value] || 'Unknown'; return <Tag color={getPlatformColor(name)}>{name}</Tag>; } },
+    { title: '平台', dataIndex: 'sourceId', width: 100, render: value => { const name = platformNameMap[value] || 'Unknown'; return <Tag color={getPlatformColor(name)}>{platformLabel(name)}</Tag>; } },
     { title: '题目ID', dataIndex: 'problemId', width: 120, render: (text, record) => <Button type="link" size="small" icon={<ExportOutlined />} onClick={() => jumpToProblem(record.sourceId, text)} style={{ padding: 0, fontFamily: 'monospace' }}>{text}</Button> },
     { title: '题目名称', dataIndex: 'problemName', ellipsis: true },
     { title: '难度', dataIndex: 'problemDifficulty', width: 100, render: text => text && text !== 'N/A' ? <Tag color={getDifficultyColor(text)}>{text}</Tag> : <Text type="secondary">-</Text> },
@@ -601,25 +593,28 @@ export default function TrackerPage() {
     <>
       <SiteHeader />
       <Layout className="tracker-page-shell">
+        <nav className="public-tracker-jump" aria-label="刷题统计栏目">
+          <a href="#tracker-overview">数据概览</a><a href="#tracker-records">做题记录</a><a href="#tracker-accounts">账号同步</a>
+        </nav>
         <Layout className="tracker-old-layout">
-          <Content style={{ padding: 24, flex: 1, overflow: 'hidden', minWidth: 0 }}>
+          <Content id="tracker-overview" style={{ padding: 24, flex: 1, overflow: 'hidden', minWidth: 0 }}>
             <div style={{ marginBottom: 16 }}>
               <Title level={3} style={{ margin: 0 }}>CP Tracker 统计中心</Title>
               <Text type="secondary">全网算法竞赛做题数据聚合与分析平台</Text>
             </div>
 
             <Row gutter={16} style={{ marginBottom: 16 }}>
-              <Col span={6}><Card variant="borderless" style={{ borderRadius: 8 }}><Statistic title="总解决题目" value={dashboard.totalSolved || 0} prefix={<TrophyOutlined />} valueStyle={{ color: '#1890ff' }} /></Card></Col>
-              <Col span={6}><Card variant="borderless" style={{ borderRadius: 8 }}><Statistic title="近7天解决" value={dashboard.last7DaysSolved || 0} prefix={<FireOutlined />} valueStyle={{ color: '#52c41a' }} /></Card></Col>
-              <Col span={6}><Card variant="borderless" style={{ borderRadius: 8 }}><Statistic title="近30天解决" value={dashboard.last30DaysSolved || 0} prefix={<BarChartOutlined />} valueStyle={{ color: '#fa8c16' }} /></Card></Col>
-              <Col span={6}><Card variant="borderless" style={{ borderRadius: 8 }}><Statistic title="近1年解决" value={dashboard.lastYearSolved || 0} valueStyle={{ color: '#eb2f96' }} /></Card></Col>
+              <Col xs={12} md={6}><Card variant="borderless" style={{ borderRadius: 8 }}><Statistic title="总解决题目" value={dashboard.totalSolved || 0} prefix={<TrophyOutlined />} valueStyle={{ color: '#1890ff' }} /></Card></Col>
+              <Col xs={12} md={6}><Card variant="borderless" style={{ borderRadius: 8 }}><Statistic title="近7天解决" value={dashboard.last7DaysSolved || 0} prefix={<FireOutlined />} valueStyle={{ color: '#52c41a' }} /></Card></Col>
+              <Col xs={12} md={6}><Card variant="borderless" style={{ borderRadius: 8 }}><Statistic title="近30天解决" value={dashboard.last30DaysSolved || 0} prefix={<BarChartOutlined />} valueStyle={{ color: '#fa8c16' }} /></Card></Col>
+              <Col xs={12} md={6}><Card variant="borderless" style={{ borderRadius: 8 }}><Statistic title="近1年解决" value={dashboard.lastYearSolved || 0} valueStyle={{ color: '#eb2f96' }} /></Card></Col>
             </Row>
 
             <Card title="平台分布" size="small" style={{ marginBottom: 16, borderRadius: 8 }}>
               <Row gutter={16} justify="start">
                 {dashboard.platformStats?.map(stat => (
                   <Col key={stat.name} xs={12} sm={8} md={4} style={{ textAlign: 'center', marginBottom: 8 }}>
-                    <div style={{ fontSize: 12, color: '#888' }}>{stat.name === 'CWNU' ? '学校 OJ' : stat.name}</div>
+                    <div style={{ fontSize: 12, color: '#888' }}>{platformLabel(stat.name)}</div>
                     <div style={{ fontSize: 20, fontWeight: 'bold', color: stat.color }}>{stat.count}</div>
                   </Col>
                 ))}
@@ -633,9 +628,9 @@ export default function TrackerPage() {
                 items={[{ key: '7d', label: '近7天' }, { key: '30d', label: '近30天' }, { key: '1y', label: '近1年' }]}
               />
               <Row gutter={24}>
-                <Col span={8}><div style={{ height: 280 }}><ReactECharts option={getBarOption()} style={{ height: '100%' }} /></div></Col>
-                <Col span={8}><div style={{ height: 280 }}><ReactECharts option={getPieOption()} style={{ height: '100%' }} /></div></Col>
-                <Col span={8}><div style={{ height: 280 }}><ReactECharts option={getLineOption()} style={{ height: '100%' }} /></div></Col>
+                <Col xs={24} md={8}><div style={{ height: 280 }}><ReactECharts option={getBarOption()} style={{ height: '100%' }} /></div></Col>
+                <Col xs={24} md={8}><div style={{ height: 280 }}><ReactECharts option={getPieOption()} style={{ height: '100%' }} /></div></Col>
+                <Col xs={24} md={8}><div style={{ height: 280 }}><ReactECharts option={getLineOption()} style={{ height: '100%' }} /></div></Col>
               </Row>
             </Card>
 
@@ -644,40 +639,49 @@ export default function TrackerPage() {
               size="small"
               style={{ marginBottom: 16, borderRadius: 8 }}
               extra={
-                <Select value={selectedYear} onChange={setSelectedYear} style={{ width: 100 }} size="small">
+                <Select aria-label="热力图年份" value={selectedYear} onChange={setSelectedYear} style={{ width: 100 }} size="small">
                   {yearOptions.map(year => <Option key={year} value={year}>{year}年</Option>)}
                 </Select>
               }
             >
-              <Row gutter={24}>
-                <Col span={24}>
-                  <div style={{ marginBottom: 4, textAlign: 'center', fontWeight: 'bold', fontSize: 12 }}>每日解题数</div>
-                  <ReactECharts option={getHeatmapOption(false)} style={{ height: 160 }} />
-                </Col>
-                <Col span={24} style={{ marginTop: 16 }}>
-                  <div style={{ marginBottom: 4, textAlign: 'center', fontWeight: 'bold', fontSize: 12 }}>每日最大难度</div>
-                  <ReactECharts option={getHeatmapOption(true)} style={{ height: 160 }} />
-                </Col>
-              </Row>
+              <PracticeHeatmap year={selectedYear} solved={dashboard.dailyHeatmap} difficulty={dashboard.maxDifficultyHeatmap}
+                difficultyLevels={heatmapDifficultyLevels} desktop={(
+                  <Row gutter={24}>
+                    <Col span={24}>
+                      <div style={{ marginBottom: 4, textAlign: 'center', fontWeight: 'bold', fontSize: 12 }}>每日解题数</div>
+                      <ReactECharts option={getHeatmapOption(false)} style={{ height: 160 }} />
+                    </Col>
+                    <Col span={24} style={{ marginTop: 16 }}>
+                      <div style={{ marginBottom: 4, textAlign: 'center', fontWeight: 'bold', fontSize: 12 }}>每日最大难度</div>
+                      <ReactECharts option={getHeatmapOption(true)} style={{ height: 160 }} />
+                    </Col>
+                  </Row>
+                )} />
             </Card>
 
-            <Card title="做题记录明细" size="small" style={{ borderRadius: 8 }}>
+            <Card id="tracker-records" title="做题记录明细" size="small" style={{ borderRadius: 8 }}>
               <Form form={queryForm} layout="inline" onFinish={() => setQuery({ ...query, page: 1 })} style={{ marginBottom: 16, rowGap: 8 }}>
-                <Form.Item name="sourceId"><Select placeholder="平台" style={{ width: 110 }} allowClear>{dashboard.platformStats?.map(platform => <Option key={platform.name} value={platformIdMap[platform.name]}>{platform.name === 'CWNU' ? '学校 OJ' : platform.name}</Option>)}</Select></Form.Item>
+                <Form.Item name="sourceId"><Select placeholder="平台" style={{ width: 110 }} allowClear>{dashboard.platformStats?.map(platform => <Option key={platform.name} value={platformIdMap[platform.name]}>{platformLabel(platform.name)}</Option>)}</Select></Form.Item>
                 <Form.Item name="difficultyRange"><Select placeholder="难度" style={{ width: 110 }} allowClear>{DIFF_RANGES.map((range, index) => <Option key={range} value={index.toString()}>{range}</Option>)}</Select></Form.Item>
                 <Form.Item name="problemId"><Input placeholder="题目ID" style={{ width: 120 }} /></Form.Item>
                 <Form.Item name="keyword"><Input placeholder="题目名称" style={{ width: 140 }} /></Form.Item>
                 <Form.Item name="timeRange"><RangePicker style={{ width: 240 }} /></Form.Item>
                 <Form.Item><Button type="primary" htmlType="submit" icon={<SearchOutlined />}>搜索</Button></Form.Item>
               </Form>
-              <Table
+              {compact ? <List className="public-submission-list" loading={tableLoading} dataSource={tableData}
+                pagination={{ current: query.page, pageSize: query.size, total: tableTotal, simple: true, showSizeChanger: false, onChange: page => setQuery({ ...query, page }) }}
+                locale={{ emptyText: '暂无做题记录' }} renderItem={record => <List.Item>
+                  <button type="button" onClick={() => jumpToProblem(record.sourceId, record.problemId)}><strong>{record.problemName || record.problemId}</strong> <ExportOutlined /></button>
+                  <p>{platformLabel(platformNameMap[record.sourceId] || '其他平台')} · {record.problemId} {record.problemDifficulty && record.problemDifficulty !== 'N/A' && ' · ' + record.problemDifficulty}</p>
+                  <time dateTime={record.acTime}>{dayjs(record.acTime).format('YYYY-MM-DD HH:mm:ss')}</time>
+                </List.Item>} /> : <Table
                 dataSource={tableData}
                 rowKey="practiceProblemId"
                 loading={tableLoading}
                 size="small"
                 pagination={{ current: query.page, pageSize: query.size, total: tableTotal, showSizeChanger: true, onChange: (page, size) => setQuery({ page, size }) }}
                 columns={columns}
-              />
+              />}
             </Card>
           </Content>
 
@@ -686,7 +690,7 @@ export default function TrackerPage() {
           </Sider>
         </Layout>
       </Layout>
-      <Modal
+      <FormScreen
         open={syncPlatforms.length > 0}
         title={`同步 ${syncPlatforms.length} 个平台的刷题数据`}
         okText="开始同步"
@@ -696,7 +700,7 @@ export default function TrackerPage() {
         destroyOnHidden
       >
         <p>数据同步将在后台进行，您可继续浏览其他页面。</p>
-        <p>选中的平台：<b>{syncPlatforms.join(', ')}</b></p>
+        <p>选中的平台：<b>{syncPlatforms.map(platformLabel).join('、')}</b></p>
         <Form form={syncForm} layout="vertical" preserve={false} onFinish={submitSync}>
           {syncPlatforms.includes('Luogu') && (
             <>
@@ -731,7 +735,7 @@ export default function TrackerPage() {
             </>
           )}
         </Form>
-      </Modal>
+      </FormScreen>
     </>
   );
 }

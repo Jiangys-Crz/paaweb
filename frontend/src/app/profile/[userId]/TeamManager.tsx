@@ -2,6 +2,7 @@
 
 /* eslint-disable react-hooks/set-state-in-effect */
 
+import RatedName from '@/app/components/RatedName';
 import {
   Avatar,
   Button,
@@ -10,11 +11,8 @@ import {
   Form,
   Input,
   List,
-  Modal,
   Popconfirm,
-  Select,
   Space,
-  Spin,
   Tag,
   Tooltip,
   Upload,
@@ -28,14 +26,16 @@ import {
   InfoCircleOutlined,
   LogoutOutlined,
   PlusOutlined,
-  SearchOutlined,
   TeamOutlined,
   UsergroupAddOutlined
 } from '@ant-design/icons';
+import { UserLookup } from '@/app/components/UserLookup';
 import axios from 'axios';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { readStoredUser } from '@/utils/auth';
-import { userDisplayName, userSearchLabel, type UserSearchResult } from '@/types/user';
+import { describeRequestError } from '@/utils/errorMessage';
+import { userDisplayName, type UserSearchResult } from '@/types/user';
+import FormScreen from '@/app/components/FormScreen';
 
 type TeamMember = UserSearchResult;
 
@@ -51,7 +51,6 @@ interface Team {
   members?: TeamMember[];
 }
 
-type UserProfile = UserSearchResult;
 
 interface TeamManagerProps {
   userId: number;
@@ -66,8 +65,7 @@ const TeamManager = ({ userId }: TeamManagerProps) => {
   const [currentTeamId, setCurrentTeamId] = useState<number | null>(null);
   const [teamAvatarUrl, setTeamAvatarUrl] = useState('');
   const [teamAvatarFileId, setTeamAvatarFileId] = useState<number | null>(null);
-  const [fetchingUser, setFetchingUser] = useState(false);
-  const [userOptions, setUserOptions] = useState<UserProfile[]>([]);
+  const [avatarUploading, setAvatarUploading] = useState(false);
   const [selectedInviteUser, setSelectedInviteUser] = useState<number | null>(null);
   const [createForm] = Form.useForm();
   const [editForm] = Form.useForm();
@@ -112,32 +110,39 @@ const TeamManager = ({ userId }: TeamManagerProps) => {
     }
   };
 
-  const openEditModal = (team: Team) => {
+  const openEditScreen = (team: Team) => {
     setEditingTeam(team);
-    editForm.setFieldsValue(team);
+    editForm.setFieldsValue({ teamName: team.teamName, introduce: team.introduce || '' });
     setTeamAvatarUrl(team.teamAvatarUrl || '');
     setTeamAvatarFileId(team.teamImageId || null);
     setEditOpen(true);
   };
 
   const handleAvatarUpload = async (file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('uploaderId', String(userId));
-    const res = await axios.post<{ code: number; data?: number; msg?: string }>('/api/file/upload', formData);
-    if (res.data.code === 200 && res.data.data) {
-      setTeamAvatarFileId(res.data.data);
-      const reader = new FileReader();
-      reader.onload = event => setTeamAvatarUrl(String(event.target?.result || ''));
-      reader.readAsDataURL(file);
-      message.success('头像上传成功');
-    } else {
-      message.error(res.data.msg || '上传失败');
+    setAvatarUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('uploaderId', String(userId));
+      const res = await axios.post<{ code: number; data?: number; msg?: string }>('/api/file/upload', formData);
+      if (res.data.code === 200 && res.data.data) {
+        setTeamAvatarFileId(res.data.data);
+        const reader = new FileReader();
+        reader.onload = event => setTeamAvatarUrl(String(event.target?.result || ''));
+        reader.readAsDataURL(file);
+        message.success('头像上传成功，请保存队伍资料');
+      } else {
+        message.error(res.data.msg || '上传失败');
+      }
+    } catch (error: unknown) {
+      message.error(describeRequestError(error, '上传失败，请稍后重试'));
+    } finally {
+      setAvatarUploading(false);
     }
   };
 
   const handleUpdateTeam = async (values: { teamName: string; introduce?: string }) => {
-    if (!editingTeam) return;
+    if (!editingTeam || avatarUploading) return;
     const res = await axios.post<{ code: number; msg?: string }>('/api/team/update', {
       teamId: editingTeam.teamId,
       leaderId: userId,
@@ -154,21 +159,9 @@ const TeamManager = ({ userId }: TeamManagerProps) => {
     }
   };
 
-  const handleUserSearch = async (keyword: string) => {
-    if (!keyword) return;
-    setFetchingUser(true);
-    try {
-      const res = await axios.get<{ code: number; data?: UserProfile[] }>('/api/user/search', { params: { keyword } });
-      if (res.data.code === 200) setUserOptions(res.data.data || []);
-    } finally {
-      setFetchingUser(false);
-    }
-  };
-
-  const openInviteModal = (teamId: number) => {
+  const openInviteScreen = (teamId: number) => {
     setCurrentTeamId(teamId);
     setSelectedInviteUser(null);
-    setUserOptions([]);
     setInviteOpen(true);
   };
 
@@ -234,10 +227,10 @@ const TeamManager = ({ userId }: TeamManagerProps) => {
             {pendingTeams.map(team => (
               <Card className="soft-panel team-card" variant="borderless" key={team.teamId}>
                 <strong>{team.teamName}</strong>
-                <p>队长：{team.leaderName || '未知'}</p>
+                <p>队长：{team.leaderName ? <RatedName name={team.leaderName} userId={team.leaderId} /> : '未知'}</p>
                 <Space>
                   <Popconfirm title="确定加入？" onConfirm={() => handleInviteResponse(team.teamId, true)}>
-                    <Button className="bits-primary-button" size="small" icon={<CheckCircleOutlined />}>同意</Button>
+                    <Button type="primary" className="bits-primary-button" size="small" icon={<CheckCircleOutlined />}>同意</Button>
                   </Popconfirm>
                   <Popconfirm title="确定拒绝？" onConfirm={() => handleInviteResponse(team.teamId, false)}>
                     <Button danger size="small" icon={<CloseCircleOutlined />}>拒绝</Button>
@@ -252,7 +245,7 @@ const TeamManager = ({ userId }: TeamManagerProps) => {
       <div className="panel-title-row">
         <strong>队伍列表</strong>
         {isOwnProfile && (
-          <Button className="bits-primary-button" icon={<PlusOutlined />} onClick={() => ensureNormalAccount() && setCreateOpen(true)}>
+          <Button type="primary" className="bits-primary-button" icon={<PlusOutlined />} onClick={() => ensureNormalAccount() && setCreateOpen(true)}>
             创建新队伍
           </Button>
         )}
@@ -275,11 +268,11 @@ const TeamManager = ({ userId }: TeamManagerProps) => {
                   <p>{team.introduce || '暂无介绍'}</p>
                   <div className="team-members">
                     {(team.members || []).map(member => (
-                      <Tooltip title={userSearchLabel(member)} key={member.userId}>
+                      <Tooltip title={<><RatedName userId={member.userId} name={member.realName || userDisplayName(member)} /> · #{member.userId}</>} key={member.userId}>
                         <span className="team-member-avatar">
                           <Avatar src={member.avatarUrl}>{userDisplayName(member)[0]}</Avatar>
                           {isLeader && isOwnProfile && member.userId !== userId && (
-                            <Popconfirm title={`踢出 ${userDisplayName(member)}？`} onConfirm={() => handleRemoveMember(team.teamId, member.userId)}>
+                            <Popconfirm title={<>踢出 <RatedName userId={member.userId} name={userDisplayName(member)} />？</>} onConfirm={() => handleRemoveMember(team.teamId, member.userId)}>
                               <CloseCircleOutlined />
                             </Popconfirm>
                           )}
@@ -291,8 +284,8 @@ const TeamManager = ({ userId }: TeamManagerProps) => {
                     <Space className="team-actions" wrap>
                       {isLeader ? (
                         <>
-                          <Button onClick={() => openEditModal(team)}>设置</Button>
-                          <Button onClick={() => openInviteModal(team.teamId)}>邀请</Button>
+                          <Button onClick={() => openEditScreen(team)}>设置</Button>
+                          <Button onClick={() => openInviteScreen(team.teamId)}>邀请</Button>
                           <Popconfirm title="确定解散队伍？" onConfirm={() => handleDisbandTeam(team.teamId)}>
                             <Button danger>解散</Button>
                           </Popconfirm>
@@ -311,19 +304,22 @@ const TeamManager = ({ userId }: TeamManagerProps) => {
         />
       ) : <Empty description="暂无队伍" />}
 
-      <Modal title="创建新队伍" open={createOpen} onCancel={() => setCreateOpen(false)} onOk={() => createForm.submit()} destroyOnHidden>
+      <FormScreen title="创建新队伍" open={createOpen} onCancel={() => setCreateOpen(false)} onOk={() => createForm.submit()} destroyOnHidden>
         <Form form={createForm} onFinish={handleCreateTeam} layout="vertical">
           <Form.Item name="teamName" label="队伍名称" rules={[{ required: true, message: '请输入队伍名称' }]}><Input className="bits-input" /></Form.Item>
           <Form.Item name="introduce" label="队伍宣言"><Input.TextArea className="bits-input" rows={3} /></Form.Item>
         </Form>
-      </Modal>
+      </FormScreen>
 
-      <Modal title="编辑队伍信息" open={editOpen} onCancel={() => setEditOpen(false)} onOk={() => editForm.submit()} destroyOnHidden>
+      <FormScreen title="编辑队伍信息" open={editOpen} onCancel={() => setEditOpen(false)} onOk={() => editForm.submit()}
+        okButtonProps={{ disabled: avatarUploading }} cancelButtonProps={{ disabled: avatarUploading }} destroyOnHidden>
         <Form form={editForm} onFinish={handleUpdateTeam} layout="vertical">
           <div className="avatar-edit-zone">
-            <ImgCrop rotationSlider aspect={1} quality={0.8} modalTitle="裁剪队伍头像">
-              <Upload showUploadList={false} beforeUpload={file => { handleAvatarUpload(file); return false; }}>
-                <button className="avatar-edit-button" type="button">
+            <ImgCrop rotationSlider aspect={1} quality={0.8} modalTitle="裁剪队伍头像" modalOk="确定" modalCancel="取消"
+              modalClassName="form-screen-photo-crop" modalWidth="100%" modalProps={{ getContainer: false }}>
+              <Upload showUploadList={false} accept="image/png,image/jpeg" disabled={avatarUploading}
+                beforeUpload={file => { void handleAvatarUpload(file); return false; }}>
+                <button className="avatar-edit-button" type="button" aria-label="更换队伍头像" disabled={avatarUploading}>
                   <Avatar size={96} src={teamAvatarUrl} icon={<TeamOutlined />} />
                   <span><CameraOutlined /></span>
                 </button>
@@ -333,31 +329,13 @@ const TeamManager = ({ userId }: TeamManagerProps) => {
           <Form.Item name="teamName" label="队伍名称" rules={[{ required: true }]}><Input className="bits-input" /></Form.Item>
           <Form.Item name="introduce" label="队伍宣言"><Input.TextArea className="bits-input" rows={3} /></Form.Item>
         </Form>
-      </Modal>
+      </FormScreen>
 
-      <Modal title="邀请新成员" open={inviteOpen} onCancel={() => setInviteOpen(false)} onOk={handleSendInvite} okText="发送邀请" destroyOnHidden>
-        <Select
-          showSearch
-          placeholder="输入昵称搜索"
-          filterOption={false}
-          onSearch={handleUserSearch}
-          onChange={value => setSelectedInviteUser(Number(value))}
-          notFoundContent={fetchingUser ? <Spin size="small" /> : <Empty description="暂无用户" />}
-          style={{ width: '100%' }}
-          suffixIcon={<SearchOutlined />}
-          value={selectedInviteUser || undefined}
-          options={userOptions.map(user => ({
-            value: user.userId,
-            label: (
-              <Space>
-                <Avatar size="small" src={user.avatarUrl} icon={<UsergroupAddOutlined />} />
-                <span>{userSearchLabel(user)}</span>
-              </Space>
-            )
-          }))}
-        />
+      <FormScreen title="邀请新成员" open={inviteOpen} onCancel={() => setInviteOpen(false)} onOk={handleSendInvite} okText="发送邀请" destroyOnHidden>
+        <UserLookup value={selectedInviteUser ?? undefined} onChange={id => setSelectedInviteUser(id ?? null)}
+          excludeIds={teams.find(team => team.teamId === currentTeamId)?.members?.map(member => member.userId)} />
         <p className="team-modal-tip"><InfoCircleOutlined /> 仅能搜索到已注册且未加入该队伍的用户。</p>
-      </Modal>
+      </FormScreen>
     </div>
   );
 };

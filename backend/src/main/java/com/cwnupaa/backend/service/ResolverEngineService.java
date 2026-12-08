@@ -22,9 +22,7 @@ import io.sentry.Sentry;
 @Service
 public class ResolverEngineService {
     private static final String AC = "AC", WRONG = "WA", COMPILE = "CE";
-    // ICPC Tools uses integer minutes. Scaling one real millisecond to one engine minute
-    // preserves this application's existing millisecond penalty ordering exactly.
-    private static final long TIME_SCALE = 60_000L;
+    private static final String AWARD_CARD_ID = "award-card-recipients";
     static {
         Sentry.init(options -> { options.setEnabled(false); options.setDsn(""); options.setEnableExternalConfiguration(false); });
     }
@@ -43,6 +41,8 @@ public class ResolverEngineService {
         settings.validate();
         if (finalBoard.getRows().isEmpty()) return List.of(Map.of("type", "complete"));
         Contest contest = createContest(finalBoard, submissions, frozen.getRows(), settings);
+        addCardsForListRecipients(contest);
+        Map<String, ScopedPrize> scopedPrizes = addGroupAwards(contest, finalBoard, submissions, settings);
         if (singleStep) {
             ResolveInfo resolveInfo = new ResolveInfo();
             resolveInfo.setSingleStepRow(Integer.MAX_VALUE);
@@ -101,78 +101,87 @@ public class ResolverEngineService {
             } else if (step instanceof AwardStep award) {
                 Map<String,Object> item = event("award"); item.put("participantId", Long.valueOf(award.teamId));
                 List<String> medals = award.awards.stream().map(ResolverEngineService::medalName).filter(Objects::nonNull).toList();
-                List<Map<String, String>> typedAwards = combineFirstSolves(award.awards, contest);
-                List<String> citations = typedAwards.stream().map(a -> a.get("citation")).toList();
+                List<Map<String, Object>> typedAwards = combineFirstSolves(award.awards.stream()
+                        .filter(prize -> !AWARD_CARD_ID.equals(prize.getId()) && !scopedPrizes.containsKey(prize.getId()))
+                        .toList(), contest);
+                for (IAward prize : award.awards) {
+                    ScopedPrize scoped = scopedPrizes.get(prize.getId());
+                    if (scoped != null) typedAwards.add(scoped.cardAward());
+                }
+                List<String> citations = typedAwards.stream().map(a -> (String) a.get("citation")).toList();
                 item.put("awards", typedAwards); item.put("citations", citations); item.put("citation", citations.isEmpty() ? null : citations.get(0));
                 item.put("medals", medals); item.put("medal", medals.isEmpty() ? null : medals.get(0)); result.add(item);
             } else if (step instanceof ListAwardStep award) {
                 Map<String,Object> item = event("listAward"); item.put("participantIds", Arrays.stream(award.teams).map(ITeam::getId).map(Long::valueOf).toList());
-                String listMedal = summaryMedalName(award.award);
+                ScopedPrize scoped = scopedPrizes.get(award.award.getId());
+                String listMedal = scoped == null ? summaryMedalName(award.award) : scoped.prize().medal();
                 item.put("citation", award.award.getCitation()); item.put("awardType", listMedal != null ? "Medal" : award.award.getAwardType() == null ? "Other" : award.award.getAwardType().getName());
                 item.put("medal", listMedal);
+                if (scoped != null) item.put("awardGroupId", scoped.groupId());
                 Map<String, String> selections = new HashMap<>();
                 if (award.selections != null) award.selections.forEach((id, selection) -> { if (selection != null) selections.put(id, selection.name()); });
                 item.put("selections", selections); item.put("photos", award.photos); item.put("after", award.after); result.add(item);
             }
             // Display-only messages and engine snapshots never leave the server.
         }
-        appendGroupAwards(result, finalBoard, submissions, settings.getAwards());
         result.add(event("complete"));
         return result;
     }
 
     private record GroupPrize(String citation, String type, List<Long> winners, String medal, String mode) {}
+    private record ScopedPrize(long groupId, GroupPrize prize) {
+        Map<String, Object> cardAward() {
+            Map<String, Object> card = new LinkedHashMap<>();
+            card.put("citation", prize.citation());
+            card.put("type", prize.type());
+            card.put("awardGroupId", groupId);
+            if (prize.medal() != null) card.put("medal", prize.medal());
+            return card;
+        }
+    }
 
-    /** Present group winners after the overall board has finished resolving. */
-    private static void appendGroupAwards(List<Map<String, Object>> steps, BoardVO finalBoard,
-                                          List<Map<String, Object>> submissions, ResolverSettingsDTO.Awards awards) {
-        if (finalBoard.getAwardGroups().isEmpty()) return;
+    private static void addCardsForListRecipients(Contest contest) {
+        String[] winners = Arrays.stream(contest.getAwards())
+                .filter(award -> award.getDisplayMode() == IAward.DisplayMode.LIST || award.getDisplayMode() == IAward.DisplayMode.PHOTOS)
+                .filter(award -> summaryMedalName(award) == null)
+                .flatMap(award -> Arrays.stream(award.getTeamIds())).distinct().toArray(String[]::new);
+        if (winners.length > 0) contest.add(new Award(IAward.OTHER, AWARD_CARD_ID, winners, "Award", IAward.DisplayMode.DETAIL));
+    }
+
+    /** Register group awards as detail awards so ResolverLogic presents them at the team's overall position. */
+    private static Map<String, ScopedPrize> addGroupAwards(Contest contest, BoardVO finalBoard,
+            List<Map<String, Object>> submissions, ResolverSettingsDTO settings) {
+        if (finalBoard.getAwardGroups().isEmpty()) return Map.of();
         Map<Long, RankItemVO> rows = new HashMap<>();
         finalBoard.getRows().forEach(row -> rows.put(row.getItemId(), row));
         Map<String, Set<Long>> solveOrder = finalBoard.getAwardGroups().stream().anyMatch(group -> group.options().firstToSolve())
                 ? acceptedTeamsByProblem(submissions) : Map.of();
-        boolean started = false;
+        Map<String, ScopedPrize> scopedPrizes = new HashMap<>();
         for (var group : finalBoard.getAwardGroups()) {
-            for (GroupPrize prize : groupPrizes(group, finalBoard, rows, solveOrder, awards)) {
+            for (GroupPrize prize : groupPrizes(group, finalBoard, rows, solveOrder, settings.getAwards())) {
                 if (prize.winners().isEmpty()) continue;
-                if (!started) {
-                    steps.add(Map.of("type", "screen", "screen", "SCOREBOARD"));
-                    steps.add(event("pause"));
-                    started = true;
-                }
-                if ("detail".equals(prize.mode())) {
-                    for (Long id : prize.winners()) {
-                        steps.add(Map.of("type", "award", "participantId", id, "awardGroupId", group.id(),
-                                "awards", List.of(Map.of("type", prize.type(), "citation", prize.citation()))));
-                        steps.add(Map.of("type", "screen", "screen", "TEAM_AWARD"));
-                        steps.add(event("pause"));
-                    }
-                    continue;
-                }
-                var listStep = event("listAward");
-                listStep.put("participantIds", prize.winners());
-                listStep.put("awardGroupId", group.id());
-                listStep.put("awardType", prize.type());
-                listStep.put("citation", prize.citation());
-                listStep.put("medal", prize.medal());
-                listStep.put("photos", "photos".equals(prize.mode()));
-                steps.add(listStep);
-                steps.add(Map.of("type", "scrollTeamList", "top", true));
-                steps.add(Map.of("type", "screen", "screen", "photos".equals(prize.mode()) ? "TEAM_LIST_PHOTO" : "TEAM_LIST"));
-                steps.add(event("pause"));
-                if (!"photos".equals(prize.mode()) && prize.winners().size() > 10) {
-                    steps.add(Map.of("type", "scrollTeamList", "top", false));
-                    steps.add(event("pause"));
+                String id = "board-group-award-" + scopedPrizes.size();
+                String[] winners = prize.winners().stream().map(String::valueOf).toArray(String[]::new);
+                ScopedPrize scoped = new ScopedPrize(group.id(), prize);
+                scopedPrizes.put(id, scoped);
+                contest.add(new Award(IAward.OTHER, id, winners, prize.citation(), IAward.DisplayMode.DETAIL));
+                boolean showMedalList = prize.medal() != null && Boolean.TRUE.equals(settings.getDisplay().getShowMedalLists());
+                if (showMedalList || "list".equals(prize.mode()) || "photos".equals(prize.mode())) {
+                    var mode = "photos".equals(prize.mode()) ? IAward.DisplayMode.PHOTOS : IAward.DisplayMode.LIST;
+                    Award presentation = new Award(IAward.OTHER, id + "-presentation", winners, prize.citation(), mode);
+                    presentation.getParameters().put("after", "true");
+                    scopedPrizes.put(presentation.getId(), scoped);
+                    contest.add(presentation);
                 }
             }
         }
-        if (started) steps.add(Map.of("type", "screen", "screen", "SCOREBOARD"));
+        return scopedPrizes;
     }
 
     private static List<GroupPrize> groupPrizes(BoardVO.AwardGroup group, BoardVO finalBoard, Map<Long, RankItemVO> rows,
                                                 Map<String, Set<Long>> solveOrder, ResolverSettingsDTO.Awards labels) {
         List<GroupPrize> prizes = new ArrayList<>();
-        var official = group.standings().stream().filter(row -> row.rank() > 0).toList();
+        var official = group.standings().stream().filter(row -> row.rank() > 0 && rows.containsKey(row.itemId())).toList();
         for (String medal : List.of("Bronze", "Silver", "Gold")) {
             String label = switch (medal) {
                 case "Gold" -> labels.getGoldLabel();
@@ -180,7 +189,7 @@ public class ResolverEngineService {
                 default -> labels.getBronzeLabel();
             };
             prizes.add(new GroupPrize(label, "Medal", official.stream().filter(row -> medal.equals(row.medal()))
-                    .map(BoardVO.AwardStanding::itemId).toList(), medal, "list"));
+                    .map(BoardVO.AwardStanding::itemId).toList(), medal, "detail"));
         }
         var options = group.options();
         if (options.podium()) {
@@ -205,7 +214,7 @@ public class ResolverEngineService {
             official.forEach(row -> eligibleIds.add(row.itemId()));
             for (var problem : finalBoard.getProblems()) {
                 solveOrder.getOrDefault(problem.getId(), Set.of()).stream().filter(eligibleIds::contains).findFirst().ifPresent(winner ->
-                        prizes.add(new GroupPrize("First Solve " + problem.getId(), "First to Solve", List.of(winner), null, "list")));
+                        prizes.add(new GroupPrize("First Solve " + problem.getId(), "First to Solve", List.of(winner), null, "detail")));
             }
         }
         if (options.solvedCount()) {
@@ -215,7 +224,7 @@ public class ResolverEngineService {
                 if (count != null && count > 0) solved.computeIfAbsent(count, ignored -> new ArrayList<>()).add(row.itemId());
             }
             solved.forEach((count, ids) -> prizes.add(new GroupPrize("Solved " + count + (count == 1 ? " problem" : " problems"),
-                    "Solved", ids, null, "list")));
+                    "Solved", ids, null, "detail")));
         }
         if (options.customAwards()) {
             for (var custom : labels.getCustomAwards()) {
@@ -225,6 +234,24 @@ public class ResolverEngineService {
             }
         }
         return prizes;
+    }
+
+    static Map<Long, Map<Long, List<String>>> groupAwardsForExport(BoardVO board, List<RankItemVO> overallRows,
+            Map<String, Set<Long>> solveOrder, ResolverSettingsDTO.Awards labels) {
+        Map<Long, RankItemVO> rows = new HashMap<>();
+        overallRows.forEach(row -> rows.put(row.getItemId(), row));
+        Map<Long, Map<Long, List<String>>> awards = new HashMap<>();
+        for (var group : board.getAwardGroups()) {
+            Map<Long, List<String>> groupAwards = new HashMap<>();
+            for (var prize : groupPrizes(group, board, rows, solveOrder, labels)) {
+                String title = prize.medal() == null ? prize.citation() : prize.medal();
+                for (Long winner : prize.winners()) {
+                    groupAwards.computeIfAbsent(winner, id -> new ArrayList<>()).add(title);
+                }
+            }
+            awards.put(group.id(), groupAwards);
+        }
+        return awards;
     }
 
     private static Map<String, Set<Long>> acceptedTeamsByProblem(List<Map<String, Object>> submissions) {
@@ -238,7 +265,7 @@ public class ResolverEngineService {
     }
 
     private static boolean isAccepted(String verdict) {
-        return "Accepted".equalsIgnoreCase(verdict) || "AC".equalsIgnoreCase(verdict) || "Correct".equalsIgnoreCase(verdict);
+        return XcpcScoring.verdict(verdict) == XcpcScoring.Verdict.ACCEPTED;
     }
 
     Contest createContest(BoardVO finalBoard, List<Map<String, Object>> submissions) {
@@ -256,11 +283,13 @@ public class ResolverEngineService {
         Contest contest = new Contest();
         // ICPC Tools freezes at >= boundary; our board freezes strictly after it.
         Info info = new Info(); info.add("name", finalBoard.getTitle());
-        long engineDuration = Math.addExact(Math.multiplyExact(duration, TIME_SCALE), 1);
-        long engineFreeze = freezeAt < 0 ? 0 : Math.addExact(Math.multiplyExact(freezeAt, TIME_SCALE), 1);
+        long engineDuration = duration + 1;
+        long engineFreeze = freezeAt + 1;
+        // Keep submissions on the same scoring minute when the cutoff is at its last millisecond.
+        if (engineFreeze > 0 && engineFreeze % 60_000 == 0) engineFreeze--;
         info.add("duration", RelativeTime.format(engineDuration));
         info.add("scoreboard_freeze_duration", RelativeTime.format(engineDuration - engineFreeze));
-        info.add("penalty_time", String.valueOf(20 * TIME_SCALE)); contest.add(info);
+        info.add("penalty_time", String.valueOf(XcpcScoring.WRONG_ATTEMPT_MINUTES)); contest.add(info);
 
         Map<Long, Integer> stableOrder = new HashMap<>();
         for (int i = 0; i < frozenRows.size(); i++) stableOrder.put(frozenRows.get(i).getItemId(), i);
@@ -287,15 +316,19 @@ public class ResolverEngineService {
             sub.add("id", id); sub.add("team_id", String.valueOf(record.get("participantId")));
             sub.add("problem_id", String.valueOf(record.get("problemId")));
             long time = ((Number) record.get("timeMillis")).longValue();
-            long engineTime = Math.multiplyExact(time, TIME_SCALE);
             // Timestamps can differ from the freeze by microseconds but round to the same
             // scoring millisecond; use the authoritative frozen flag without changing rank.
-            if (Boolean.TRUE.equals(record.get("frozen")) && time == freezeAt) engineTime = Math.addExact(engineTime, 1);
+            long engineTime = time;
+            if (time == freezeAt) {
+                engineTime = Boolean.TRUE.equals(record.get("frozen")) ? engineFreeze : Math.min(time, engineFreeze - 1);
+            }
             sub.add("contest_time", RelativeTime.format(engineTime));
             contest.add(sub);
-            String verdict = (String) record.get("result");
-            String type = isAccepted(verdict) ? AC
-                    : "Compile Error".equals(verdict) || "CE".equals(verdict) ? COMPILE : WRONG;
+            String type = switch (XcpcScoring.verdict((String) record.get("result"))) {
+                case ACCEPTED -> AC;
+                case PENALIZED -> WRONG;
+                case NO_PENALTY -> COMPILE;
+            };
             contest.add(new Judgement(id, sub, type));
         }
         var awards = settings.getAwards();
@@ -306,13 +339,12 @@ public class ResolverEngineService {
                 String label = switch (medal) { case "Gold" -> awards.getGoldLabel(); case "Silver" -> awards.getSilverLabel(); default -> awards.getBronzeLabel(); };
                 if (winners.length > 0) {
                     contest.add(new Award(IAward.MEDAL, medal.toLowerCase(Locale.ROOT), winners, label, IAward.DisplayMode.DETAIL));
-                    // A separate list award retains individual photos and follows Resolver's
-                    // own group-list scheduling and screens for each medal tier.
-                    Award summary = new Award(IAward.OTHER, "medal-summary-" + medal.toLowerCase(Locale.ROOT), winners, label, IAward.DisplayMode.LIST);
-                    // ResolverLogic schedules an "after" list immediately after the
-                    // highest-ranked member of the group has received their award.
-                    summary.getParameters().put("after", "true");
-                    contest.add(summary);
+                    if (Boolean.TRUE.equals(settings.getDisplay().getShowMedalLists())) {
+                        Award summary = new Award(IAward.OTHER, "medal-summary-" + medal.toLowerCase(Locale.ROOT), winners, label, IAward.DisplayMode.LIST);
+                        // The list follows the highest-ranked recipient's individual award.
+                        summary.getParameters().put("after", "true");
+                        contest.add(summary);
+                    }
                 }
             }
         }
@@ -368,7 +400,7 @@ public class ResolverEngineService {
             if (("medal-summary-" + name.toLowerCase(Locale.ROOT)).equals(id)) return name;
         return null;
     }
-    private static List<Map<String, String>> combineFirstSolves(List<IAward> awards, Contest contest) {
+    private static List<Map<String, Object>> combineFirstSolves(List<IAward> awards, Contest contest) {
         Set<String> awardIds = new HashSet<>();
         for (IAward award : awards) if (award.getAwardType() == IAward.FIRST_TO_SOLVE) awardIds.add(award.getId());
         List<String> problems = Arrays.stream(contest.getProblems())
@@ -380,7 +412,7 @@ public class ResolverEngineService {
             else combined = String.join(", ", problems.subList(0, problems.size() - 1)) + " and " + problems.get(problems.size() - 1);
             combined = "First Solve " + combined;
         }
-        List<Map<String, String>> result = new ArrayList<>();
+        List<Map<String, Object>> result = new ArrayList<>();
         boolean addedFirstSolves = false;
         for (IAward award : awards) {
             if (award.getAwardType() == IAward.FIRST_TO_SOLVE && combined != null) {

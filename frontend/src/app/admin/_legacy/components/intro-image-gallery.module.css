@@ -1,0 +1,140 @@
+.gallery {
+    container-type: inline-size;
+    min-width: 0;
+}
+
+.toolbar,
+.filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.toolbar {
+    justify-content: flex-end;
+    margin-block-end: 16px;
+}
+
+.filter {
+    margin-inline-end: auto;
+    max-width: 100%;
+    color: var(--muted, #536375);
+}
+
+.filter select { min-width: 0; }
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 214px), 1fr));
+    gap: 16px;
+}
+
+.card {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--line, #dde3ea);
+    border-radius: 8px;
+    background: var(--paper, white);
+}
+
+.thumbnail,
+.editorPreview {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    color: var(--muted, #69798a);
+    background: #f4f6f8;
+}
+
+.thumbnail {
+    aspect-ratio: 16 / 10;
+    width: 100%;
+    font-size: 24px;
+}
+
+.imageRoot,
+.honorImage,
+.coverImage {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+}
+
+.honorImage { object-fit: contain; }
+.coverImage { object-fit: cover; }
+
+.details { padding: 10px 12px 8px; }
+
+.details h3 {
+    display: -webkit-box;
+    margin: 0;
+    overflow: hidden;
+    color: var(--ink, #24303e);
+    font-size: 15px;
+    line-height: 1.45;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.details p {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    margin: 4px 0 0;
+    color: var(--muted, #536375);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.order { white-space: nowrap; }
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    border-top: 1px solid var(--line, #dde3ea);
+    margin-top: auto;
+    padding: 4px 8px;
+}
+
+.actions button { min-height: 32px; }
+
+.editor {
+    display: grid;
+    gap: 16px;
+}
+
+.editorPreview {
+    height: clamp(140px, 30vh, 260px);
+    border-radius: 8px;
+    font-size: 36px;
+}
+
+.editorPreview img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.editor label {
+    display: grid;
+    gap: 6px;
+    color: var(--ink, #24303e);
+}
+
+.editor label > * { width: 100%; }
+
+@container (max-width: 560px) {
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .details { padding: 8px; }
+    .details h3 { font-size: 14px; }
+    .actions { gap: 0; padding: 2px; }
+    .actions button { flex: 1; min-height: 36px; padding-inline: 2px; gap: 3px; }
+}

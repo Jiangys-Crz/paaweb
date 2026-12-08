@@ -1,12 +1,14 @@
 "use client";
 import { schoolOjProblemUrl } from '@/utils/schoolOj';
 
+import RatedName from '@/app/components/RatedName';
 import React, { useEffect, useState } from 'react';
 import { 
     Layout, Row, Col, Card, Statistic, Button, Tag, 
-    Tabs, Form, Select, DatePicker, Table, Input,
+    Tabs, Form, Select, DatePicker, Input,
     Typography, Spin, Empty, Avatar, Breadcrumb, message
 } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { 
     SearchOutlined, 
     TrophyOutlined, FireOutlined, BarChartOutlined,
@@ -385,7 +387,7 @@ const UserTrackerDetail: React.FC = () => {
                         <Avatar size={64} src={userInfo.avatarUrl} icon={<UserOutlined />} style={{ marginRight: 24 }} />
                         <div style={{ flex: 1 }}>
                             <Title level={4} style={{ margin: 0, marginBottom: 8 }}>
-                                {userInfo.userName || '未命名用户'}
+                                <RatedName userId={userInfo.userId} name={userInfo.userName || '未命名用户'} />
                             </Title>
                             <Text type="secondary">用户编号 #{userInfo.userId}</Text>
                         </div>

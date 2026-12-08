@@ -11,6 +11,7 @@
     "test:qq-bot-security": "node scripts/qq-bot-security-regression.mjs",
     "test:board-progress": "node scripts/board-progress-regression.mjs",
     "test:board-participants": "node scripts/board-participants-regression.mjs",
+    "test:balloons": "node scripts/balloon-task-regression.mjs",
     "test:resolver": "node scripts/resolver-input-regression.mjs && node scripts/resolver-motion-regression.mjs && node scripts/resolver-layout-regression.mjs && node scripts/resolver-display-regression.mjs && node scripts/resolver-awards-regression.mjs && node scripts/resolver-overflow-regression.mjs"
   },
   "dependencies": {
@@ -19,6 +20,7 @@
     "antd": "^6.4.5",
     "antd-img-crop": "^4.30.0",
     "axios": "^1.18.1",
+    "cropperjs": "1.6.2",
     "dayjs": "^1.11.21",
     "echarts": "^6.1.0",
     "echarts-for-react": "^3.0.6",

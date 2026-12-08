@@ -13,6 +13,7 @@ import net.coobird.thumbnailator.Thumbnails;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -204,27 +205,27 @@ public class FileController {
 
         String encodedName = URLEncoder.encode(fs.getName(), StandardCharsets.UTF_8).replace("+", "%20");
         String contentDisposition = "attachment; filename=\"" + encodedName + "\"; filename*=UTF-8''" + encodedName;
-        String internalUri = fileStorageService.internalRedirectUri(fs, true);
-        if ("1".equals(request.getHeader(ACCEL_SUPPORTED_HEADER)) && internalUri != null) {
-            return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition)
-                    .header(ACCEL_REDIRECT_HEADER, internalUri)
-                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                    .build();
+        ResponseEntity.BodyBuilder response=ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,contentDisposition)
+                .contentType(MediaType.APPLICATION_OCTET_STREAM);
+        if ("1".equals(request.getHeader(ACCEL_SUPPORTED_HEADER))) {
+            String internalUri=fileStorageService.internalRedirectUri(fs,true);
+            if (internalUri!=null) return response.header(ACCEL_REDIRECT_HEADER,internalUri).build();
         }
-
-        Resource resource;
-        try { resource = fileStorageService.readResource(fs); }
-        catch (Exception e) { return ResponseEntity.internalServerError().body("文件读取失败"); }
-        if (resource == null) return ResponseEntity.notFound().build();
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition)
-                .contentLength(resource.contentLength())
-                .contentType(MediaType.APPLICATION_OCTET_STREAM)
-                .body(resource);
+        try {
+            if ("HEAD".equalsIgnoreCase(request.getMethod())) {
+                Long size=fileStorageService.sizeIfPresent(fs);
+                return size==null ? ResponseEntity.notFound().build() : response.contentLength(size).build();
+            }
+            Resource resource=fileStorageService.readResource(fs);
+            if (resource==null) return ResponseEntity.notFound().build();
+            return response.contentLength(resource.contentLength()).body(resource);
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body("文件读取失败");
+        }
     }
 
-    @GetMapping("/image/{fileId}")
+    @GetMapping({"/image/{fileId}", "/preview/{fileId}"})
     public ResponseEntity<?> getImage(@PathVariable Long fileId, HttpServletRequest request) throws IOException {
         FileSystem fs = fileSystemMapper.selectById(fileId);
         if (fs == null) return ResponseEntity.notFound().build();
@@ -236,10 +237,11 @@ public class FileController {
         if (fs.getType().equalsIgnoreCase(".png") || fs.getType().equalsIgnoreCase("png")) mimeType = "image/png";
         if (fs.getType().equalsIgnoreCase(".gif") || fs.getType().equalsIgnoreCase("gif")) mimeType = "image/gif";
 
+        String disposition = ContentDisposition.inline().filename(fs.getName(), StandardCharsets.UTF_8).build().toString();
         String internalUri = fileStorageService.internalRedirectUri(fs, false);
         if ("1".equals(request.getHeader(ACCEL_SUPPORTED_HEADER)) && internalUri != null) {
             return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + fs.getName() + "\"")
+                    .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
                     .header(ACCEL_REDIRECT_HEADER, internalUri)
                     .contentType(MediaType.parseMediaType(mimeType))
                     .build();
@@ -251,7 +253,7 @@ public class FileController {
         if (resource == null) return ResponseEntity.notFound().build();
 
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + fs.getName() + "\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
                 .contentLength(resource.contentLength())
                 .contentType(MediaType.parseMediaType(mimeType))
                 .body(resource);

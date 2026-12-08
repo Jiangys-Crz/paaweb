@@ -1,12 +1,15 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars, react-hooks/immutability, react-hooks/exhaustive-deps, react-hooks/set-state-in-effect, react/jsx-key, @next/next/no-img-element */
 
+import RatedName from '@/app/components/RatedName';
+import FormScreen from '@/app/components/FormScreen';
 import React, { useEffect, useState } from 'react';
-import { Table, Button, Modal, Form, Input, DatePicker, Select, Upload, message, Tag, Cascader, Alert, Tabs, Card, Empty, Tooltip, Row, Col, Result, Switch, Radio, List, Avatar, Space, Popconfirm, AutoComplete, Typography } from 'antd';
+import { Grid, Table, Button, Form, Input, DatePicker, Select, Upload, message, Tag, Cascader, Alert, Tabs, Card, Empty, Tooltip, Row, Col, Result, Switch, Radio, List, Avatar, Space, Popconfirm, Typography } from 'antd';
 import { PlusOutlined, SafetyCertificateOutlined, DownloadOutlined, FieldTimeOutlined, TrophyOutlined, CalendarOutlined, LoginOutlined, UserOutlined, DeleteOutlined, TeamOutlined, EyeOutlined, SearchOutlined } from '@ant-design/icons';
 import { useRouter } from 'next/navigation';
 import axios from 'axios';
-import { userDisplayName, userSearchLabel } from '@/types/user';
+import { UserLookup } from '@/app/components/UserLookup';
+import { userDisplayName } from '@/types/user';
 import dayjs from 'dayjs';
 import SiteHeader from '../components/SiteHeader';
 import { CertificateVerifyPanel } from './verify/CertificateVerifyClient';
@@ -19,12 +22,12 @@ interface CertificateLevel {
 }
 
 const SelfApplyList: React.FC = () => {
+  const compact = Grid.useBreakpoint().md === false;
   const [list, setList] = useState([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editRecord, setEditRecord] = useState<any>(null);
-  const [form] = Form.useForm();
   
   const [categories, setCategories] = useState<any[]>([]);
   const [terms, setTerms] = useState<any[]>([]);
@@ -33,7 +36,6 @@ const SelfApplyList: React.FC = () => {
   // Team related state
   const [isTeam, setIsTeam] = useState(false);
   const [members, setMembers] = useState<any[]>([]);
-  const [searchOptions, setSearchOptions] = useState<any[]>([]);
   const [memberType, setMemberType] = useState<'internal' | 'external'>('internal');
   const [tempMember, setTempMember] = useState<any>({});
 
@@ -62,23 +64,9 @@ const SelfApplyList: React.FC = () => {
       }
   }, [isTeam]);
 
-  // 🔴 移除：删除了这里的 useEffect resetFields，改用 Modal 的 destroyOnClose 属性
-  // 这样可以防止表单在不该重置的时候被重置
-
   // 编辑时预填表单数据
   useEffect(() => {
     if (editRecord && modalOpen) {
-      form.setFieldsValue({
-        categoryId: editRecord.categoryId,
-        eventName: editRecord.eventName,
-        subProjectName: editRecord.subProjectName || '',
-        level: [editRecord.levelType, editRecord.levelId],
-        time: dayjs(editRecord.time),
-        termId: editRecord.term,
-        advisor: editRecord.advisor || '',
-        isTeam: editRecord.isTeam === 1,
-        fileId: undefined,
-      });
       if (editRecord.isTeam === 1) {
         setIsTeam(true);
         // 从 members 构建成员列表
@@ -100,30 +88,6 @@ const SelfApplyList: React.FC = () => {
     }
   }, [editRecord, modalOpen]);
 
-  const handleSearchUser = async (value: string) => {
-      if (!value) {
-          setSearchOptions([]);
-          return;
-      }
-      try {
-          const res = await axios.get('/api/user/search', { params: { keyword: value } });
-          if (res.data.code === 200) {
-              const options = res.data.data.map((u: any) => ({
-                  value: String(u.userId),
-                  label: userSearchLabel(u),
-                  user: u
-              }));
-              setSearchOptions(options);
-          }
-      } catch (e) {
-          console.error(e);
-      }
-  };
-
-  const onSelectUser = (value: string, option: any) => {
-      setTempMember(option.user);
-  };
-
   const handleAddMember = () => {
       if (memberType === 'internal') {
           if (!tempMember.userId) {
@@ -138,16 +102,16 @@ const SelfApplyList: React.FC = () => {
           setMembers([...members, { ...tempMember, type: 'internal', sortOrder: members.length }]);
           setTempMember({});
       } else {
-          if (!tempMember.name || !tempMember.studentId) {
+          if (!tempMember.name?.trim() || !tempMember.studentId?.trim()) {
               message.warning('请填写姓名和学号');
               return;
           }
            // Check duplicate
-           if (members.some(m => m.studentId === tempMember.studentId)) {
+           if (members.some(m => (m.studentId || m.numberId) === tempMember.studentId.trim())) {
               message.warning('该成员已在列表中');
               return;
           }
-          setMembers([...members, { ...tempMember, type: 'external', sortOrder: members.length }]);
+          setMembers([...members, { name: tempMember.name.trim(), studentId: tempMember.studentId.trim(), type: 'external', sortOrder: members.length }]);
           setTempMember({});
       }
   };
@@ -269,7 +233,17 @@ const SelfApplyList: React.FC = () => {
 
   const handleEdit = (record: any) => {
     setEditRecord(record);
+    setIsTeam(false);
+    setMembers([]);
+    setMemberType('internal');
+    setTempMember({});
     setModalOpen(true);
+  };
+
+  const statusTag = (status: string) => {
+    if (status === 'approved') return <Tag color="green">已通过</Tag>;
+    if (status === 'rejected') return <Tag color="red">已驳回</Tag>;
+    return <Tag color="blue">待审核</Tag>;
   };
 
   const columns = [
@@ -277,8 +251,8 @@ const SelfApplyList: React.FC = () => {
     { title: '赛事分类', dataIndex: 'categoryName', key: 'categoryName' },
     { title: '奖项等级', key: 'level', render: (_: any, r: any) => <span><Tag color="geekblue">{r.levelType}</Tag>{r.levelName}</span> },
     { title: '获奖时间', dataIndex: 'time', render: (t: string) => dayjs(t).format('YYYY-MM-DD') },
-    { title: '状态', dataIndex: 'status', render: (s: string) => { if(s === 'approved') return <Tag color="green">已通过</Tag>; if(s === 'rejected') return <Tag color="red">已驳回</Tag>; return <Tag color="blue">待审核</Tag>; } },
-    { title: '审核意见', dataIndex: 'comments', ellipsis: true },
+    { title: '状态', dataIndex: 'status', render: statusTag },
+    { title: '审核意见', dataIndex: 'comments', render: (value: string) => <span style={{ overflowWrap: 'anywhere' }}>{value || '—'}</span> },
     { title: '操作', key: 'action', width: 120, render: (_: any, record: any) => {
       if (record.status === 'rejected') {
         return <Button type="link" size="small" onClick={() => handleEdit(record)}>修改信息</Button>;
@@ -287,25 +261,8 @@ const SelfApplyList: React.FC = () => {
     }},
   ];
 
-  const onFinishFailed = (errorInfo: any) => {
-      // 表单校验失败
-      message.error('请完整填写所有必填项');
-  };
-
-  return (
-    <div>
-        <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end' }}>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setModalOpen(true)}>新增自主认证</Button>
-        </div>
-        <Table 
-            dataSource={list} 
-            columns={columns} 
-            rowKey="certificateVerifyId" 
-            loading={loading} 
-            pagination={{ pageSize: 10 }} 
-            expandable={{ 
-                expandedRowRender: (record: any) => (
-                    <div style={{ padding: 16, background: '#f9f9f9', display: 'flex', gap: 24 }}>
+  const renderProof = (record: any) => (
+                    <div className="public-award-proof" style={{ padding: 16, background: '#f9f9f9', display: 'flex', gap: 24 }}>
                         <div style={{width: 300, border: '1px solid #eee', background: '#fff', padding: 4}}>
                             <img src={record.imageUrl} alt="cert" style={{ width: '100%', objectFit: 'contain' }} />
                         </div>
@@ -322,7 +279,7 @@ const SelfApplyList: React.FC = () => {
                                     <div style={{display: 'flex', gap: 4, flexWrap: 'wrap'}}>
                                         {record.members.map((m: any, idx: number) => (
                                             <Tag key={idx} color={m.isCaptain ? 'geekblue' : 'default'}>
-                                                {m.name} ({m.studentId})
+                                                {m.userId ? <RatedName name={m.name} userId={m.userId} /> : m.name}{m.studentId && ` (${m.studentId})`}
                                             </Tag>
                                         ))}
                                     </div>
@@ -330,25 +287,65 @@ const SelfApplyList: React.FC = () => {
                             )}
                         </div>
                     </div>
-                ) 
+                );
+
+  const onFinishFailed = (errorInfo: any) => {
+      // 表单校验失败
+      message.error('请完整填写所有必填项');
+  };
+
+  return (
+    <div>
+        <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end' }}>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => handleEdit(null)}>新增自主认证</Button>
+        </div>
+        {compact ? <List className="public-award-applications" loading={loading} dataSource={list}
+          rowKey="certificateVerifyId" pagination={{ pageSize: 10, simple: true }} locale={{ emptyText: '暂无自主认证' }}
+          renderItem={(entry: { certificateVerifyId: number; eventName: string; categoryName: string; levelType: string; levelName: string; time: string; status: string; comments?: string }) => <List.Item>
+            <div className="public-award-heading"><strong>{entry.eventName}</strong>{statusTag(entry.status)}</div>
+            <p className="public-award-meta">{[entry.categoryName, entry.levelType, entry.levelName].filter(Boolean).join(' · ')}
+              {entry.time && <time dateTime={dayjs(entry.time).format('YYYY-MM-DD')}>{dayjs(entry.time).format('YYYY-MM-DD')}</time>}
+            </p>
+            {entry.status === 'rejected' && entry.comments && <p style={{ color: 'var(--neu-ink)', overflowWrap: 'anywhere' }}><strong>驳回原因</strong> {entry.comments}</p>}
+            <details><summary>材料与审核意见</summary>{renderProof(entry)}</details>
+            {entry.status === 'rejected' && <Button type="link" onClick={() => handleEdit(entry)}>修改信息</Button>}
+          </List.Item>} /> : <Table
+            dataSource={list}
+            columns={columns}
+            rowKey="certificateVerifyId"
+            loading={loading}
+            pagination={{ pageSize: 10 }}
+            expandable={{
+                expandedRowRender: renderProof
             }} 
-        />
+        />}
         
         {/* ✅ 关键修复：destroyOnClose={true} 确保每次打开都是全新的表单 */}
-        <Modal 
+        <FormScreen
             title={editRecord ? "修改证书认证申请" : "提交证书认证申请"} 
             open={modalOpen} 
             onCancel={() => { setModalOpen(false); setEditRecord(null); }} 
             footer={null} 
-            width={650}
-            destroyOnClose={true} 
+            width={740}
+            closable={!submitting}
+            destroyOnHidden
         >
             <Form 
-                form={form} 
+                key={editRecord?.certificateVerifyId ?? 'new'}
+                initialValues={editRecord ? {
+                    categoryId: editRecord.categoryId,
+                    eventName: editRecord.eventName,
+                    subProjectName: editRecord.subProjectName || '',
+                    level: [editRecord.levelType, editRecord.levelId],
+                    time: dayjs(editRecord.time),
+                    termId: editRecord.term,
+                    advisor: editRecord.advisor || '',
+                    isTeam: editRecord.isTeam === 1,
+                } : { isTeam: false }}
                 layout="vertical" 
                 onFinish={handleSubmit}
                 onFinishFailed={onFinishFailed}
-                preserve={false} // ✅ 配合 destroyOnClose，确保数据不残留
+                preserve={false}
             >
                 <Alert description="此处用于上传您自己获得的实体证书照片进行认证。" type="info" showIcon style={{ marginBottom: 20 }} />
                 
@@ -368,7 +365,7 @@ const SelfApplyList: React.FC = () => {
                     <Cascader options={levelOptions} placeholder="请选择" /> 
                 </Form.Item>
                 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+                <div className="certificate-dates">
                     <Form.Item name="time" label="5. 证书落款日期" rules={[{ required: true, message: '请选择落款日期' }]}> 
                         <DatePicker style={{ width: '100%' }} /> 
                     </Form.Item>
@@ -388,7 +385,7 @@ const SelfApplyList: React.FC = () => {
                 {isTeam && (
                     <div style={{ marginBottom: 24, padding: 12, border: '1px solid #f0f0f0', borderRadius: 8 }}>
                         <div style={{ marginBottom: 8, fontWeight: 500 }}>团队成员（支持排序，第一位默认为申请人）:</div>
-                        <Alert type="info" showIcon description="选择站内账号时，仅可添加本人或您担任队长、且已接受邀请的队员。其他历史获奖成员请手工填写，审核通过后由管理员核对材料并确认账号归属。" style={{ marginBottom: 12 }} />
+                        <Alert type="info" showIcon description="按证书上的获奖名单添加成员。站内队员可直接按姓名或学号搜索，无需提前组队；无站内账号的成员可手工填写。" style={{ marginBottom: 12 }} />
                         
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                              {members.map((item, index) => (
@@ -405,14 +402,14 @@ const SelfApplyList: React.FC = () => {
                                         <div style={{width: 24, textAlign: 'center', color: '#999'}}>{index + 1}</div>
                                         <Avatar size="small" icon={<UserOutlined />} />
                                         <div>
-                                            <div>{item.userId ? userDisplayName(item) : item.name || item.realName} <span style={{fontSize: 12, color: '#888'}}>({item.userId ? `#${item.userId}` : item.studentId})</span></div>
+                                            <div>{item.userId ? <RatedName name={item.realName || userDisplayName(item)} userId={item.userId} /> : item.name || item.realName} <span style={{fontSize: 12, color: '#888'}}>({item.userId ? `#${item.userId}` : item.studentId})</span></div>
                                             <div style={{fontSize: 10, color: '#999'}}>{item.type === 'internal' ? '站内账号' : '手工填写'}</div>
                                         </div>
                                     </div>
                                     <div style={{ display: 'flex', gap: 4 }}>
-                                        <Button type="text" size="small" disabled={index === 0} onClick={() => moveMember(index, 'up')}>↑</Button>
-                                        <Button type="text" size="small" disabled={index === members.length - 1} onClick={() => moveMember(index, 'down')}>↓</Button>
-                                        <Button type="text" danger icon={<DeleteOutlined />} onClick={() => removeMember(index)} disabled={item.userId === user.userId} />
+                                        <Button type="text" size="small" disabled={index <= 1} onClick={() => moveMember(index, 'up')}>↑</Button>
+                                        <Button type="text" size="small" disabled={index === 0 || index === members.length - 1} onClick={() => moveMember(index, 'down')}>↓</Button>
+                                        <Button type="text" danger icon={<DeleteOutlined />} onClick={() => removeMember(index)} disabled={String(item.userId) === String(user.userId)} />
                                     </div>
                                 </div>
                              ))}
@@ -424,14 +421,13 @@ const SelfApplyList: React.FC = () => {
                                 <Radio.Button value="external">手工填写成员</Radio.Button>
                             </Radio.Group>
                             
-                            <div style={{ display: 'flex', gap: 8 }}>
+                            <div className="certificate-member-fields">
                                 {memberType === 'internal' ? (
-                                    <AutoComplete
-                                        options={searchOptions}
-                                        style={{ flex: 1 }}
-                                        onSearch={handleSearchUser}
-                                        onSelect={onSelectUser}
-                                        placeholder="输入昵称搜索"
+                                    <UserLookup
+                                        value={tempMember.userId}
+                                        onChange={id => { if (id == null) setTempMember({}); }}
+                                        onPick={setTempMember}
+                                        excludeIds={members.filter(m => m.userId != null).map(m => Number(m.userId))}
                                     />
                                 ) : (
                                     <Space style={{ flex: 1 }}>
@@ -478,7 +474,7 @@ const SelfApplyList: React.FC = () => {
                 
                 <Button type="primary" htmlType="submit" block loading={submitting}>提交</Button>
             </Form>
-        </Modal>
+        </FormScreen>
     </div>
   );
 };
@@ -706,7 +702,7 @@ const GuestDownloadPanel: React.FC = () => {
                     type="info"
                     showIcon
                     message="说明"
-                    description="输入证书上的姓名、学校与学号完成身份核验。查询成功后会签发短期访问凭证，预览和下载链接不再包含可篡改的证书 ID 或身份信息。"
+                    description="输入证书上的姓名、学校与学号，即可查询、预览和下载电子证书。"
                     style={{ marginTop: 16 }}
                 />
             </Card>
@@ -753,7 +749,7 @@ const CertificateList: React.FC = () => {
       <>
         <SiteHeader />
         <main className="content-page-shell">
-          <div className="replica-page-panel certificate-page-panel" style={{ padding: '80px 20px', background: 'rgba(240, 248, 255, 0.82)', borderRadius: '8px', minHeight: '80vh', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+          <div className="replica-page-panel certificate-page-panel" style={{ padding: '80px 20px', borderRadius: '8px', minHeight: '80vh', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
             加载中...
           </div>
         </main>
@@ -766,7 +762,7 @@ const CertificateList: React.FC = () => {
       <>
         <SiteHeader />
         <main className="content-page-shell">
-          <div className="replica-page-panel certificate-page-panel" style={{ padding: 24, background: 'rgba(240, 248, 255, 0.82)', minHeight: '80vh' }}>
+          <div className="replica-page-panel certificate-page-panel" style={{ padding: 24, minHeight: '80vh' }}>
             <div style={{ marginBottom: 20 }}>
               <h1 style={{ marginBottom: 8 }}><SafetyCertificateOutlined /> 证书中心</h1>
               <div style={{ color: '#888' }}>
@@ -792,7 +788,7 @@ const CertificateList: React.FC = () => {
     <>
       <SiteHeader />
       <main className="content-page-shell">
-        <div className="replica-page-panel certificate-page-panel" style={{ padding: 24, background: 'rgba(240, 248, 255, 0.82)', minHeight: '80vh' }}>
+        <div className="replica-page-panel certificate-page-panel" style={{ padding: 24, minHeight: '80vh' }}>
           <div style={{ marginBottom: 20 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
               <h1 style={{ marginBottom: 8 }}><SafetyCertificateOutlined /> 证书中心</h1>
@@ -802,11 +798,11 @@ const CertificateList: React.FC = () => {
             </div>
           </div>
           
-          <Tabs 
+          <Tabs className="certificate-sections"
             defaultActiveKey="1"
             items={[
-                { key: '1', label: '个人认证申请 (自主)', children: <SelfApplyList /> },
-                { key: '2', label: '下载电子证书 (官方)', children: <GuestDownloadPanel /> },
+                { key: '1', label: '自主认证', children: <SelfApplyList /> },
+                { key: '2', label: '下载证书', children: <GuestDownloadPanel /> },
                 { key: '3', label: '证书查验', children: <CertificateVerifyPanel embedded /> },
             ]}
           />

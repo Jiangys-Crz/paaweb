@@ -28,7 +28,7 @@ class Target {
   addEventListener(type, callback) { const list = this.listeners.get(type) || []; list.push(callback); this.listeners.set(type, list); }
   removeEventListener(type, callback) { this.listeners.set(type, (this.listeners.get(type) || []).filter(item => item !== callback)); }
   fire(type, extra = {}) {
-    const event = { cancelable: true, defaultPrevented: false, preventedPropagation: false, preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { this.preventedPropagation = true; }, ...extra };
+    const event = { type, cancelable: true, defaultPrevented: false, preventedPropagation: false, preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { this.preventedPropagation = true; }, ...extra };
     for (const listener of this.listeners.get(type) || []) listener(event);
     return event;
   }
@@ -41,13 +41,21 @@ const actions = [];
 try {
   for (const [name, value] of Object.entries({ window: fakeWindow, document: fakeDocument, navigator: {} })) Object.defineProperty(globalThis, name, { value, configurable: true });
   let focused = false;
-  const cleanup = api.installResolverInput(action => actions.push(action), { focus: () => { focused = true; } });
+  const awardPanel = {};
+  const cleanup = api.installResolverInput(action => actions.push(action), {
+    focus: () => { focused = true; },
+    contains: node => node === awardPanel,
+  });
   assert.ok(focused);
   assert.ok(fakeDocument.body.classList.contains('resolver-input-active'));
   for (const type of ['wheel', 'touchmove', 'gesturestart', 'gesturechange', 'contextmenu', 'mousedown', 'dragstart', 'selectstart']) {
     const event = fakeWindow.fire(type);
     assert.ok(event.defaultPrevented, type);
     assert.ok(event.preventedPropagation, type);
+  }
+  for (const type of ['wheel', 'touchmove', 'mousedown']) {
+    const target = { closest: selector => selector === '[data-resolver-scroll]' ? awardPanel : null };
+    assert.equal(fakeWindow.fire(type, { target }).defaultPrevented, false, 'Award panels remain scrollable.');
   }
   for (const value of ['Tab', 'ArrowLeft', 'Enter']) assert.ok(fakeWindow.fire('keydown', key(value)).defaultPrevented);
   assert.ok(fakeWindow.fire('keydown', key('+', { ctrlKey: true })).defaultPrevented);
@@ -70,6 +78,19 @@ try {
   stopMobile();
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  let openingAtBottom = false;
+  const openingActions = [];
+  const stopOpening = api.installResolverInput(action => openingActions.push(action), { focus() {} },
+    () => false, () => 1, false, () => openingAtBottom);
+  fakeWindow.fire('keydown', key(' '));
+  openingAtBottom = true;
+  fakeWindow.fire('keydown', key(' ', { repeat: true }));
+  assert.deepEqual(openingActions, [], 'Space pressed during the opening scroll is never queued.');
+  fakeWindow.fire('keyup', key(' '));
+  fakeWindow.fire('keydown', key(' '));
+  assert.deepEqual(openingActions, ['forward'], 'A fresh press advances once the bottom is visible.');
+  stopOpening();
+
   let busy = true;
   let forwards = 0;
   const heldActions = [];

@@ -1,0 +1,211 @@
+.accounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin-block-start: 12px;
+}
+
+.qq {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #4b6175;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.qqIcon {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: #eaf4ff;
+  color: #1766aa;
+  font-size: 16px;
+}
+
+.number {
+  color: #233749;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
+
+.platformGroup {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.platformIcon {
+  margin-block-start: 4px;
+  color: #607387;
+  font-size: 16px;
+}
+
+.platforms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-height: 24px;
+}
+
+.platform {
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.nowcoder { color: #176748; background: #e7f6ee; }
+.luogu { color: #9b3930; background: #fff0ed; }
+.codeforces { color: #775309; background: #fff4d3; }
+.atcoder { color: #3d4652; background: #edf0f3; }
+.schoolOj { color: #205c93; background: #e9f3fd; }
+
+@media (max-width: 600px) {
+  .accounts {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+.profileCard {
+  width: min(1120px, 100%);
+  margin: 0 auto 20px;
+  border: 1px solid #dce3eb;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #fff;
+  color: #172b3e;
+}
+
+.cover {
+  position: relative;
+  height: clamp(136px, 18vw, 248px);
+  background: #e8eef4 center 45% / cover no-repeat;
+}
+
+.plainCover { height: 72px; }
+
+.cover .coverButton {
+  position: absolute;
+  inset: 16px 16px auto auto;
+  background: white;
+}
+
+.identityLayout {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "avatar heading summary" "avatar details summary";
+  align-items: start;
+  gap: 6px 20px;
+  padding: 24px;
+}
+
+.identityLayout .avatar {
+  grid-area: avatar;
+  width: 88px;
+  height: 88px;
+  background-color: #e8eff6;
+  color: #426381;
+  font-size: 32px;
+  border: 1px solid #dde4eb;
+}
+
+.heading {
+  grid-area: heading;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 4px 8px;
+}
+.heading h2:global(.ant-typography) {
+  max-width: 100%;
+  margin: 0;
+  font-size: clamp(20px, 2.1vw, 28px);
+  line-height: 1.35;
+}
+.heading :global(.ant-tag) { margin: 0; }
+.details { grid-area: details; min-width: 0; overflow-wrap: anywhere; }
+.details .bio {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin: 0;
+  line-height: 1.6;
+}
+.affiliation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  color: #455768;
+}
+.affiliation li + li {
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid #d8e1e9;
+}
+.summary {
+  grid-area: summary;
+  display: grid;
+  gap: 12px;
+  padding-inline-start: 24px;
+  border-inline-start: 1px solid #e1e7ec;
+}
+.metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 0;
+}
+.metrics dt { color: #526579; font-size: 13px; }
+.metrics dd { margin: 2px 0 0; font-size: 24px; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; }
+.edit { justify-self: start; }
+
+@media (max-width: 800px) {
+  .identityLayout {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "avatar heading" "details details" "summary summary";
+    align-items: center;
+    gap: 12px 16px;
+    padding: 20px;
+  }
+  .identityLayout .avatar { width: 64px; height: 64px; font-size: 26px; }
+  .summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 12px 0 0;
+    border-inline-start: 0;
+    border-top: 1px solid #e1e7ec;
+  }
+}
+
+@media (max-width: 480px) {
+  .profileCard { margin-bottom: 12px; border-radius: 12px; }
+  .cover { height: 120px; }
+  .plainCover { height: 60px; }
+  .cover .coverButton { inset: 8px 8px auto auto; min-height: 40px; }
+  .identityLayout { gap: 12px; padding: 16px; }
+  .accounts { gap: 8px; }
+  .metrics { gap: 8px 16px; }
+  .metrics dd { font-size: 20px; }
+  .summary .edit { min-height: 44px; }
+}

@@ -9,8 +9,6 @@ import com.cwnupaa.backend.mapper.OjPlatformMapper;
 import com.cwnupaa.backend.mapper.OjPracticeRecordMapper;
 import com.cwnupaa.backend.mapper.OjRecentContestMapper;
 import com.cwnupaa.backend.mapper.OjUserAccountMapper;
-import com.cwnupaa.backend.mapper.RatingCompositionMapper;
-import com.cwnupaa.backend.mapper.RatingLogMapper;
 import com.cwnupaa.backend.mapper.UserMapper;
 import com.cwnupaa.backend.service.ExternalTrackerService;
 import com.cwnupaa.backend.service.TrackerService;
@@ -51,15 +49,13 @@ class ExternalTrackerIntegrationTests {
     @Autowired private OjPlatformMapper platforms;
     @Autowired private OjUserAccountMapper ojAccounts;
     @Autowired private OjRecentContestMapper contests;
-    @Autowired private RatingCompositionMapper ratingComposition;
-    @Autowired private RatingLogMapper ratingLog;
     @Autowired private ExternalTrackerService externalTracker;
     @Autowired private JdbcTemplate jdbc;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        var tracker = new TrackerService(ojAccounts, records, platforms, ratingComposition, ratingLog, contests, new RestTemplate());
+        var tracker = new TrackerService(ojAccounts, records, platforms, contests, new RestTemplate());
         mvc = MockMvcBuilders.standaloneSetup(new ExternalTrackerController(keys, users, tracker, externalTracker)).build();
         jdbc.execute("DROP ALL OBJECTS");
         jdbc.execute("""

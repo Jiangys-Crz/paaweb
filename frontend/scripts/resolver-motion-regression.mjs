@@ -8,6 +8,20 @@ const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.Modu
 const api = {};
 new Function('require', 'exports', compiled)(createRequire(import.meta.url), api);
 
+const opening = [
+  { type: 'screen', screen: 'SPLASH' }, { type: 'pause' }, { type: 'scroll', row: 0 },
+  { type: 'screen', screen: 'SCOREBOARD' }, { type: 'pause' }, { type: 'scroll', row: 245 },
+  { type: 'pause' }, { type: 'scroll', row: 245 }, { type: 'selectTeam' },
+];
+assert.equal(api.openingScrollPause(opening, 246), 7);
+assert.equal(api.openingScrollPause(opening, 0), null);
+assert.equal(api.openingScrollPause(opening.slice(7), 246), null);
+assert.equal(api.OPENING_SCROLL_SPEED, 1.3);
+assert.equal(api.isAtScrollBottom({ scrollTop: 350, scrollHeight: 800, clientHeight: 400 }), false);
+assert.equal(api.isAtScrollBottom({ scrollTop: 399.5, scrollHeight: 800, clientHeight: 400 }), true);
+assert.equal(api.isAtScrollBottom({ scrollTop: 0, scrollHeight: 350, clientHeight: 400 }), true);
+assert.equal(api.isAtScrollBottom({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 }), false);
+
 // Values generated independently by Resolver 2.7.1354's Java Animator. The
 // sequence includes cruising, braking beyond a new target, a second reversal,
 // and retargeting after changing the native time scale.

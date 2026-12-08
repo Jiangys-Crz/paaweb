@@ -4,6 +4,8 @@ import NextImage from 'next/image';
 import { useEffect, useRef } from 'react';
 import { SITE_VERSION } from '@/app/utils/siteVersion';
 
+const DEFAULT_COVER = '/paa-mark.svg';
+
 export default function ResolverSplash({ title, subtitle, pending, cover, compact }: { title: string; subtitle?: string; pending: number; cover?: string; compact: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -67,13 +69,12 @@ export default function ResolverSplash({ title, subtitle, pending, cover, compac
       }
     };
     identity.onload = draw;
-    // Resolver reads contest/logo for this image slot, then falls back to images/id.png.
     let fallback = !cover;
     identity.onerror = () => {
-      if (!fallback) { fallback = true; identity.src = '/resolver/id.png'; }
+      if (!fallback) { fallback = true; identity.src = DEFAULT_COVER; }
       else draw();
     };
-    identity.src = cover || '/resolver/id.png';
+    identity.src = cover || DEFAULT_COVER;
     const observer = new ResizeObserver(draw); observer.observe(canvas); draw();
     void document.fonts.ready.then(draw);
     return () => { active = false; observer.disconnect(); identity.onload = null; identity.onerror = null; };

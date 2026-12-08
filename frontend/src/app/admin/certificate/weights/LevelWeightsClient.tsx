@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from 'react';
-import { Button, InputNumber, message, Space, Spin, Table, Tag, Typography } from 'antd';
+import { Button, InputNumber, message, Space, Spin, Tag, Typography } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { SaveOutlined, TrophyOutlined } from '@ant-design/icons';
 import axios from 'axios';
 
@@ -12,7 +13,6 @@ interface LevelRow {
   name: string;
   levelType: string;
   rankType: string;
-  baseRating: number;
   sortWeight: number;
 }
 
@@ -84,12 +84,6 @@ const LevelWeightsClient = () => {
       title: '奖项类别',
       dataIndex: 'rankType',
       key: 'rankType',
-    },
-    {
-      title: '基础分值',
-      dataIndex: 'baseRating',
-      key: 'baseRating',
-      render: (v: number) => <Tag color="purple">{v}</Tag>
     },
     {
       title: '排序权重',

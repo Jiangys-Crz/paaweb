@@ -1,10 +1,17 @@
 package com.cwnupaa.backend.controller;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.cwnupaa.backend.entity.AssociationMember;
+import com.cwnupaa.backend.entity.FileSystem;
+import com.cwnupaa.backend.entity.University;
+import com.cwnupaa.backend.entity.Users;
 import com.cwnupaa.backend.mapper.AssociationMemberMapper;
+import com.cwnupaa.backend.mapper.FileSystemMapper;
 import com.cwnupaa.backend.mapper.UniversityMapper;
+import com.cwnupaa.backend.mapper.UserMapper;
+import com.cwnupaa.backend.service.DepartmentPermissionService;
 import com.cwnupaa.backend.service.FileAccessPolicy;
 import com.cwnupaa.backend.vo.AssociationMemberVO;
 import com.cwnupaa.backend.vo.UserProfileVO;
@@ -12,17 +19,23 @@ import org.apache.ibatis.session.SqlSession;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class AssociationMemberControllerTests {
@@ -32,6 +45,11 @@ class AssociationMemberControllerTests {
     private JdbcTemplate jdbc;
     private AssociationMemberController controller;
     private MockHttpServletRequest request;
+    private DepartmentPermissionService departmentPermissions;
+    private UserProfileVO admin;
+    private UserMapper users;
+    private FileSystemMapper files;
+    private UniversityMapper universities;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -55,11 +73,19 @@ class AssociationMemberControllerTests {
         session = factory.getObject().openSession(true);
         controller = new AssociationMemberController();
         var access = mock(FileAccessPolicy.class);
-        var admin = new UserProfileVO();
+        admin = new UserProfileVO();
+        departmentPermissions = mock(DepartmentPermissionService.class);
+        users = mock(UserMapper.class);
+        files = mock(FileSystemMapper.class);
+        universities = mock(UniversityMapper.class);
         when(access.hasPermission(admin, "manage_sys")).thenReturn(true);
+        when(departmentPermissions.canChangeMembership(null, admin)).thenReturn(true);
         ReflectionTestUtils.setField(controller, "fileAccessPolicy", access);
         ReflectionTestUtils.setField(controller, "associationMemberMapper", session.getMapper(AssociationMemberMapper.class));
-        ReflectionTestUtils.setField(controller, "universityMapper", mock(UniversityMapper.class));
+        ReflectionTestUtils.setField(controller, "universityMapper", universities);
+        ReflectionTestUtils.setField(controller, "userMapper", users);
+        ReflectionTestUtils.setField(controller, "fileSystemMapper", files);
+        ReflectionTestUtils.setField(controller, "departmentPermissionService", departmentPermissions);
         request = new MockHttpServletRequest();
         request.setAttribute("user", admin);
     }
@@ -67,6 +93,58 @@ class AssociationMemberControllerTests {
     @AfterEach
     void closeSession() {
         if (session != null) session.close();
+    }
+
+    @Test
+    void publicListReadsOnlyNeededAccountFallbacksAndDistinctResolvedAvatars() {
+        jdbc.update("""
+                INSERT INTO association_member
+                  (term, department, position, user_id, real_name, school_name, number_id, avatar_file_id, introduction, sort_order)
+                VALUES
+                  (?, '　技术部 ', ' 负责人 ', 11, ' ', '登记学校', '01', NULL, NULL, 4),
+                  (?, '技术部', '联络员', 11, '名册重名', '历史学校', '02', 41, '名册简介', 4),
+                  (?, '技术部', '成员', 13, NULL, NULL, NULL, 42, NULL, 5),
+                  (?, '技术部', '成员', 99, '全部覆盖', NULL, NULL, 99, '完整简介', 6),
+                  (?, '技术部', '成员', NULL, '未绑定', NULL, NULL, NULL, NULL, 7),
+                  (?, '技术部', '成员', 17, NULL, NULL, NULL, NULL, NULL, -1)
+                """, TERM, TERM, TERM, TERM, TERM, PRIOR_TERM);
+        var user = new Users();
+        user.setUserId(11L); user.setRealName("关联姓名"); user.setAvatarFileId(41L); user.setIntroduce("账户简介");
+        user.setNumberId("账户内部学号");
+        when(users.selectList(any())).thenReturn(List.of(user));
+        var avatar = new FileSystem(); avatar.setFileId(41L); avatar.setUrl("/uploads/avatar.png");
+        var override = new FileSystem(); override.setFileId(42L); override.setUrl("/uploads/override.png");
+        when(files.selectList(any())).thenReturn(List.of(override, avatar));
+
+        var result = controller.list(TERM).getData();
+        assertThat(result).extracting(AssociationMemberVO::getRealName, AssociationMemberVO::getAvatarFileId, AssociationMemberVO::getAvatarUrl,
+                AssociationMemberVO::getIntroduction).containsExactly(
+                        tuple("关联姓名", 41L, "/api/uploads/avatar.png", "账户简介"),
+                        tuple("名册重名", 41L, "/api/uploads/avatar.png", "名册简介"),
+                        tuple(null, 42L, "/api/uploads/override.png", null),
+                        tuple("全部覆盖", 99L, null, "完整简介"),
+                        tuple("未绑定", null, null, null));
+        assertThat(result.getFirst()).extracting(AssociationMemberVO::getDepartment, AssociationMemberVO::getPosition,
+                AssociationMemberVO::getUserId, AssociationMemberVO::getSchoolName, AssociationMemberVO::getNumberId)
+                .containsExactly("技术部", "负责人", 11L, "登记学校", "01");
+        ArgumentCaptor<QueryWrapper<Users>> accountQuery = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(users).selectList(accountQuery.capture());
+        assertThat(accountQuery.getValue().getSqlSelect()).isEqualTo("user_id,real_name,avatar_file_id,avatar_source,introduce");
+        assertThat(accountQuery.getValue().getSqlSegment()).contains("user_id IN");
+        assertThat(accountQuery.getValue().getParamNameValuePairs().values()).containsExactlyInAnyOrder(11L, 13L);
+        ArgumentCaptor<QueryWrapper<FileSystem>> avatarQuery = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(files).selectList(avatarQuery.capture());
+        assertThat(avatarQuery.getValue().getSqlSelect()).isEqualTo("file_id,url");
+        assertThat(avatarQuery.getValue().getSqlSegment()).contains("file_id IN");
+        assertThat(avatarQuery.getValue().getParamNameValuePairs().values()).containsExactlyInAnyOrder(41L, 42L, 99L);
+        verify(users, never()).selectById(any());
+        verify(files, never()).selectById(any());
+    }
+
+    @Test
+    void publicListDoesNotQueryAccountsOrFilesForAnEmptyTerm() {
+        assertThat(controller.list(TERM).getData()).isEmpty();
+        verifyNoInteractions(users, files);
     }
 
     @Test
@@ -146,5 +224,56 @@ class AssociationMemberControllerTests {
         assertThat(controller.swap(members.get(1).getMemberId(), members.get(2).getMemberId(), request).getCode()).isEqualTo(200);
         assertThat(controller.list(TERM).getData()).extracting(AssociationMemberVO::getRealName, AssociationMemberVO::getSortOrder)
                 .containsExactly(tuple("甲", -100), tuple("丙", 2147483646), tuple("乙", 2147483647));
+    }
+
+    @Test
+    void structuralRosterWritesRequirePermissionWhilePresentationEditsWork() {
+        jdbc.update("""
+                INSERT INTO association_member (term, department, position, real_name)
+                VALUES (?, '技术部', '成员', '甲')
+                """, TERM);
+        long memberId = controller.list(TERM).getData().getFirst().getMemberId();
+        when(departmentPermissions.canChangeMembership(null, admin)).thenReturn(false);
+
+        var change = new AssociationMember();
+        change.setMemberId(memberId);
+        change.setTerm(TERM);
+        change.setDepartment("技术部");
+        change.setPosition("副部长");
+        assertThat(controller.update(change, request).getCode()).isEqualTo(200);
+
+        change.setDepartment("办公室");
+        assertThat(controller.update(change, request).getCode()).isEqualTo(403);
+        change.setDepartment("技术部");
+        change.setTerm(PRIOR_TERM);
+        assertThat(controller.update(change, request).getCode()).isEqualTo(403);
+        change.setTerm(TERM);
+        change.setUserId(17L);
+        assertThat(controller.update(change, request).getCode()).isEqualTo(403);
+
+        assertThat(controller.delete(memberId, request).getCode()).isEqualTo(403);
+        assertThat(controller.add(change, request).getCode()).isEqualTo(403);
+        var payload = Map.<String, Object>of("term", TERM, "content", "技术部\t成员\t乙\t示例大学\t001");
+        assertThat(controller.batchImport(payload, request).getCode()).isEqualTo(403);
+        assertThat(controller.list(TERM).getData()).singleElement()
+                .extracting(AssociationMemberVO::getPosition, AssociationMemberVO::getDepartment, AssociationMemberVO::getUserId)
+                .containsExactly("副部长", "技术部", null);
+    }
+
+    @Test
+    void rosterImportDoesNotPromoteSchoolAdministratorIntoAssociationPermissions() {
+        var university = new University();
+        university.setUniversityId(21L);
+        var schoolAdmin = new Users();
+        schoolAdmin.setUserId(39L);
+        schoolAdmin.setRole("school_admin");
+        schoolAdmin.setRealName("学校管理员");
+        when(universities.selectOne(any())).thenReturn(university);
+        when(users.selectOne(any())).thenReturn(schoolAdmin);
+
+        var payload = Map.<String, Object>of("term", TERM, "content", "技术部\t成员\t学校管理员\t示例大学\t001");
+        assertThat(controller.batchImport(payload, request).getData()).containsEntry("imported", 1);
+        assertThat(schoolAdmin.getRole()).isEqualTo("school_admin");
+        verify(users, never()).updateById(any(Users.class));
     }
 }

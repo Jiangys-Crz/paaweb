@@ -40,7 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Real mapper SQL and transactions, without starting the production application. */
 @SpringJUnitConfig(UserIdPhotoPersistenceTests.Config.class)
-@MockBean({EmailService.class, AuthStateChangeService.class, SecurityAuditService.class, CertificateGrantService.class})
+@MockBean({LuoguAccountResolver.class, EmailService.class, AuthStateChangeService.class, SecurityAuditService.class, CertificateGrantService.class})
 class UserIdPhotoPersistenceTests {
     @Autowired private UserController controller;
     @Autowired private JdbcTemplate jdbc;
@@ -67,7 +67,7 @@ class UserIdPhotoPersistenceTests {
                     ban_until TIMESTAMP, ban_reason VARCHAR(255), pre_ban_status VARCHAR(20),
                     introduce TEXT, real_name VARCHAR(50), number_id VARCHAR(50), gender INTEGER,
                     edu_bg VARCHAR(20), major_id BIGINT, grade_year VARCHAR(20), class_name VARCHAR(50),
-                    avatar_file_id BIGINT, background_file_id BIGINT,
+                    qq_number VARCHAR(12), avatar_source VARCHAR(10) DEFAULT 'upload', avatar_file_id BIGINT, background_file_id BIGINT,
                     id_photo_file_id BIGINT REFERENCES file_system(file_id), id_photo_updated_at TIMESTAMP,
                     register_time TIMESTAMP, student_card_file_id BIGINT, is_enrolled_stu INTEGER)
                 """);
@@ -265,6 +265,7 @@ class UserIdPhotoPersistenceTests {
         @Bean JdbcTemplate jdbcTemplate(DataSource dataSource) { return new JdbcTemplate(dataSource); }
         @Bean PlatformTransactionManager transactionManager(DataSource dataSource) { return new DataSourceTransactionManager(dataSource); }
         @Bean UserController userController() { return new UserController(); }
+        @Bean HumanVerificationService humanVerificationService() { return new HumanVerificationService(); }
         @Bean FileAccessPolicy fileAccessPolicy() { return new FileAccessPolicy(); }
         @Bean AccountSecurityService accountSecurityService(UserMapper users, AccountSecurityMapper security) {
             return new AccountSecurityService(users, security);

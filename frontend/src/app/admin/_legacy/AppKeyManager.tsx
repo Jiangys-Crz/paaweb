@@ -1,7 +1,9 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Alert, Table, Button, Switch, Modal, Form, Input, Checkbox, message, Popconfirm, Typography, Space, Tag } from 'antd';
+import { Alert, Button, Switch, Form, Input, Checkbox, message, Popconfirm, Typography, Space, Tag } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, CopyOutlined, DeleteOutlined, SettingOutlined } from '@ant-design/icons';
 import {
@@ -158,7 +160,7 @@ export default function AppKeyManager() {
         <Alert style={{ marginBottom: 16 }} type="info" showIcon
             message="密钥启用后，仅可调用已勾选权限的接口。外部登录包含登录验证码，外榜包含题目及提交记录上传，CP Tracker数据获取包含刷题概览、记录与统计，证书信息读取包含按学校+学号查询证书及短期预览、下载链接。" />
         <Table columns={columns} dataSource={data} rowKey="appId" loading={loading} pagination={false} scroll={{ x: 1200 }} />
-        <Modal title={editingApp ? `设置权限：${editingApp.appName}` : '分配新的 API Key'} open={open}
+        <FormScreen title={editingApp ? `设置权限：${editingApp.appName}` : '分配新的 API Key'} open={open}
             onOk={() => form.submit()} okText={editingApp ? '保存权限' : '生成密钥'} confirmLoading={saving}
             onCancel={() => { setOpen(false); form.resetFields(); }} closable={!saving} maskClosable={false}
             cancelButtonProps={{ disabled: saving }}>
@@ -173,6 +175,6 @@ export default function AppKeyManager() {
                     <Checkbox.Group options={permissionOptions} />
                 </Form.Item>
             </Form>
-        </Modal>
+        </FormScreen>
     </div>;
 }

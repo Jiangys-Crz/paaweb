@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { Form, Input, Button, DatePicker, InputNumber, Select, message, Card, Spin, Row, Col, Divider, Alert, Upload, Modal, Avatar } from 'antd';
+import { Form, Input, Button, DatePicker, InputNumber, Select, message, Card, Row, Col, Divider, Alert, Upload } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
 import { MdEditor, type ExposeParam } from '@/app/components/content/SecureMarkdownEditor';
-import { ArrowLeftOutlined, SearchOutlined, UploadOutlined, UserAddOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, UploadOutlined, UserAddOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from '@/app/admin/_legacy/router';
+import { PublisherInput, UserIdsSelect, UserLookup } from '@/app/components/UserLookup';
 import axios from 'axios';
-import { userCardHtml, userSearchLabel } from '@/types/user';
+import { userCardHtml, type UserSearchResult } from '@/types/user';
 import dayjs from 'dayjs';
 
 const { Option } = Select;
@@ -14,16 +16,6 @@ const { RangePicker } = DatePicker;
 const DEFAULT_PUBLISHER_NAME = '程序设计算法协会';
 
 // 手写防抖函数
-const debounce = <F extends (...args: any[]) => void>(func: F, wait: number) => {
-    let timeout: ReturnType<typeof setTimeout> | null = null;
-    return function (this: any, ...args: Parameters<F>) {
-        if (timeout) clearTimeout(timeout);
-        timeout = setTimeout(() => {
-            func.apply(this, args);
-        }, wait);
-    };
-};
-
 const TrainingPublish: React.FC = () => {
     const [form] = Form.useForm();
     const navigate = useNavigate();
@@ -35,14 +27,11 @@ const TrainingPublish: React.FC = () => {
     // Ref 和 插入用户相关状态
     const editorRef = useRef<ExposeParam>(null);
     const [isUserModalOpen, setIsUserModalOpen] = useState(false);
-    const [fetchingUser, setFetchingUser] = useState(false);
-    const [userOptionsForInsert, setUserOptionsForInsert] = useState<any[]>([]);
 
     const [fileList, setFileList] = useState<any[]>([]);
     
     const [terms, setTerms] = useState<any[]>([]);
     const [teacherOptions, setTeacherOptions] = useState<any[]>([]);
-    const [fetchingTeacher, setFetchingTeacher] = useState(false);
 
     const userStr = localStorage.getItem('user_info');
     const user = useMemo(() => userStr ? JSON.parse(userStr) : null, [userStr]);
@@ -116,71 +105,19 @@ const TrainingPublish: React.FC = () => {
         }
     }, [id, user, navigate, form]); // Added form dependency
 
-    // 讲师搜索
-    const handleTeacherSearch = useMemo(() => {
-        const loadOptions = async (value: string) => {
-            if (!value) {
-                return;
-            }
-            setFetchingTeacher(true);
-            try {
-                const res = await axios.get(`/api/user/search?keyword=${encodeURIComponent(value)}`);
-                if (res.data.code === 200) {
-                    const options = res.data.data.map((u: any) => ({
-                        label: userSearchLabel(u),
-                        value: u.userId,
-                    }));
-                    setTeacherOptions(current => {
-                        const merged = new Map(current.map(option => [option.value, option]));
-                        options.forEach((option: any) => merged.set(option.value, option));
-                        return Array.from(merged.values());
-                    });
-                }
-            } finally {
-                setFetchingTeacher(false);
-            }
-        };
-        return debounce(loadOptions, 800);
-    }, []);
+    const onSelectUserToInsert = (targetUser: UserSearchResult) => {
+        const tag = userCardHtml(targetUser);
 
-    // 插入用户的搜索
-    const handleUserInsertSearch = useMemo(() => {
-        const loadUsers = async (value: string) => {
-            if (!value) {
-                setUserOptionsForInsert([]);
-                return;
-            }
-            setFetchingUser(true);
-            try {
-                const res = await axios.get(`/api/user/search?keyword=${encodeURIComponent(value)}`);
-                if (res.data.code === 200) {
-                    setUserOptionsForInsert(res.data.data);
-                }
-            } finally {
-                setFetchingUser(false);
-            }
-        };
-        return debounce(loadUsers, 500);
-    }, []);
+        editorRef.current?.insert(() => {
+            return {
+                targetValue: tag,
+                select: false,
+                deviationStart: 0,
+                deviationEnd: 0
+            };
+        });
 
-    // 插入名片动作
-    const onSelectUserToInsert = (userId: string) => {
-        const targetUser = userOptionsForInsert.find(u => String(u.userId) === userId);
-        if (targetUser) {
-            const tag = userCardHtml(targetUser);
-            
-            editorRef.current?.insert(() => {
-                return {
-                    targetValue: tag,
-                    select: false,
-                    deviationStart: 0,
-                    deviationEnd: 0
-                };
-            });
-            
-            setIsUserModalOpen(false);
-            setUserOptionsForInsert([]);
-        }
+        setIsUserModalOpen(false);
     };
 
     const uploadProps = {
@@ -285,22 +222,12 @@ const TrainingPublish: React.FC = () => {
                     <Row gutter={24}>
                         <Col span={12}>
                             <Form.Item name="teacherIds" label="授课讲师（可多选）" rules={[{ required: true, type: 'array', min: 1, message: '请至少指定一名讲师' }]}>
-                                <Select
-                                    mode="multiple"
-                                    showSearch
-                                    size="large"
-                                    placeholder="输入昵称搜索，可选择多名"
-                                    filterOption={false}
-                                    onSearch={handleTeacherSearch}
-                                    notFoundContent={fetchingTeacher ? <Spin size="small" /> : null}
-                                    options={teacherOptions}
-                                    suffixIcon={<SearchOutlined />}
-                                />
+                                <UserIdsSelect initialOptions={teacherOptions} placeholder="输入姓名或学号搜索讲师，可多选" />
                             </Form.Item>
                         </Col>
                         <Col span={12}>
                             <Form.Item name="publisherName" label="发布者" rules={[{ required: true, whitespace: true, message: '请输入发布者' }, { max: 100, message: '发布者不能超过100字' }]}>
-                                <Input placeholder={DEFAULT_PUBLISHER_NAME} size="large" />
+                                <PublisherInput size="large" />
                             </Form.Item>
                         </Col>
                     </Row>
@@ -364,26 +291,9 @@ const TrainingPublish: React.FC = () => {
                 </Form>
 
                 {/* 插入用户弹窗 */}
-                <Modal title="插入用户名片" open={isUserModalOpen} onCancel={() => setIsUserModalOpen(false)} footer={null} destroyOnClose>
-                    <Select
-                        showSearch
-                        placeholder="输入昵称动态检索..."
-                        filterOption={false}
-                        onSearch={handleUserInsertSearch}
-                        onChange={onSelectUserToInsert}
-                        notFoundContent={fetchingUser ? <Spin size="small" /> : null}
-                        style={{ width: '100%' }}
-                    >
-                        {userOptionsForInsert.map(u => (
-                            <Select.Option key={u.userId} value={String(u.userId)}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                    <Avatar size="small" src={u.avatarUrl} />
-                                    <span>{userSearchLabel(u)}</span>
-                                </div>
-                            </Select.Option>
-                        ))}
-                    </Select>
-                </Modal>
+                <FormScreen title="插入用户名片" open={isUserModalOpen} onCancel={() => setIsUserModalOpen(false)} footer={null} destroyOnClose>
+                    <UserLookup onPick={onSelectUserToInsert} />
+                </FormScreen>
             </Card>
         </div>
     );

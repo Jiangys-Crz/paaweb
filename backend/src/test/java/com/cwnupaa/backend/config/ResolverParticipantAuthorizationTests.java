@@ -19,10 +19,12 @@ class ResolverParticipantAuthorizationTests {
     @CsvSource({
             "GET, /leaderboard/admin/7/resolver/participants",
             "GET, /leaderboard/admin/7/resolver/photos/export",
+            "POST, /leaderboard/admin/7/resolver/preview",
             "GET, /leaderboard/admin/7/resolver/capture",
             "GET, /leaderboard/admin/7/resolver/capture/thumbnails/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa",
             "POST, /leaderboard/admin/7/resolver/capture/11",
-            "POST, /leaderboard/admin/7/resolver/capture/-21"
+            "POST, /leaderboard/admin/7/resolver/capture/-21",
+            "POST, /leaderboard/admin/boards/7/recalculate-rating"
     })
     void resolverManagementRoutesRequireContestPermission(String method, String route) throws Exception {
         var interceptor = new LoginInterceptor();

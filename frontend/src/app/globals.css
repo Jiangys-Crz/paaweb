@@ -528,7 +528,8 @@ a {
   line-height: 1.8;
 }
 
-.bits-card {
+/* Public pages and their portals use Ant Design. The original hero and legacy routes retain their own styling. */
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-card {
   position: relative;
   overflow: hidden;
   border-radius: 18px !important;
@@ -539,7 +540,7 @@ a {
   animation: bits-card-in 0.78s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.bits-card::before {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-card::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -630,9 +631,9 @@ a {
   color: #6d8495;
 }
 
-.bits-input,
-.bits-select .ant-select-selector,
-.ant-input-affix-wrapper.bits-input {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-input,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-select .ant-select-selector,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .ant-input-affix-wrapper.bits-input {
   border-radius: 12px !important;
   border-color: rgba(131, 186, 226, 0.34) !important;
   background: rgba(255, 255, 255, 0.68) !important;
@@ -640,18 +641,18 @@ a {
   transition: all 0.2s ease !important;
 }
 
-.bits-input:hover,
-.bits-input:focus,
-.ant-input-affix-wrapper-focused.bits-input,
-.bits-select:hover .ant-select-selector,
-.bits-select-focused .ant-select-selector {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-input:hover,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-input:focus,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .ant-input-affix-wrapper-focused.bits-input,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-select:hover .ant-select-selector,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-select-focused .ant-select-selector {
   border-color: #1677ff !important;
   box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.1) !important;
   background: #ffffff !important;
 }
 
-.bits-primary-button,
-.bits-ghost-button {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-primary-button,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-ghost-button {
   height: 42px;
   border-radius: 999px !important;
   font-weight: 800 !important;
@@ -660,21 +661,21 @@ a {
   transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease !important;
 }
 
-.bits-primary-button {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-primary-button {
   border: 0 !important;
   color: #fff !important;
   background: linear-gradient(135deg, #1677ff 0%, #13c2c2 100%) !important;
   box-shadow: 0 14px 30px rgba(22, 119, 255, 0.24) !important;
 }
 
-.bits-ghost-button {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-ghost-button {
   border: 1px solid rgba(83, 167, 232, 0.34) !important;
   color: #28536f !important;
   background: rgba(255, 255, 255, 0.62) !important;
 }
 
-.bits-primary-button::after,
-.bits-ghost-button::after {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-primary-button::after,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-ghost-button::after {
   content: "";
   position: absolute;
   inset: -80% auto -80% -30%;
@@ -684,13 +685,13 @@ a {
   transition: left 0.5s ease;
 }
 
-.bits-primary-button:hover,
-.bits-ghost-button:hover {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-primary-button:hover,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-ghost-button:hover {
   transform: translateY(-2px);
 }
 
-.bits-primary-button:hover::after,
-.bits-ghost-button:hover::after {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-primary-button:hover::after,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-ghost-button:hover::after {
   left: 115%;
 }
 
@@ -743,172 +744,6 @@ a {
   display: flex;
   justify-content: center;
   margin: 18px 0;
-}
-
-.puzzle-captcha,
-.slider-captcha {
-  padding: 18px 0 6px;
-  user-select: none;
-}
-
-.puzzle-captcha p,
-.slider-captcha p {
-  text-align: center;
-  margin-bottom: 16px;
-  color: #5d7284;
-}
-
-.puzzle-board {
-  position: relative;
-  width: 320px;
-  height: 168px;
-  margin: 0 auto 16px;
-  overflow: hidden;
-  border-radius: 16px;
-  border: 1px solid rgba(120, 180, 220, 0.24);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 18px 38px rgba(80, 140, 190, 0.14);
-  touch-action: none;
-}
-
-.puzzle-board canvas {
-  display: block;
-}
-
-.puzzle-piece {
-  position: absolute;
-  top: 0;
-  left: 0;
-  filter: drop-shadow(0 10px 14px rgba(22, 119, 255, 0.22));
-  will-change: transform;
-}
-
-.puzzle-track,
-.slider-track {
-  position: relative;
-  width: 320px;
-  max-width: 100%;
-  margin: 0 auto;
-  height: 44px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: rgba(231, 242, 250, 0.9);
-  color: #7890a2;
-  text-align: center;
-  line-height: 44px;
-  border: 1px solid rgba(120, 180, 220, 0.24);
-  touch-action: none;
-}
-
-.puzzle-track.is-error {
-  border-color: rgba(255, 77, 79, 0.36);
-  color: #cf1322;
-}
-
-.puzzle-track.is-success {
-  border-color: rgba(82, 196, 26, 0.42);
-  color: #389e0d;
-}
-
-.puzzle-progress,
-.slider-progress {
-  position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #1677ff, #13c2c2);
-  will-change: width;
-}
-
-.puzzle-progress {
-  width: 24px;
-}
-
-.puzzle-track.is-dragging .puzzle-progress,
-.puzzle-track.is-dragging .puzzle-handle {
-  transition: none;
-}
-
-.puzzle-track.is-error .puzzle-progress {
-  background: linear-gradient(135deg, #ff4d4f, #ff9c6e);
-}
-
-.puzzle-track.is-success .puzzle-progress,
-.slider-track.is-success .slider-progress {
-  background: linear-gradient(135deg, #52c41a, #13c2c2);
-}
-
-.puzzle-handle,
-.slider-handle {
-  position: absolute;
-  top: 2px;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  border: 0;
-  background: #fff;
-  color: #1677ff;
-  display: grid;
-  place-items: center;
-  cursor: grab;
-  touch-action: none;
-  -webkit-user-select: none;
-  user-select: none;
-  box-shadow: 0 6px 18px rgba(80, 140, 190, 0.22);
-  will-change: left;
-  z-index: 2;
-  font-size: 18px;
-  font-weight: 900;
-}
-
-.puzzle-handle {
-  left: 0;
-}
-
-.slider-track {
-  position: relative;
-  height: 44px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: rgba(231, 242, 250, 0.9);
-  color: #7890a2;
-  text-align: center;
-  line-height: 44px;
-  border: 1px solid rgba(120, 180, 220, 0.24);
-}
-
-.slider-progress {
-  position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #1677ff, #13c2c2);
-  transition: width 0.2s ease;
-}
-
-.slider-track.is-success .slider-progress {
-  background: linear-gradient(135deg, #52c41a, #13c2c2);
-}
-
-.slider-handle {
-  position: absolute;
-  top: 2px;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  border: 0;
-  background: #fff;
-  color: #1677ff;
-  display: grid;
-  place-items: center;
-  cursor: grab;
-  touch-action: none;
-  -webkit-user-select: none;
-  user-select: none;
-  box-shadow: 0 6px 18px rgba(80, 140, 190, 0.22);
-  will-change: left;
-  z-index: 2;
 }
 
 .error-stage {
@@ -976,7 +811,7 @@ a {
   -webkit-backdrop-filter: blur(18px) saturate(150%);
 }
 
-.search-fullscreen-bar .ant-input-affix-wrapper {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .search-fullscreen-bar .ant-input-affix-wrapper {
   border: 0 !important;
   background: rgba(255, 255, 255, 0.82) !important;
   box-shadow: none !important;
@@ -998,17 +833,17 @@ a {
   overflow: hidden;
 }
 
-.replica-blue-card.ant-card,
-.certificate-page-panel .ant-card,
-.certificate-page-panel .ant-table-wrapper,
-.certificate-page-panel .ant-table,
-.certificate-page-panel .ant-table-container {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .replica-blue-card.ant-card,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .certificate-page-panel .ant-card,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .certificate-page-panel .ant-table-wrapper,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .certificate-page-panel .ant-table,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .certificate-page-panel .ant-table-container {
   background: rgba(240, 248, 255, 0.72) !important;
 }
 
-.replica-blue-card .ant-card-head,
-.certificate-page-panel .ant-card-head,
-.certificate-page-panel .ant-table-thead > tr > th {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .replica-blue-card .ant-card-head,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .certificate-page-panel .ant-card-head,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .certificate-page-panel .ant-table-thead > tr > th {
   background: rgba(230, 245, 255, 0.84) !important;
 }
 
@@ -1190,6 +1025,9 @@ a {
 .detail-card {
   width: min(980px, 100%);
   margin: 0 auto;
+}
+
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .detail-card {
   background: #ffffff !important;
   border-radius: 18px !important;
   box-shadow: 0 12px 40px rgba(95, 151, 199, 0.08) !important;
@@ -1539,6 +1377,9 @@ a {
 .detail-card {
   width: min(960px, 100%);
   margin: 0 auto;
+}
+
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .detail-card {
   background: rgba(255, 255, 255, 0.94) !important;
 }
 
@@ -1763,7 +1604,7 @@ a {
 .profile-content,
 .profile-tabs {
   width: min(1120px, 100%);
-  margin: -54px auto 22px;
+  margin: 0 auto 22px;
   padding: 18px !important;
 }
 
@@ -1819,8 +1660,35 @@ a {
   text-align: center;
 }
 
-.profile-tabs {
-  margin-top: 0;
+.profile-title-block {
+  min-width: 0;
+  max-width: 100%;
+  justify-self: stretch;
+  overflow-wrap: anywhere;
+}
+
+.profile-identity-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-bottom: 8px;
+}
+
+.profile-identity-heading > * {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.profile-identity-heading .ant-tag {
+  margin-inline-end: 0;
+}
+
+@media (min-width: 901px) {
+  .profile-identity > .ant-avatar {
+    align-self: start;
+    margin-top: -32px;
+  }
 }
 
 .profile-identity {
@@ -1911,7 +1779,7 @@ a {
   margin: 10px 0 2px;
 }
 
-.soft-panel {
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .soft-panel {
   border-radius: 16px !important;
   background: rgba(247, 252, 255, 0.72) !important;
   border: 1px solid rgba(120, 180, 220, 0.18) !important;
@@ -2426,11 +2294,17 @@ a {
   max-width: 340px;
 }
 
-.activity-card,
-.training-card,
-.activity-list-card,
-.board-list-card,
-.activity-readable-card {
+@media (max-width: 360px) {
+  .board-list-toolbar {
+    flex-wrap: wrap;
+  }
+}
+
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .activity-card,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .training-card,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .activity-list-card,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .board-list-card,
+:where(body:not(:has(.site-public-app)), .showcase-hero-section) .activity-readable-card {
   background: rgba(255, 255, 255, 0.92) !important;
 }
 
@@ -2588,12 +2462,10 @@ a {
 }
 
 .uniform-activity-card {
-  min-height: 178px;
   width: 100%;
 }
 
 .uniform-activity-card .ant-card-body {
-  min-height: 178px;
   width: 100%;
 }
 
@@ -3122,10 +2994,6 @@ a {
     border-radius: 0 0 18px 18px;
   }
 
-  .profile-content {
-    margin-top: -36px;
-  }
-
   .activity-entry-grid {
     grid-template-columns: 1fr;
   }
@@ -3509,7 +3377,7 @@ svg {
     flex: 1 1 140px;
   }
 
-  .bits-card {
+  :where(body:not(:has(.site-public-app)), .showcase-hero-section) .bits-card {
     border-radius: 14px !important;
   }
 
@@ -3863,17 +3731,17 @@ svg {
     line-height: 1.7;
   }
 
-  .content-main-card,
-  .detail-card,
-  .notice-list-card,
-  .rank-table-card,
-  .profile-tabs,
-  .tracker-panel,
-  .activity-card,
-  .training-card,
-  .activity-list-card,
-  .board-list-card,
-  .activity-readable-card {
+  :where(body:not(:has(.site-public-app)), .showcase-hero-section) .content-main-card,
+  :where(body:not(:has(.site-public-app)), .showcase-hero-section) .detail-card,
+  :where(body:not(:has(.site-public-app)), .showcase-hero-section) .notice-list-card,
+  :where(body:not(:has(.site-public-app)), .showcase-hero-section) .rank-table-card,
+  :where(body:not(:has(.site-public-app)), .showcase-hero-section) .profile-tabs,
+  :where(body:not(:has(.site-public-app)), .showcase-hero-section) .tracker-panel,
+  :where(body:not(:has(.site-public-app)), .showcase-hero-section) .activity-card,
+  :where(body:not(:has(.site-public-app)), .showcase-hero-section) .training-card,
+  :where(body:not(:has(.site-public-app)), .showcase-hero-section) .activity-list-card,
+  :where(body:not(:has(.site-public-app)), .showcase-hero-section) .board-list-card,
+  :where(body:not(:has(.site-public-app)), .showcase-hero-section) .activity-readable-card {
     border-radius: 14px !important;
   }
 

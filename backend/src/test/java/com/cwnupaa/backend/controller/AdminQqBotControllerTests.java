@@ -13,7 +13,7 @@ class AdminQqBotControllerTests {
     final BotConfigService config=mock(BotConfigService.class);
     final BotRuntime runtime=mock(BotRuntime.class);
     final BotTaskService tasks=mock(BotTaskService.class);
-    final AdminQqBotController controller=new AdminQqBotController(config,runtime,tasks);
+    final AdminQqBotController controller=new AdminQqBotController(config,runtime,tasks,mock(BotIdentityDirectory.class));
     MockHttpServletRequest request(String role,String status){
         var r=new MockHttpServletRequest();var u=new UserProfileVO();u.setUserId(2L);u.setUserAccount("notbuiltin");u.setRole(role);u.setAccountStatus(status);u.setPermissions(List.of("manage_sys","manage_api","manage_permission"));r.setAttribute("user",u);return r;
     }
@@ -27,6 +27,7 @@ class AdminQqBotControllerTests {
             assertThatThrownBy(()->controller.tasks(r)).isInstanceOf(ResponseStatusException.class);
             assertThatThrownBy(()->controller.create(new BotTask(),r)).isInstanceOf(ResponseStatusException.class);
             assertThatThrownBy(()->controller.update("1",new BotTask(),r)).isInstanceOf(ResponseStatusException.class);
+            assertThatThrownBy(()->controller.setAlias("user","openid",null,r)).isInstanceOf(ResponseStatusException.class);
             assertThatThrownBy(()->controller.delete("1",r)).isInstanceOf(ResponseStatusException.class);
         }
         verifyNoInteractions(config,runtime,tasks);

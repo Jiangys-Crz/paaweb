@@ -13,7 +13,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
@@ -55,7 +54,7 @@ class ExternalBoardSubmissionFilterTests {
     @Test
     void teamHistoryUsesExactEventProblemAndTeamAndRespectsReplayTime() {
         LocalDateTime replayTime = LocalDateTime.of(2026, 10, 14, 12, 0);
-        long timePoint = replayTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        long timePoint = replayTime.atZone(ExternalBoardService.CONTEST_ZONE).toInstant().toEpochMilli();
         service.getBoardSubmissions(7L, 2, 10, "A", null, null, 42L, null, timePoint);
         assertThat(capturedQuery.getSqlSegment()).contains("board_id =", "problem_id =", "signup_team_id =", "submit_time <=", "ORDER BY submit_time DESC").doesNotContain("user_id =");
         assertThat(capturedQuery.getParamNameValuePairs().values()).containsExactlyInAnyOrder(7L, 42L, replayTime, "A", event.getEventStart(), event.getEventEnd());

@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { DownloadOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons';
-import { Alert, Button, Card, Col, Divider, Form, Input, InputNumber, Popconfirm, Row, Space, Switch, Table, Typography, Upload } from 'antd';
+import { Alert, Button, Card, Col, Divider, Form, Input, InputNumber, Popconfirm, Row, Space, Switch, Typography, Upload } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import {
   deleteExternalAwardGroup,
   downloadExternalAwardMembersTemplate,
@@ -18,7 +19,7 @@ import ExternalBoardAwardMembersPanel from './ExternalBoardAwardMembersPanel';
 type GroupEditor = { type: 'config'; group?: ExternalAwardGroup } | { type: 'members' | 'editMembers'; group: ExternalAwardGroup };
 
 const defaultAwards = { showMedals: true, showPodium: false, bestFemaleTeam: false, firstToSolve: false, solvedCount: false, customAwards: false };
-const emptyGroup = { name: '', gold: 0, silver: 0, bronze: 0, awards: defaultAwards };
+const emptyGroup = { name: '', gold: 0, silver: 0, bronze: 0, proportionalMedals: false, awards: defaultAwards };
 const medalFields = [['gold', '金牌'], ['silver', '银牌'], ['bronze', '铜牌']] as const;
 const awardFields = [
   ['showMedals', '金银铜牌'],
@@ -149,13 +150,20 @@ export default function ExternalBoardAwardGroupsPanel({ boardId }: { boardId: nu
           <Form.Item name="name" label="组别名称" rules={[{ required: true, whitespace: true, max: 100, message: '请输入 1–100 字的组别名称' }]}>
             <Input maxLength={100} placeholder="例如：联赛奖项、校内奖项" />
           </Form.Item>
-          <Row gutter={12}>
+          <Form.Item name="proportionalMedals" label="奖牌按比例实时计算" valuePropName="checked"
+            extra="仅计入本组参与评奖且有提交的参赛单位。金奖取有效参赛数的 10% 向上取整，银奖和铜奖分别为金奖名额的 2 倍和 3 倍。">
+            <Switch />
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate={(before, after) => before.proportionalMedals !== after.proportionalMedals}>
+            {({ getFieldValue }) => <Row gutter={12}>
             {medalFields.map(([key, label]) => <Col span={8} key={key}>
-              <Form.Item name={key} label={`${label}名额`} rules={[{ required: true, type: 'integer', min: 0, max: 100000, message: '请输入 0–100000 的整数' }]}>
-                <InputNumber min={0} max={100000} precision={0} style={{ width: '100%' }} />
+              <Form.Item name={key} label={`${label}固定名额`} rules={getFieldValue('proportionalMedals') ? []
+                : [{ required: true, type: 'integer', min: 0, max: 100000, message: '请输入 0–100000 的整数' }]}>
+                <InputNumber min={0} max={100000} precision={0} style={{ width: '100%' }} disabled={getFieldValue('proportionalMedals') || saving || undefined} />
               </Form.Item>
             </Col>)}
-          </Row>
+            </Row>}
+          </Form.Item>
           <Divider titlePlacement="left">奖项类型</Divider>
           <Row gutter={12}>
             {awardFields.map(([key, label]) => <Col span={12} key={key}>
@@ -204,7 +212,11 @@ export default function ExternalBoardAwardGroupsPanel({ boardId }: { boardId: nu
       pagination={false} locale={{ emptyText: '暂无评奖分组' }} columns={[
         { title: '组别名称', dataIndex: 'name' },
         { title: '参赛单位', dataIndex: 'participantCount', width: 90 },
-        ...medalFields.map(([key, label]) => ({ title: label, dataIndex: key, width: 64 })),
+        { title: '名额方式', width: 100, render: (_, group) => group.proportionalMedals ? '按比例' : '固定' },
+        ...medalFields.map(([key, label]) => ({
+          title: label, dataIndex: key, width: 64,
+          render: (count: number, group: ExternalAwardGroup) => group.proportionalMedals ? '—' : count,
+        })),
         { title: '操作', width: 290, render: (_, group) => <Space wrap>
           <Button size="small" disabled={busy} onClick={() => openEditor({ type: 'config', group })}>编辑</Button>
           <Button size="small" disabled={busy} onClick={() => openEditor({ type: 'editMembers', group })}>编辑名单</Button>

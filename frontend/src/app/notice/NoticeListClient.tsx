@@ -16,8 +16,9 @@ import { useEffect, useState } from 'react';
 import SiteHeader from '../components/SiteHeader';
 import PageLoader from '../components/PageLoader';
 import Link from 'next/link';
+import { compareNoticesNewestFirst, noticeListPath } from './noticeFeed';
 
-const { Title, Paragraph, Text } = Typography;
+const { Paragraph, Text } = Typography;
 
 interface NoticeItem {
   infoId: number | string;
@@ -40,13 +41,8 @@ interface NoticeListClientProps {
   type: 'notice' | 'news' | 'publicity';
 }
 
-const NoticeListClient = ({ type: defaultType }: NoticeListClientProps) => {
+const NoticeListClient = ({ type: routeType }: NoticeListClientProps) => {
   const router = useRouter();
-  const [routeType, setRouteType] = useState<'notice' | 'news' | 'publicity'>(defaultType);
-
-  useEffect(() => {
-    setRouteType(defaultType);
-  }, [defaultType]);
 
   const [keyword, setKeyword] = useState('');
   const [debouncedKeyword, setDebouncedKeyword] = useState('');
@@ -59,27 +55,23 @@ const NoticeListClient = ({ type: defaultType }: NoticeListClientProps) => {
   }, [keyword]);
 
   useEffect(() => {
+    const request = new AbortController();
     const fetchList = async () => {
       setLoading(true);
       try {
-        const res = await axios.get<{ code: number; data?: { records?: NoticeItem[] } }>('/api/notice/list', {
-          params: { type: routeType, keyword: debouncedKeyword || undefined }
-        });
-        const getTimestamp = (dateStr?: string) => {
-          if (!dateStr) return 0;
-          const d = new Date(dateStr);
-          return isNaN(d.getTime()) ? 0 : d.getTime();
-        };
-        const records = [...(res.data.data?.records || [])].sort((a, b) => (
-          getTimestamp(b.createTime) - getTimestamp(a.createTime)
-        ));
-        setList(records);
+        const res = await axios.get<{ code: number; data?: { records?: NoticeItem[] } }>(
+          `/api${noticeListPath(routeType, debouncedKeyword)}`, { signal: request.signal }
+        );
+        if (!request.signal.aborted) setList((res.data.data?.records ?? []).sort(compareNoticesNewestFirst));
+      } catch {
+        if (!request.signal.aborted) setList([]);
       } finally {
-        setLoading(false);
+        if (!request.signal.aborted) setLoading(false);
       }
     };
 
-    fetchList().catch(() => setLoading(false));
+    void fetchList();
+    return () => request.abort();
   }, [routeType, debouncedKeyword]);
 
   const active = noticeTabs.find(tab => tab.key === routeType) || noticeTabs[0];
@@ -90,8 +82,8 @@ const NoticeListClient = ({ type: defaultType }: NoticeListClientProps) => {
       <SiteHeader />
       <main className="content-page-shell">
         <section className="content-hero notice-hero content-hero-980">
-          <Tag className="bits-pill">NEWSROOM</Tag>
-          <Paragraph style={{ marginTop: 12 }}>通知、新闻、公示集中发布，重要信息不再散落。</Paragraph>
+          <Typography.Title className="content-hero-title">{active.label}</Typography.Title>
+          <Paragraph style={{ marginTop: 12 }}>PAA 竞赛管理平台</Paragraph>
         </section>
 
         <Card className="bits-card notice-list-card" variant="borderless" style={{ width: 'min(980px, 100%)', margin: '0 auto' }}>
@@ -100,7 +92,6 @@ const NoticeListClient = ({ type: defaultType }: NoticeListClientProps) => {
               centered
               activeKey={routeType}
               onChange={(key) => {
-                setRouteType(key as 'notice' | 'news' | 'publicity');
                 router.push(key === 'notice' ? '/notice' : '/' + key);
               }}
               items={noticeTabs.map(tab => ({

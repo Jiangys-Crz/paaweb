@@ -45,6 +45,7 @@ public class ResolverSettingsDTO {
         private Boolean showTeamPhoto = true;
         private Boolean showOrganization = true;
         private Boolean showMembers = true;
+        private Boolean showMedalLists = false;
     }
     private static ResponseStatusException invalid(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, message); }
     public void validate() {
@@ -66,7 +67,8 @@ public class ResolverSettingsDTO {
         if (display.rowsPerScreen == null || display.rowsPerScreen < 6 || display.rowsPerScreen > 30)
             throw invalid("每屏队伍数须为 6 至 30");
         if (display.theme == null || !Set.of("dark", "light").contains(display.theme) || display.showOrganizationLogo == null || display.showTeamPhoto == null
-                || display.showOrganization == null || display.showMembers == null) throw invalid("滚榜展示设置无效");
+                || display.showOrganization == null || display.showMembers == null || display.showMedalLists == null)
+            throw invalid("滚榜展示设置无效");
         validateNameTemplate(display.nameTemplate);
     }
     private static void validateNameTemplate(String value) {

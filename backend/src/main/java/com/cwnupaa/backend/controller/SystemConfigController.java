@@ -1,24 +1,19 @@
 package com.cwnupaa.backend.controller;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cwnupaa.backend.common.Result;
 import com.cwnupaa.backend.dto.IdentityReviewConfigDTO;
 import com.cwnupaa.backend.dto.ObjectStorageConfigDTO;
 import com.cwnupaa.backend.dto.SmtpConfigDTO;
-import com.cwnupaa.backend.entity.AdminPermissions;
 import com.cwnupaa.backend.mapper.AdminPermissionsMapper;
 import com.cwnupaa.backend.service.FileStorageService;
 import com.cwnupaa.backend.service.SystemConfigService;
+import com.cwnupaa.backend.utils.PermissionGrants;
 import com.cwnupaa.backend.utils.SecurityUtils;
 import com.cwnupaa.backend.vo.UserProfileVO;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/admin/system-config")
@@ -26,16 +21,13 @@ public class SystemConfigController {
     private final SystemConfigService systemConfigService;
     private final FileStorageService fileStorageService;
     private final AdminPermissionsMapper adminPermissionsMapper;
-    private final ObjectMapper objectMapper;
 
     public SystemConfigController(SystemConfigService systemConfigService,
                                   FileStorageService fileStorageService,
-                                  AdminPermissionsMapper adminPermissionsMapper,
-                                  ObjectMapper objectMapper) {
+                                  AdminPermissionsMapper adminPermissionsMapper) {
         this.systemConfigService = systemConfigService;
         this.fileStorageService = fileStorageService;
         this.adminPermissionsMapper = adminPermissionsMapper;
-        this.objectMapper = objectMapper;
     }
 
     @GetMapping("/smtp")
@@ -120,15 +112,8 @@ public class SystemConfigController {
         if (user == null) throw new IllegalArgumentException("未登录或会话已失效");
         if (("supper_admin".equals(user.getRole()) || "super_admin".equals(user.getRole()))
                 && "admin".equals(user.getUserAccount())) return user;
-        AdminPermissions row = adminPermissionsMapper.selectOne(
-                new QueryWrapper<AdminPermissions>().eq("user_id", user.getUserId()));
-        if (row != null && StringUtils.hasText(row.getPermissions())) {
-            try {
-                List<String> permissions = objectMapper.readValue(row.getPermissions(), new TypeReference<List<String>>() {});
-                if (permissions.contains("manage_sys")) return user;
-            } catch (Exception ignored) {
-            }
-        }
+        if (PermissionGrants.effective(adminPermissionsMapper, user.getUserId(), user.getRole(), user.getUserAccount())
+                .contains("manage_sys")) return user;
         throw new IllegalArgumentException("无权限操作系统配置");
     }
 

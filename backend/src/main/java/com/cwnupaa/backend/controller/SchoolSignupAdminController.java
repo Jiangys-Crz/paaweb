@@ -1,5 +1,8 @@
 package com.cwnupaa.backend.controller;
 
+import com.cwnupaa.backend.utils.UserDirectory;
+import com.cwnupaa.backend.service.QqAvatarService;
+
 import com.cwnupaa.backend.utils.AdvisorNames;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -13,6 +16,7 @@ import com.cwnupaa.backend.service.EventSignupNotificationService;
 import com.cwnupaa.backend.service.EventSignupPolicy;
 import com.cwnupaa.backend.service.SignupTeamIdentityService;
 import com.cwnupaa.backend.service.SignupCredentialService;
+import com.cwnupaa.backend.service.SchoolAdminScope;
 import com.cwnupaa.backend.utils.Md5Util;
 import com.cwnupaa.backend.utils.SecurityUtils;
 import com.cwnupaa.backend.utils.StudentNumberValidator;
@@ -73,6 +77,7 @@ public class SchoolSignupAdminController {
     @Autowired private SecurityAuditService securityAuditService;
     @Autowired private FileAccessPolicy fileAccessPolicy;
     @Autowired private CertificateGrantService certificateGrantService;
+    @Autowired private SchoolAdminScope schoolAdminScope;
 
     @GetMapping("/admin/school-signup/school-profile")
     public Result<Map<String, Object>> getSchoolProfile(HttpServletRequest request) {
@@ -268,12 +273,8 @@ public class SchoolSignupAdminController {
         QueryWrapper<Users> wrapper = new QueryWrapper<>();
         wrapper.eq("role", "student");
         applySchoolScope(wrapper, schoolId, null, null);
-        wrapper.and(w -> w.like("user_account", keyword)
-                .or().like("number_id", keyword)
-                .or().like("email", keyword)
-                .or().like("real_name", keyword)
-                .or().like("user_name", keyword));
-        wrapper.last("LIMIT 30");
+        UserDirectory.match(wrapper, keyword);
+        wrapper.orderByAsc("real_name", "user_id").last("LIMIT 30");
 
         return Result.success(userMapper.selectList(wrapper).stream().map(this::convertUserToVo).collect(Collectors.toList()));
     }
@@ -296,6 +297,7 @@ public class SchoolSignupAdminController {
         if (emailChanged) return Result.error(403, "学校报名管理不能修改登录邮箱，请使用账号安全中心或联系系统管理员");
         if ("teacher".equals(user.getRole()) || "teacher".equals(user.getEduBg())) return Result.error("身份类型不合法");
         Long previousPhoto = target.getIdPhotoFileId();
+        Long previousAvatar = target.getAvatarFileId();
         target.setRole("student");
         if (user.getUserName() != null) target.setUserName(user.getUserName());
         if (user.getEmail() != null) target.setEmail(user.getEmail());
@@ -327,9 +329,21 @@ public class SchoolSignupAdminController {
             target.setIdPhotoUpdatedAt(LocalDateTime.now());
         }
 
+        if (user.getAvatarFileId()!=null && !user.getAvatarFileId().equals(previousAvatar)) {
+            String error=fileAccessPolicy.validatePublicFile(user.getAvatarFileId(),operator,true);
+            if (error!=null) return Result.error(error);
+            target.setAvatarFileId(user.getAvatarFileId());
+        }
+        boolean changeAvatarPreference=user.getQqNumber()!=null || user.getAvatarSource()!=null;
+        if (changeAvatarPreference) {
+            String error=QqAvatarService.apply(target,user.getQqNumber(),user.getAvatarSource());
+            if (error!=null) return Result.error(error);
+            userMapper.updateAvatarPreference(target.getUserId(),target.getQqNumber(),target.getAvatarSource());
+        }
         userMapper.updateById(target);
         if ("normal".equals(target.getAccountStatus()) && (user.getRealName() != null || user.getNumberId() != null || user.getMajorId() != null)) certificateGrantService.linkCertificatesToUser(target.getUserId(), target.getNumberId(), null);
         securityAuditService.record(operator.getUserId(), target.getUserId(), "school-student-update", List.of("profile"));
+        if (!Objects.equals(previousAvatar,target.getAvatarFileId())) fileAccessPolicy.deleteIfUnreferenced(previousAvatar,operator);
         if (!Objects.equals(previousPhoto, target.getIdPhotoFileId())) fileAccessPolicy.deleteIfUnreferenced(previousPhoto, operator);
         return Result.success("更新成功");
     }
@@ -488,13 +502,11 @@ public class SchoolSignupAdminController {
         Long schoolId = requireManagedUniversityId(request);
         if (schoolId == null) return Result.error(403, "无学校报名管理员权限");
 
-        List<TeamVO> teams = teamMapper.selectList(new QueryWrapper<Team>().orderByDesc("team_id")).stream()
-                .filter(team -> {
-                    Users leader = userMapper.selectById(team.getLeaderId());
-                    return leader != null && isUserInUniversity(leader, schoolId);
-                })
-                .map(this::assembleTeamVO)
-                .collect(Collectors.toList());
+        List<TeamVO> teams = new ArrayList<>();
+        for (Team team : teamMapper.selectList(new QueryWrapper<Team>().orderByDesc("team_id"))) {
+            List<Users> members = schoolTeamMembers(team, schoolId);
+            if (!members.isEmpty()) teams.add(assembleTeamVO(team, members));
+        }
         return Result.success(teams);
     }
 
@@ -529,10 +541,7 @@ public class SchoolSignupAdminController {
 
         Team team = teamId == null ? new Team() : teamMapper.selectById(teamId);
         if (team == null) return Result.error("队伍不存在");
-        if (teamId != null) {
-            Users oldLeader = userMapper.selectById(team.getLeaderId());
-            if (oldLeader == null || !isUserInUniversity(oldLeader, schoolId)) return Result.error("只能管理本校队伍");
-        }
+        if (teamId != null && schoolTeamMembers(team, schoolId).isEmpty()) return Result.error("只能管理本校队伍");
 
         team.setTeamName(teamName);
         team.setIntroduce(introduce);
@@ -560,8 +569,7 @@ public class SchoolSignupAdminController {
         Long teamId = params.get("teamId");
         Team team = teamMapper.selectById(teamId);
         if (team == null) return Result.error("队伍不存在");
-        Users leader = userMapper.selectById(team.getLeaderId());
-        if (leader == null || !isUserInUniversity(leader, schoolId)) return Result.error("只能删除本校队伍");
+        if (schoolTeamMembers(team, schoolId).isEmpty()) return Result.error("只能删除本校队伍");
         teamMemberMapper.delete(new QueryWrapper<TeamMember>().eq("team_id", teamId));
         teamMapper.deleteById(teamId);
         return Result.success("删除成功");
@@ -604,8 +612,8 @@ public class SchoolSignupAdminController {
             for (SignupTeam signup : signupTeamMapper.selectList(wrapper)) {
                 List<SignupTeamDetail> details = getSignupDetailsOrdered(signup.getSignupId());
                 List<Users> members = loadUsersForDetails(details);
-                Users leader = members.isEmpty() ? null : members.get(0);
-                if (leader == null || !isUserInUniversity(leader, schoolId)) continue;
+                if (!areSchoolMembers(members, details.size(), schoolId)) continue;
+                Users leader = members.getFirst();
                 if (!matchesSignupKeyword(keyword, leader, signup.getTeamName(), members)) continue;
                 if ("detail".equals(viewType)) {
                     for (int i = 0; i < members.size(); i++) {
@@ -874,38 +882,11 @@ public class SchoolSignupAdminController {
     }
 
     private Long requireManagedUniversityId(HttpServletRequest request) {
-        UserProfileVO user = getSessionUser(request);
-        if (user == null || !"normal".equals(user.getAccountStatus()) || !"school_admin".equals(user.getRole())) return null;
-        return resolveManagedUniversityId(user.getUserId());
-    }
-
-    private Long resolveManagedUniversityId(Long userId) {
-        SchoolAdminApplication approved = schoolAdminApplicationMapper.selectOne(new QueryWrapper<SchoolAdminApplication>()
-                .eq("user_id", userId)
-                .eq("status", "approved")
-                .orderByDesc("audit_time", "create_time")
-                .last("LIMIT 1"));
-        if (approved != null && approved.getUniversityId() != null) return approved.getUniversityId();
-        Users user = userMapper.selectById(userId);
-        return user == null ? null : resolveUniversityIdByUser(user);
-    }
-
-    private Long resolveSchoolIdByUser(Users user) {
-        if (user == null || user.getMajorId() == null) return null;
-        Major major = majorMapper.selectById(user.getMajorId());
-        return major == null ? null : major.getSchoolId();
-    }
-
-    private Long resolveUniversityIdByUser(Users user) {
-        Long schoolId = resolveSchoolIdByUser(user);
-        if (schoolId == null) return null;
-        School school = schoolMapper.selectById(schoolId);
-        return school == null ? null : school.getUniversityId();
+        return schoolAdminScope.requireUniversityId(request);
     }
 
     private boolean isUserInUniversity(Users user, Long universityId) {
-        Long userUniversityId = resolveUniversityIdByUser(user);
-        return userUniversityId != null && userUniversityId.equals(universityId);
+        return schoolAdminScope.containsUser(user, universityId);
     }
 
     private boolean isSchoolInUniversity(Long schoolId, Long universityId) {
@@ -979,7 +960,8 @@ public class SchoolSignupAdminController {
         UserProfileVO vo = new UserProfileVO();
         BeanUtils.copyProperties(user, vo);
         vo.setPassword(null);
-        if (user.getAvatarFileId() != null) {
+        if (QqAvatarService.usesQq(user)) vo.setAvatarUrl(QqAvatarService.url(user));
+        else if (user.getAvatarFileId() != null) {
             FileSystem fs = fileSystemMapper.selectById(user.getAvatarFileId());
             if (fs != null) vo.setAvatarUrl("/api" + fs.getUrl());
         }
@@ -1006,19 +988,25 @@ public class SchoolSignupAdminController {
         }
     }
 
-    private TeamVO assembleTeamVO(Team team) {
+    private List<Users> schoolTeamMembers(Team team, Long schoolId) {
+        if (team.getLeaderId() == null) return List.of();
+        List<Long> memberIds = collectTeamMemberIds(team,
+                teamMemberMapper.selectList(new QueryWrapper<TeamMember>().eq("team_id", team.getTeamId()).eq("status", "1")));
+        List<Users> members = loadUsersByIdsInOrder(memberIds);
+        return areSchoolMembers(members, memberIds.size(), schoolId) ? members : List.of();
+    }
+
+    private TeamVO assembleTeamVO(Team team, List<Users> users) {
         TeamVO vo = new TeamVO();
         BeanUtils.copyProperties(team, vo);
-        Users leader = userMapper.selectById(team.getLeaderId());
-        if (leader != null) vo.setLeaderName(leader.getRealName());
-        List<Long> memberIds = collectTeamMemberIds(team, teamMemberMapper.selectList(new QueryWrapper<TeamMember>().eq("team_id", team.getTeamId()).eq("status", "1")));
-        List<TeamMemberVO> members = loadUsersByIdsInOrder(memberIds).stream().map(user -> {
+        vo.setLeaderName(users.getFirst().getRealName());
+        List<TeamMemberVO> members = users.stream().map(user -> {
             TeamMemberVO member = new TeamMemberVO();
             member.setUserId(user.getUserId());
             member.setUserName(user.getUserName());
             member.setRealName(user.getRealName());
             member.setNumberId(user.getNumberId());
-            if (user.getAvatarFileId() != null) member.setAvatarUrl("/api/file/image/" + user.getAvatarFileId());
+            member.setAvatarUrl(QqAvatarService.url(user));
             return member;
         }).collect(Collectors.toList());
         vo.setMembers(members);
@@ -1157,8 +1145,13 @@ public class SchoolSignupAdminController {
     }
 
     private boolean isSignupTeamInSchool(SignupTeam signup, Long schoolId) {
-        List<Users> members = loadUsersForDetails(getSignupDetailsOrdered(signup.getSignupId()));
-        return !members.isEmpty() && members.stream().allMatch(member -> isUserInUniversity(member, schoolId));
+        List<SignupTeamDetail> details = getSignupDetailsOrdered(signup.getSignupId());
+        return areSchoolMembers(loadUsersForDetails(details), details.size(), schoolId);
+    }
+
+    private boolean areSchoolMembers(List<Users> members, int expectedCount, Long schoolId) {
+        return !members.isEmpty() && members.size() == expectedCount
+                && members.stream().allMatch(member -> isUserInUniversity(member, schoolId));
     }
 
     private Map<String, String> getSignupTeamEmailTargets(Long signupId) {

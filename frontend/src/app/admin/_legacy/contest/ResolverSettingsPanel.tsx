@@ -1,19 +1,24 @@
 'use client';
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Card, Col, Form, Input, InputNumber, Radio, Row, Space, Switch, Tabs, message } from 'antd';
+import { Alert, Button, Card, Col, ConfigProvider, Form, Input, InputNumber, Radio, Row, Space, Switch, Tabs, message } from 'antd';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import ResolverPhotoManager from './ResolverPhotoManager';
 import AwardTeamSelector, { type AwardParticipants } from './AwardTeamSelector';
+import BoardResolver from '@/app/components/BoardResolver';
+
+const resolverPreviewTheme = { inherit: false };
+const resolverPreviewModal = {};
 
 export const defaultResolverSettings = () => ({
   awards: { showMedals: true, showPodium: true, championLabel: '冠军 Champion', runnerUpLabel: '亚军 Runner-up', secondRunnerUpLabel: '季军 Second Runner-up', firstToSolve: false, solvedCount: false, bestFemaleTeam: false, bestFemaleLabel: '最佳女队 Best Female', goldLabel: 'Gold Medal', silverLabel: 'Silver Medal', bronzeLabel: 'Bronze Medal', customAwards: [] },
-  display: { rowsPerScreen: 12, nameTemplate: '{org.name}: {team.name}', theme: 'dark' as const, showOrganizationLogo: true, showTeamPhoto: true, showOrganization: true, showMembers: true },
+  display: { rowsPerScreen: 12, nameTemplate: '{org.name}: {team.name}', theme: 'dark' as const, showOrganizationLogo: true, showTeamPhoto: true, showOrganization: true, showMembers: true, showMedalLists: false },
 });
 
 export default function ResolverSettingsPanel({ boardId, passwordSet }: { boardId: number; passwordSet: boolean }) {
   const [participants, setParticipants] = useState<AwardParticipants>({ rankUnavailable: true, participants: [] });
   const [participantsLoading, setParticipantsLoading] = useState(true);
+  const [preview, setPreview] = useState<{ compact: boolean } | null>(null);
   useEffect(() => {
     let active = true;
     setParticipantsLoading(true);
@@ -30,7 +35,9 @@ export default function ResolverSettingsPanel({ boardId, passwordSet }: { boardI
   const awardName = (key: string) => ['resolverSettings', 'awards', key];
   const displayName = (key: string) => ['resolverSettings', 'display', key];
   return <div>
-    <Alert type="info" showIcon title={`数据来源：当前外榜（ID：${boardId}）`} description="滚榜使用此外榜的题目、提交记录和封榜时间；比赛时间和解封状态请在“外榜配置”中修改。" style={{ marginBottom: 16 }} />
+    <Alert type="info" showIcon title={`数据来源：当前外榜（ID：${boardId}）`} description="滚榜使用此外榜的题目、提交记录和封榜时间。测试使用已保存的配置。"
+      action={<Button onClick={() => setPreview({ compact: window.matchMedia('(max-width: 767px), (max-width: 960px) and (max-height: 540px)').matches })}>测试滚榜</Button>}
+      style={{ marginBottom: 16 }} />
     <Tabs items={[
       { key: 'basic', label: '基本设置与照片', forceRender: true, children: <>
         <Space align="start" size="large">
@@ -56,8 +63,16 @@ export default function ResolverSettingsPanel({ boardId, passwordSet }: { boardI
           <Form.Item name={awardName(key)} label={`${label}奖项名称`} rules={[{ required: true, whitespace: true }, { max: 100 }]}><Input maxLength={100} /></Form.Item>
         </Col>)}</Row>
         <Form.Item name={awardName('showMedals')} label="展示金银铜奖项" valuePropName="checked"><Switch /></Form.Item>
+        <Form.Item name="proportionalMedals" label="总榜奖牌按比例实时计算" valuePropName="checked"
+          extra="仅计入有提交的正式参赛单位。金奖取有效参赛数的 10% 向上取整，银奖和铜奖分别为金奖名额的 2 倍和 3 倍。">
+          <Switch />
+        </Form.Item>
         <Row gutter={12}>{[['gold', '金牌'], ['silver', '银牌'], ['bronze', '铜牌']].map(([key, label]) => <Col span={8} key={key}>
-          <Form.Item name={key} label={`${label}数量`}><InputNumber min={0} precision={0} /></Form.Item>
+          <Form.Item noStyle shouldUpdate={(before, after) => before.proportionalMedals !== after.proportionalMedals}>
+            {({ getFieldValue }) => <Form.Item name={key} label={`${label}固定数量`}>
+              <InputNumber min={0} precision={0} disabled={getFieldValue('proportionalMedals') || undefined} />
+            </Form.Item>}
+          </Form.Item>
           <Form.Item name={awardName(`${key}Label`)} label={`${label}奖项名称`} rules={[{ required: true, whitespace: true }, { max: 100 }]}><Input maxLength={100} /></Form.Item>
         </Col>)}</Row>
         <Row gutter={16} align="top">
@@ -83,8 +98,13 @@ export default function ResolverSettingsPanel({ boardId, passwordSet }: { boardI
         } }]}><Input maxLength={200} placeholder="{org.name}: {team.name}" /></Form.Item>
         <Form.Item name={displayName('theme')} hidden><Input /></Form.Item>
         <p>滚榜、获奖照片和获奖名单均使用暗色主题。</p>
-        <Row gutter={24}>{[['showOrganizationLogo', '显示组织 LOGO'], ['showTeamPhoto', '展示获奖照片'], ['showOrganization', '显示组织名称'], ['showMembers', '显示队员信息']].map(([key, label]) => <Col span={12} key={key}><Form.Item name={displayName(key)} label={label} valuePropName="checked"><Switch /></Form.Item></Col>)}</Row>
+        <Row gutter={24}>{[['showOrganizationLogo', '显示组织 LOGO'], ['showTeamPhoto', '展示获奖照片'], ['showOrganization', '显示组织名称'], ['showMembers', '显示队员信息'], ['showMedalLists', '展示金银铜获奖队伍列表']].map(([key, label]) => <Col span={12} key={key}><Form.Item name={displayName(key)} label={label} valuePropName="checked"><Switch /></Form.Item></Col>)}</Row>
       </> },
     ]} />
+    {preview && (
+      <ConfigProvider theme={resolverPreviewTheme} modal={resolverPreviewModal}>
+        <BoardResolver boardId={String(boardId)} unfrozen={false} compact={preview.compact} preview onClose={() => setPreview(null)} />
+      </ConfigProvider>
+    )}
   </div>;
 }

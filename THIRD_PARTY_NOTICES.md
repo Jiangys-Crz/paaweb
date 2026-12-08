@@ -32,6 +32,8 @@
 - 许可：**SIL Open Font License 1.1**。
 - 字体随附的版权与完整许可：[OFL.txt](backend/src/main/resources/fonts/OFL.txt)。请在再次分发字体时保留该文件，遵守其中保留字体名称与字体独立销售等条件。
 
+QQ 机器人图片中的平台标签使用字体子集 `backend/src/main/resources/qqbot/platform-labels.ttf`。其版权归 Adobe 所有，随包附有 [SIL Open Font License 1.1](backend/src/main/resources/qqbot/platform-labels-OFL.txt)。
+
 ## EB Garamond 字体
 
 - 位置为 `backend/src/main/resources/fonts/EBGaramond-Regular.ttf`，用于证书英文字母和数字排版。

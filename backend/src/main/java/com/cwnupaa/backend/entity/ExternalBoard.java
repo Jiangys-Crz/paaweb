@@ -11,7 +11,13 @@ public class ExternalBoard {
     @TableId(type = IdType.AUTO)
     private Long boardId;
     private Long eventId;
+    private String type;
+    private Integer isTeam;
+    private Integer scorePrecision;
     private String name;
+    private String season;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    private String practiceUrl;
     private String overallGroupName;
     @TableField("is_external_open")
     private Boolean externalOpen;
@@ -33,4 +39,22 @@ public class ExternalBoard {
     private Double resolverSpeed;
     private String resolverSettings;
     private String resolverPasswordHash;
+
+    public Event toStandaloneEvent() {
+        Event event = new Event();
+        event.setName(name);
+        event.setType(type);
+        event.setIsTeam(isTeam);
+        event.setExternalBoardScorePrecision(scorePrecision);
+        event.setStatus(1);
+        event.setEventStart(actualStartTime);
+        event.setEventEnd(actualEndTime);
+        event.setActualStartTime(actualStartTime);
+        event.setActualEndTime(actualEndTime);
+        event.setFreezeTime(freezeTime);
+        event.setExternalOpen(externalOpen);
+        event.setUnfrozen(unfrozen);
+        event.setMedalConfig(medalConfig);
+        return event;
+    }
 }

@@ -3,10 +3,13 @@ package com.cwnupaa.backend.service;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import com.cwnupaa.backend.dto.SmtpConfigDTO;
+import jakarta.mail.Multipart;
+import jakarta.mail.Part;
 import jakarta.mail.Session;
 import jakarta.mail.internet.MimeMessage;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
+import java.time.LocalDateTime;
 import java.util.Properties;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -14,6 +17,45 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 class EmailServiceTests {
+
+    @Test
+    void accountBanEmailUsesAssociationTemplateAndKeepsPlainTextAlternative() throws Exception {
+        EmailService service = new EmailService();
+        JavaMailSender sender = mock(JavaMailSender.class);
+        SystemConfigService configs = mock(SystemConfigService.class);
+        MimeMessage message = new MimeMessage(Session.getInstance(new Properties()));
+        ReflectionTestUtils.setField(service, "defaultMailSender", sender);
+        ReflectionTestUtils.setField(service, "systemConfigService", configs);
+        ReflectionTestUtils.setField(service, "defaultFromEmail", "sender@example.invalid");
+        when(configs.getSmtpConfig()).thenReturn(new SmtpConfigDTO());
+        when(sender.createMimeMessage()).thenReturn(message);
+
+        service.sendAccountBanEmail("user@example.invalid", "张<三>", LocalDateTime.of(2026, 12, 3, 18, 30),
+                "原因 <b> & 后续\r\n请联系管理员");
+        verify(sender).send(message);
+        message.saveChanges();
+
+        assertThat(message.getSubject()).isEqualTo("【PAAWeb】账号封禁通知");
+        assertThat(findTextPart(message, "text/html"))
+                .contains("https://example.com/paa-logo.svg", "你好，<strong>张&lt;三&gt;</strong>：", "text-indent: 2em",
+                        "封禁原因", "原因 &lt;b&gt; &amp; 后续<br>请联系管理员", "解封时间（北京时间）",
+                        "2026-12-03 18:30:00", "到期后系统将自动解除本次封禁", "此邮件由PAAWeb系统自动发送")
+                .doesNotContain("<b>");
+        assertThat(findTextPart(message, "text/plain"))
+                .contains("你好，张<三>：", "封禁原因：原因 <b> & 后续", "解封时间（北京时间）：2026-12-03 18:30:00");
+    }
+
+    private static String findTextPart(Part part, String mimeType) throws Exception {
+        if (part.isMimeType(mimeType)) return (String) part.getContent();
+        if (part.isMimeType("multipart/*")) {
+            Multipart multipart = (Multipart) part.getContent();
+            for (int i = 0; i < multipart.getCount(); i++) {
+                String found = findTextPart(multipart.getBodyPart(i), mimeType);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
 
     @Test
     void signupDeliveryPropagatesSmtpFailureToTheRetryWorker() {

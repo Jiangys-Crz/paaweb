@@ -56,7 +56,7 @@ export default function ActivityIntroDetailPage() {
               </div>
               <Divider style={{ margin: '0 0 24px 0' }} />
               <div className="center-readable">
-                <MarkdownContent content={data.intro} />
+                <MarkdownContent readingControls content={data.intro} />
               </div>
             </Card>
           )}

@@ -10,6 +10,14 @@ public class LeaderboardVO {
 
     private String role;
 
+    private Integer ratedCount;
+    private Integer maxRating;
+    public Integer getRating() { return ratingAll; }
+    public Integer getRatedCount() { return ratedCount; }
+    public void setRatedCount(Integer ratedCount) { this.ratedCount = ratedCount; }
+    public Integer getMaxRating() { return maxRating; }
+    public void setMaxRating(Integer maxRating) { this.maxRating = maxRating; }
+
     private Integer ratingAll;
     private Integer ratingContest;
     private Integer ratingCertificate;

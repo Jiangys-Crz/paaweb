@@ -1,0 +1,75 @@
+.wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 214px), 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.card {
+  --ink: #315d9a;
+  --tint: #e7effb;
+  --edge: #d7e3f3;
+  --wash: #f7faff;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px;
+  gap: 14px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--edge);
+  border-top: 3px solid var(--ink);
+  border-radius: 12px;
+  background: linear-gradient(to bottom, var(--wash), white 72%);
+}
+.gold { --ink: #855600; --tint: #f9e8b9; --edge: #ead5a4; --wash: #fffbf0; }
+.silver { --ink: #4e637e; --tint: #e3eaf3; --edge: #d3deeb; --wash: #f6f8fb; }
+.bronze { --ink: #944e25; --tint: #f5dfce; --edge: #e7ccb9; --wash: #fff7ef; }
+.merit { --ink: #186e60; --tint: #d9eee7; --edge: #c2e2d7; --wash: #f1faf6; }
+.header, .footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.icon {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-inline-end: 2px;
+  border-radius: 8px;
+  background: var(--tint);
+  color: var(--ink);
+  font-size: 18px;
+}
+.source, .scope {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.source { background: #ecf6f1; color: #21675a; }
+.scope { background: #eff2f6; color: #44566c; }
+.description { flex: 1; }
+.description h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.6; color: #233243; }
+.description p { margin: 6px 0 0; font-size: 13px; line-height: 1.5; color: #596b7e; }
+.footer { justify-content: space-between; padding-top: 12px; border-top: 1px solid var(--edge); }
+.footer strong {
+  padding: 3px 8px;
+  background: var(--tint);
+  color: var(--ink);
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.footer time { color: #556579; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 640px) {
+  .wall { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .card { gap: 10px; padding: 10px; border-radius: 8px; }
+  .header { gap: 4px; }
+  .icon { width: 24px; height: 24px; margin: 0; font-size: 14px; border-radius: 5px; }
+  .source, .scope { padding: 2px 4px; font-size: 11px; }
+  .description h3 { font-size: 14px; }
+  .footer { gap: 4px 8px; padding-top: 8px; }
+}

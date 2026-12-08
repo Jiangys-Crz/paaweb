@@ -1,5 +1,8 @@
 package com.cwnupaa.backend.controller;
 
+import com.cwnupaa.backend.utils.UserDirectory;
+import com.cwnupaa.backend.service.QqAvatarService;
+
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -7,6 +10,7 @@ import com.cwnupaa.backend.common.Result;
 import com.cwnupaa.backend.entity.*;
 import com.cwnupaa.backend.mapper.*;
 import com.cwnupaa.backend.service.EmailService;
+import com.cwnupaa.backend.service.LuoguAccountResolver;
 import com.cwnupaa.backend.service.AuthStateChangeService;
 import com.cwnupaa.backend.service.AccountSecurityService;
 import com.cwnupaa.backend.service.SecurityAuditService;
@@ -29,6 +33,7 @@ import com.cwnupaa.backend.dto.UserImportDTO;
 import com.cwnupaa.backend.utils.Md5Util;
 import com.cwnupaa.backend.utils.SecurityUtils;
 import com.cwnupaa.backend.utils.StudentNumberValidator;
+import com.cwnupaa.backend.utils.TextUtils;
 import jakarta.servlet.http.HttpServletRequest;
 
 import java.time.LocalDateTime;
@@ -74,15 +79,17 @@ public class AdminUserController {
 
     @Autowired
     private OjUserAccountMapper ojUserAccountMapper;
+    @Autowired private LuoguAccountResolver luoguAccounts;
 
     @GetMapping("/list")
-    public Result<Page<UserProfileVO>> getUserList(@RequestParam(defaultValue = "1") Integer current, @RequestParam(defaultValue = "10") Integer size, @RequestParam(required = false) String keyword, @RequestParam(required = false) Long universityId, @RequestParam(required = false) Long schoolId, @RequestParam(required = false) Long majorId, @RequestParam(required = false) Integer gender, @RequestParam(required = false) String gradeYear, @RequestParam(required = false) Integer isEnrolledStu, @RequestParam(required = false) String roleFilter, @RequestParam(required = false) String accountStatus) {
+    public Result<Page<UserProfileVO>> getUserList(@RequestParam(defaultValue = "1") Integer current, @RequestParam(defaultValue = "10") Integer size, @RequestParam(required = false) String keyword, @RequestParam(required = false) Long universityId, @RequestParam(required = false) Long schoolId, @RequestParam(required = false) Long majorId, @RequestParam(required = false) Integer gender, @RequestParam(required = false) String gradeYear, @RequestParam(required = false) Integer isEnrolledStu, @RequestParam(required = false) String roleFilter, @RequestParam(required = false) String accountStatus, @RequestParam(defaultValue = "false") boolean identityOnly) {
 
         Page<Users> page = new Page<>(SecurityUtils.normalizePage(current), SecurityUtils.clampPageSize(size));
         QueryWrapper<Users> wrapper = new QueryWrapper<>();
 
         if (StringUtils.hasText(keyword)) {
-            wrapper.and(w -> w.like("number_id", keyword).or().like("user_account", keyword).or().like("real_name", keyword).or().like("user_name", keyword).or().like("email", keyword).or().like("phone", keyword));
+            if (identityOnly) UserDirectory.match(wrapper, keyword);
+            else wrapper.and(w -> w.like("number_id", keyword).or().like("user_account", keyword).or().like("real_name", keyword).or().like("user_name", keyword).or().like("email", keyword).or().like("phone", keyword));
         }
 
         if (gender != null) wrapper.eq("gender", gender);
@@ -145,10 +152,13 @@ public class AdminUserController {
     private com.cwnupaa.backend.service.UserBanService userBanService;
 
     @GetMapping("/ban/search")
-    public Result<List<UserProfileVO>> searchBanUsers(@RequestParam String numberId) {
-        if (!StringUtils.hasText(numberId)) return Result.error("请输入学号");
-        return Result.success(userMapper.selectList(new QueryWrapper<Users>()
-                .eq("number_id", numberId.trim()).orderByAsc("user_id").last("LIMIT 50"))
+    public Result<List<UserProfileVO>> searchBanUsers(@RequestParam(required = false) String keyword,
+                                                       @RequestParam(required = false) String numberId) {
+        String key = StringUtils.hasText(keyword) ? keyword : numberId;
+        if (!StringUtils.hasText(key)) return Result.success(List.of());
+        QueryWrapper<Users> query = new QueryWrapper<>();
+        UserDirectory.match(query, key);
+        return Result.success(userMapper.selectList(query.orderByAsc("user_id").last("LIMIT 50"))
                 .stream().map(this::convertToVo).collect(Collectors.toList()));
     }
 
@@ -179,6 +189,7 @@ public class AdminUserController {
         if (!SecurityUtils.hasPermission(operator, "manage_user")) return Result.error(403, "无用户管理权限");
         if (list == null || list.isEmpty()) return Result.error("导入数据为空");
 
+        userMapper.lockIdentityKey("admin:import-users");
         int successCount = 0;
         int skipCount = 0;
         List<Long> createdUserIds = new ArrayList<>();
@@ -190,16 +201,17 @@ public class AdminUserController {
 
         for (UserImportDTO dto : list) {
             try {
-                if (!StringUtils.hasText(dto.getUniversityName())
+                String numberId = dto == null ? null : TextUtils.trim(dto.getNumberId());
+                String realName = dto == null ? null : TextUtils.trim(dto.getRealName());
+                if (dto == null || !StringUtils.hasText(dto.getUniversityName())
                         || !StringUtils.hasText(dto.getSchoolName())
                         || !StringUtils.hasText(dto.getMajorName())
-                        || !StringUtils.hasText(dto.getRealName())
-                        || !StringUtils.hasText(dto.getNumberId())) {
+                        || !StringUtils.hasText(realName)
+                        || !StringUtils.hasText(numberId)) {
                     skipCount++;
                     continue;
                 }
 
-                String numberId = dto.getNumberId().trim();
                 String universityName = dto.getUniversityName().trim();
                 String schoolName = dto.getSchoolName().trim();
                 String majorName = dto.getMajorName().trim();
@@ -207,8 +219,8 @@ public class AdminUserController {
                 Users user = new Users();
                 user.setNumberId(numberId);
                 user.setUserAccount(SecurityUtils.pendingActivationAccount());
-                user.setRealName(dto.getRealName().trim());
-                user.setUserName(dto.getRealName().trim()); // Initial nickname
+                user.setRealName(realName);
+                user.setUserName(realName); // Initial nickname
                 user.setAccountStatus("pending_activation");
                 user.setRegisterTime(LocalDateTime.now());
                 
@@ -268,6 +280,7 @@ public class AdminUserController {
                     Long universityId = StudentNumberValidator.resolveUniversityId(majorMapper, schoolMapper, user.getMajorId());
                     if (universityId != null) {
                         String numKey = universityId + ":" + numberId;
+                        userMapper.lockIdentityKey("student:" + numKey);
                         if (seenNumberKeys.contains(numKey)
                                 || StudentNumberValidator.existsInSameUniversity(userMapper, majorMapper, schoolMapper,
                                         numberId, user.getMajorId(), null)) {
@@ -324,8 +337,8 @@ public class AdminUserController {
             String universityName = dto == null || dto.getUniversityName() == null ? "" : dto.getUniversityName().trim();
             String schoolName = dto == null || dto.getSchoolName() == null ? "" : dto.getSchoolName().trim();
             String majorName = dto == null || dto.getMajorName() == null ? "" : dto.getMajorName().trim();
-            String realName = dto == null || dto.getRealName() == null ? "" : dto.getRealName().trim();
-            String numberId = dto == null || dto.getNumberId() == null ? "" : dto.getNumberId().trim();
+            String realName = dto == null || dto.getRealName() == null ? "" : TextUtils.trim(dto.getRealName());
+            String numberId = dto == null || dto.getNumberId() == null ? "" : TextUtils.trim(dto.getNumberId());
             String content = universityName + " / " + schoolName + " / " + majorName + " / " + realName + " / " + numberId;
             if (!StringUtils.hasText(universityName) || !StringUtils.hasText(schoolName)
                     || !StringUtils.hasText(majorName) || !StringUtils.hasText(realName) || !StringUtils.hasText(numberId)) {
@@ -393,17 +406,30 @@ public class AdminUserController {
         if (user.getUserName() != null) existUser.setUserName(user.getUserName());
         if (user.getEmail() != null) existUser.setEmail(user.getEmail());
         if (user.getPhone() != null) existUser.setPhone(user.getPhone());
+        boolean changeAvatarPreference = user.getQqNumber()!=null || user.getAvatarSource()!=null;
+        if (changeAvatarPreference) {
+            String avatarError=QqAvatarService.apply(existUser,user.getQqNumber(),user.getAvatarSource());
+            if (avatarError!=null) return Result.error(avatarError);
+        }
         if (user.getRole() != null) existUser.setRole(user.getRole());
         if (user.getAccountStatus() != null) existUser.setAccountStatus(user.getAccountStatus());
-        if (user.getRealName() != null) existUser.setRealName(user.getRealName());
-        if (user.getNumberId() != null) {
+        if (user.getRealName() != null) {
+            String name = TextUtils.trim(user.getRealName());
+            if (!StringUtils.hasText(name)) return Result.error("真实姓名不能为空");
+            existUser.setRealName(name);
+        }
+        if (user.getNumberId() != null || user.getMajorId() != null) {
+            String numberId = TextUtils.trim(user.getNumberId() != null ? user.getNumberId() : existUser.getNumberId());
+            if (!StringUtils.hasText(numberId)) return Result.error("学号不能为空");
             Long effectiveMajorId = user.getMajorId() != null ? user.getMajorId() : existUser.getMajorId();
+            Long universityId = StudentNumberValidator.resolveUniversityId(majorMapper, schoolMapper, effectiveMajorId);
+            if (universityId != null) userMapper.lockIdentityKey("student:" + universityId + ":" + numberId);
             if (StudentNumberValidator.existsInSameUniversity(userMapper, majorMapper, schoolMapper,
-                    user.getNumberId(), effectiveMajorId, existUser.getUserId())) {
+                    numberId, effectiveMajorId, existUser.getUserId())) {
                 return Result.error("该学号在本校已存在");
             }
+            existUser.setNumberId(numberId);
         }
-        if (user.getNumberId() != null) existUser.setNumberId(user.getNumberId());
         if (user.getGender() != null) existUser.setGender(user.getGender());
         if (user.getEduBg() != null) existUser.setEduBg(user.getEduBg());
         if (user.getMajorId() != null) existUser.setMajorId(user.getMajorId());
@@ -431,6 +457,7 @@ public class AdminUserController {
             existUser.setIdPhotoUpdatedAt(LocalDateTime.now());
         }
         userMapper.updateById(existUser);
+        if (changeAvatarPreference) userMapper.updateAvatarPreference(existUser.getUserId(),existUser.getQqNumber(),existUser.getAvatarSource());
         if (!java.util.Objects.equals(previousAccountStatus, existUser.getAccountStatus())) {
             userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Users>()
                     .eq("user_id", existUser.getUserId()).set("ban_until", null)
@@ -620,6 +647,7 @@ public class AdminUserController {
         UserProfileVO vo = new UserProfileVO();
         BeanUtils.copyProperties(user, vo);
         vo.setPassword(null);
+        vo.setAvatarUrl(QqAvatarService.url(user));
         if (user.getIdPhotoFileId() != null) {
             vo.setIdPhotoUrl("/api/user/id-photo/" + user.getUserId());
         }
@@ -673,7 +701,9 @@ public class AdminUserController {
 
         account.setCodeforcesId(dto.getCodeforcesId());
         account.setAtcoderId(dto.getAtcoderId());
-        account.setLuoguId(dto.getLuoguId());
+        if (dto.getLuoguId() != null && !dto.getLuoguId().equals(account.getLuoguId())) {
+            account.setLuoguId(luoguAccounts.resolve(dto.getLuoguId()));
+        }
         account.setNewcoderId(dto.getNewcoderId());
         account.setCwnuojId(dto.getCwnuojId());
 

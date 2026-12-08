@@ -4,10 +4,11 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cwnupaa.backend.common.Result;
 import com.cwnupaa.backend.entity.SysIntro;
 import com.cwnupaa.backend.mapper.SysIntroMapper;
-import com.cwnupaa.backend.service.SystemConfigService;
-import org.springframework.beans.factory.annotation.Autowired;
 import com.cwnupaa.backend.service.FileAccessPolicy;
+import com.cwnupaa.backend.service.FileAccessPolicy.PublicFileReferences;
+import com.cwnupaa.backend.service.SystemConfigService;
 import com.cwnupaa.backend.utils.SecurityUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -49,16 +50,20 @@ public class SysIntroController {
             return Result.error("请通过系统配置专用接口保存敏感配置");
         }
 
-        String fileError = fileAccessPolicy.validatePublicContent(intro.getContent(), user);
+        sysIntroMapper.lockPublicCategory(intro.getCategory());
+        SysIntro previous = sysIntroMapper.selectOne(new QueryWrapper<SysIntro>()
+                .eq("category", intro.getCategory()).last("FOR UPDATE"));
+        String fileError = fileAccessPolicy.validatePublicPublication(new PublicFileReferences(intro.getContent(), null, null),
+                previous == null ? null : new PublicFileReferences(previous.getContent(), null, null), user);
         if (fileError != null) return Result.error(fileError);
         intro.setUpdateTime(LocalDateTime.now());
 
-        QueryWrapper<SysIntro> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("category", intro.getCategory());
-
-        int count = sysIntroMapper.update(intro, queryWrapper);
-        if (count == 0) {
+        if (previous == null) {
+            intro.setIntroId(null);
             sysIntroMapper.insert(intro);
+        } else {
+            intro.setIntroId(previous.getIntroId());
+            sysIntroMapper.updateById(intro);
         }
         return Result.success("保存成功");
     }

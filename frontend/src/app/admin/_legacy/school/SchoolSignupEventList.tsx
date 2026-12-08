@@ -3,7 +3,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/set-state-in-effect */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Input, Table, Tag } from 'antd';
+import { Button, Card, Input, Tag } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { ReloadOutlined, SearchOutlined, TeamOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';

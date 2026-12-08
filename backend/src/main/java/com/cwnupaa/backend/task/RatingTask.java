@@ -41,12 +41,4 @@ public class RatingTask {
         }
     }
 
-    @Scheduled(cron = "0 30 0 * * ?")
-    public void termTransitionCheck() {
-        try {
-            ratingService.handleTermTransition();
-        } catch (Exception e) {
-            log.error("学期切换检查失败 ({})", e.getClass().getSimpleName());
-        }
-    }
 }

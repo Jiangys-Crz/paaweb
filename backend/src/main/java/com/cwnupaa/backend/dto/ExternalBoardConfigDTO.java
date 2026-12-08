@@ -43,10 +43,29 @@ public class ExternalBoardConfigDTO {
     public void setBoardId(Long boardId) { this.boardId = boardId; }
 
     private Long eventId;
+    private String eventName;
+    private String type;
+    private Integer isTeam;
+    private Integer scorePrecision;
+    public String getEventName() { return eventName; }
+    public void setEventName(String eventName) { this.eventName = eventName; }
+    public String getType() { return type; }
+    public void setType(String type) { this.type = type; }
+    public Integer getIsTeam() { return isTeam; }
+    public void setIsTeam(Integer isTeam) { this.isTeam = isTeam; }
+    public Integer getScorePrecision() { return scorePrecision; }
+    public void setScorePrecision(Integer scorePrecision) { this.scorePrecision = scorePrecision; }
     private String name;
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
 
+    private String season;
+    public String getSeason() { return season; }
+    public void setSeason(String season) { this.season = season; }
+
+    private String practiceUrl;
+    public String getPracticeUrl() { return practiceUrl; }
+    public void setPracticeUrl(String practiceUrl) { this.practiceUrl = practiceUrl; }
 
     @JsonProperty("isExternalOpen")
     private Boolean externalOpen;
@@ -133,6 +152,15 @@ public class ExternalBoardConfigDTO {
         private Integer gold;
         private Integer silver;
         private Integer bronze;
+        private Boolean proportionalMedals;
+
+        public Boolean getProportionalMedals() {
+            return proportionalMedals;
+        }
+
+        public void setProportionalMedals(Boolean proportionalMedals) {
+            this.proportionalMedals = proportionalMedals;
+        }
 
         public Integer getGold() {
             return gold;

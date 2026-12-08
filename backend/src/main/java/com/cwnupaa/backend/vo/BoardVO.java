@@ -1,9 +1,12 @@
 package com.cwnupaa.backend.vo;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 public class BoardVO {
     private Long boardId;
@@ -15,11 +18,16 @@ public class BoardVO {
     private String title;
     private String sessionName;
     private String overallGroupName = "总榜";
+    private String practiceUrl;
     public String getOverallGroupName() { return overallGroupName; }
     public void setOverallGroupName(String name) { overallGroupName = name; }
     public String getSessionName() { return sessionName; }
     public void setSessionName(String value) { sessionName = value; }
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public String getPracticeUrl() { return practiceUrl; }
+    public void setPracticeUrl(String value) { practiceUrl = value; }
     private String type;
+    private int scorePrecision;
     private String status;
     private boolean unfrozen;
     private boolean resolverEnabled;
@@ -34,6 +42,8 @@ public class BoardVO {
     private List<ProblemInfo> problems;
     private List<RankItemVO> rows;
     private List<AwardGroup> awardGroups = List.of();
+    private Map<Long, Map<Long, List<String>>> exportGroupAwards;
+    private Map<String, List<AwardStanding>> exportScoredGroups;
 
     public record AwardGroup(Long id, String name, List<AwardStanding> standings,
                              @JsonIgnore GroupAwardOptions options) {}
@@ -43,6 +53,13 @@ public class BoardVO {
 
     public List<AwardGroup> getAwardGroups() { return awardGroups; }
     public void setAwardGroups(List<AwardGroup> awardGroups) { this.awardGroups = awardGroups; }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Map<Long, Map<Long, List<String>>> getExportGroupAwards() { return exportGroupAwards; }
+    public void setExportGroupAwards(Map<Long, Map<Long, List<String>>> awards) { exportGroupAwards = awards; }
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public Map<String, List<AwardStanding>> getExportScoredGroups() { return exportScoredGroups; }
+    public void setExportScoredGroups(Map<String, List<AwardStanding>> groups) { exportScoredGroups = groups; }
 
     public Long getEventId() {
         return eventId;
@@ -66,6 +83,14 @@ public class BoardVO {
 
     public void setType(String type) {
         this.type = type;
+    }
+
+    public int getScorePrecision() {
+        return scorePrecision;
+    }
+
+    public void setScorePrecision(int scorePrecision) {
+        this.scorePrecision = scorePrecision;
     }
 
     public String getStatus() {
@@ -148,8 +173,8 @@ public class BoardVO {
         private Long lastSolved = -1L;
 
         private Double avgScore = 0.0;
-        private Integer maxScore = 0;
-        private Integer minScore = 0;
+        private BigDecimal maxScore = BigDecimal.ZERO;
+        private BigDecimal minScore = BigDecimal.ZERO;
 
         public String getId() {
             return id;
@@ -242,19 +267,27 @@ public class BoardVO {
             this.avgScore = avgScore;
         }
 
-        public Integer getMaxScore() {
+        public BigDecimal getMaxScore() {
             return maxScore;
         }
 
         public void setMaxScore(Integer maxScore) {
+            this.maxScore = maxScore == null ? null : BigDecimal.valueOf(maxScore);
+        }
+
+        public void setPreciseMaxScore(BigDecimal maxScore) {
             this.maxScore = maxScore;
         }
 
-        public Integer getMinScore() {
+        public BigDecimal getMinScore() {
             return minScore;
         }
 
         public void setMinScore(Integer minScore) {
+            this.minScore = minScore == null ? null : BigDecimal.valueOf(minScore);
+        }
+
+        public void setPreciseMinScore(BigDecimal minScore) {
             this.minScore = minScore;
         }
     }

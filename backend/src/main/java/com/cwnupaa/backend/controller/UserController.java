@@ -1,20 +1,26 @@
 package com.cwnupaa.backend.controller;
 
+import com.cwnupaa.backend.utils.UserDirectory;
+import com.cwnupaa.backend.service.QqAvatarService;
+
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cwnupaa.backend.common.Result;
 import com.cwnupaa.backend.dto.*;
 import com.cwnupaa.backend.entity.*;
 import com.cwnupaa.backend.mapper.*;
 import com.cwnupaa.backend.service.EmailService;
+import com.cwnupaa.backend.service.LuoguAccountResolver;
 import com.cwnupaa.backend.service.AuthStateChangeService;
 import com.cwnupaa.backend.service.AccountSecurityService;
 import com.cwnupaa.backend.service.SecurityAuditService;
 import com.cwnupaa.backend.service.FileAccessPolicy;
+import com.cwnupaa.backend.service.HumanVerificationService;
 import com.cwnupaa.backend.vo.UserSearchVO;
 import com.cwnupaa.backend.vo.PublicUserProfileVO;
 import com.cwnupaa.backend.service.CertificateGrantService;
 import com.cwnupaa.backend.service.FileStorageService;
 import com.cwnupaa.backend.utils.Md5Util;
+import com.cwnupaa.backend.utils.PermissionGrants;
 import com.cwnupaa.backend.utils.SecurityUtils;
 import com.cwnupaa.backend.utils.StudentNumberValidator;
 import com.cwnupaa.backend.utils.TextUtils;
@@ -98,6 +104,7 @@ public class UserController {
     private EmailService emailService;
     @Autowired
     private OjUserAccountMapper ojUserAccountMapper;
+    @Autowired private LuoguAccountResolver luoguAccounts;
     @Autowired
     private AdminPermissionsMapper adminPermissionsMapper;
     @Autowired
@@ -111,6 +118,7 @@ public class UserController {
     @Autowired private AccountSecurityService accountSecurityService;
     @Autowired private SecurityAuditService securityAuditService;
     @Autowired private FileAccessPolicy fileAccessPolicy;
+    @Autowired private HumanVerificationService humanVerification;
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
@@ -189,10 +197,13 @@ public class UserController {
         String encryptedInput = Md5Util.encrypt(loginDTO.getPassword());
         if (encryptedInput == null || !encryptedInput.equals(user.getPassword())) return Result.error("密码错误");
 
-        UserProfileVO userVO = assembleUserProfileVO(user);
-        accountSecurityService.startSession(request, user, userVO);
+        return startProfileSession(user,request);
+    }
 
-        return Result.success(userVO);
+    Result<UserProfileVO> startProfileSession(Users user,HttpServletRequest request) {
+        UserProfileVO profile=assembleUserProfileVO(user);
+        accountSecurityService.startSession(request,user,profile);
+        return Result.success(profile);
     }
 
     @PostMapping("/external/login")
@@ -323,6 +334,16 @@ public class UserController {
                 return Result.error("只能向当前账号绑定邮箱发送该验证码");
             }
         }
+        String challengePurpose = switch (type) {
+            case "login" -> HumanVerificationService.SEND_LOGIN_CODE;
+            case "register" -> HumanVerificationService.SEND_REGISTER_CODE;
+            default -> HumanVerificationService.SEND_SECURITY_CODE;
+        };
+        var verdict = humanVerification.verify(challengePurpose, request);
+        if (verdict == HumanVerificationService.Verdict.ADDITIONAL) {
+            return Result.error(428, "请再完成一次人机验证，验证后即可发送邮件验证码");
+        }
+        if (verdict != HumanVerificationService.Verdict.PASSED) return Result.error(HumanVerificationService.ERROR_MESSAGE);
         long count = userMapper.selectCount(new QueryWrapper<Users>().apply("LOWER(email) = {0}", normEmail));
         if (("register".equals(type) || "change-email-new".equals(type)) && count > 0) return Result.error("该邮箱已被注册");
         if ("login".equals(type) && count == 0) return Result.error("该邮箱未注册");
@@ -412,10 +433,7 @@ public class UserController {
         if (user == null) return Result.error("用户不存在");
 
         if (!SecurityUtils.isAllowedRole(user.getRole())) return Result.error("账号角色已停用，请联系管理员");
-        UserProfileVO userVO = assembleUserProfileVO(user);
-        accountSecurityService.startSession(request, user, userVO);
-
-        return Result.success(userVO);
+        return startProfileSession(user,request);
     }
 
     @GetMapping("/register/config")
@@ -708,6 +726,8 @@ public class UserController {
 
         Users user = new Users();
         BeanUtils.copyProperties(dto, user);
+        String avatarError=QqAvatarService.apply(user,dto.getQqNumber(),dto.getAvatarSource());
+        if (avatarError!=null) return Result.error(avatarError);
         user.setPassword(Md5Util.encrypt(dto.getPassword()));
 
         if (!List.of("undergraduate", "postgraduate", "department", "off-campus").contains(dto.getEduBg())) return Result.error("身份类型不合法");
@@ -963,6 +983,15 @@ public class UserController {
                 .body(resource);
     }
 
+    @GetMapping("/qq-avatar/{userId}")
+    public ResponseEntity<byte[]> qqAvatar(@PathVariable Long userId) {
+        Users user=userMapper.selectOne(new QueryWrapper<Users>().select("user_id","qq_number","avatar_source")
+                .eq("user_id",userId).eq("avatar_source","qq"));
+        byte[] image=user==null ? null : QqAvatarService.image(user);
+        if (image==null) return ResponseEntity.notFound().build();
+        return ResponseEntity.ok().header("Cache-Control","no-cache").header("Content-Type","image/png").body(image);
+    }
+
     @GetMapping("/profile/{userId}")
     public Result<?> getProfile(@PathVariable Long userId, HttpServletRequest request) {
         Users user = userMapper.selectById(userId);
@@ -980,7 +1009,8 @@ public class UserController {
         BeanUtils.copyProperties(user, vo);
         vo.setPassword(null);
 
-        if (user.getAvatarFileId() != null) {
+        if (QqAvatarService.usesQq(user)) vo.setAvatarUrl(QqAvatarService.url(user));
+        else if (user.getAvatarFileId() != null) {
             FileSystem fs = fileSystemMapper.selectById(user.getAvatarFileId());
             if (fs != null) vo.setAvatarUrl("/api" + fs.getUrl());
         }
@@ -1020,37 +1050,12 @@ public class UserController {
         }
 
         RatingComposition rating = ratingMapper.selectById(user.getUserId());
-        if (rating != null) {
-            vo.setRating(rating.getRatingAll());
-            if (user.getIsEnrolledStu() != null && user.getIsEnrolledStu() == 1) {
-                vo.setRank(ratingMapper.getRankForEnrolled(rating.getRatingAll()));
-            } else {
-                vo.setRank(0);
-            }
-        } else {
-            vo.setRating(0);
-            vo.setRank(0);
-        }
+        int score = rating == null || rating.getRatingAll() == null ? 0 : rating.getRatingAll();
+        vo.setRating(score);
+        vo.setRatedCount(rating == null || rating.getRatedCount() == null ? 0 : rating.getRatedCount());
+        vo.setRank(score > 0 && vo.getRatedCount() > 0 ? ratingMapper.getRank(score, user.getUserId()) : 0);
 
-        AdminPermissions perm = adminPermissionsMapper.selectOne(new QueryWrapper<AdminPermissions>().eq("user_id", user.getUserId()));
-        List<String> permsList = new ArrayList<>();
-        if (perm != null && StringUtils.hasText(perm.getPermissions())) {
-            try {
-                ObjectMapper mapper = new ObjectMapper();
-                permsList = mapper.readValue(perm.getPermissions(), mapper.getTypeFactory().constructCollectionType(List.class, String.class));
-            } catch (Exception e) {
-                org.slf4j.LoggerFactory.getLogger(UserController.class).warn("操作失败，请检查请求参数和服务配置");
-            }
-        }
-        
-        // Handle default permissions based on role
-        if ("supper_admin".equals(user.getRole())) {
-            if ("admin".equals(user.getUserAccount())) {
-                if (!permsList.contains("manage_permission")) permsList.add("manage_permission");
-            }
-        }
-        
-        vo.setPermissions(permsList);
+        vo.setPermissions(PermissionGrants.effective(adminPermissionsMapper, user.getUserId(), user.getRole(), user.getUserAccount()));
 
         vo.setToken(null);
         return vo;
@@ -1130,7 +1135,7 @@ public class UserController {
             if (userDto.getLuoguId() != null) {
                 if (StringUtils.hasText(oj.getLuoguId()) && !oj.getLuoguId().equals(userDto.getLuoguId()))
                     return Result.error("洛谷账号已绑定，不可修改");
-                oj.setLuoguId(userDto.getLuoguId());
+                if (!StringUtils.hasText(oj.getLuoguId())) oj.setLuoguId(luoguAccounts.resolve(userDto.getLuoguId()));
             }
             if (userDto.getCodeforcesId() != null) {
                 if (StringUtils.hasText(oj.getCodeforcesId()) && !oj.getCodeforcesId().equals(userDto.getCodeforcesId()))
@@ -1164,10 +1169,15 @@ public class UserController {
                 return Result.error("身份已认证、审核中或账号封禁状态，不可修改身份信息");
             }
 
-            if (userDto.getRealName() != null) oldUser.setRealName(userDto.getRealName());
+            if (userDto.getRealName() != null) {
+                String name = TextUtils.trim(userDto.getRealName());
+                if (!StringUtils.hasText(name)) return Result.error("真实姓名不能为空");
+                oldUser.setRealName(name);
+            }
             if (userDto.getNumberId() != null || userDto.getMajorId() != null) {
                 Long effectiveMajorId = userDto.getMajorId() != null ? userDto.getMajorId() : oldUser.getMajorId();
-                String effectiveNumberId = userDto.getNumberId() != null ? userDto.getNumberId().trim() : oldUser.getNumberId();
+                String effectiveNumberId = TextUtils.trim(userDto.getNumberId() != null ? userDto.getNumberId() : oldUser.getNumberId());
+                if (!StringUtils.hasText(effectiveNumberId)) return Result.error("学号不能为空");
                 lockStudentNumber(StudentNumberValidator.resolveUniversityId(majorMapper, schoolMapper, effectiveMajorId), effectiveNumberId);
                 if (StudentNumberValidator.existsInSameUniversity(userMapper, majorMapper, schoolMapper,
                         effectiveNumberId, effectiveMajorId, oldUser.getUserId())) {
@@ -1204,6 +1214,13 @@ public class UserController {
             oldUser.setIntroduce(userDto.getIntroduce());
         }
 
+        String source=userDto.getAvatarSource();
+        if (source==null && userDto.getAvatarFileId()!=null && !userDto.getAvatarFileId().equals(oldUser.getAvatarFileId())) source="upload";
+        boolean changeAvatarPreference = userDto.getQqNumber()!=null || source!=null;
+        if (changeAvatarPreference) {
+            String avatarError=QqAvatarService.apply(oldUser,userDto.getQqNumber(),source);
+            if (avatarError!=null) return Result.error(avatarError);
+        }
         Long oldAvatarId = oldUser.getAvatarFileId();
         boolean needDeleteAvatar = false;
         if (userDto.getAvatarFileId() != null && !userDto.getAvatarFileId().equals(oldAvatarId)) {
@@ -1223,6 +1240,7 @@ public class UserController {
         }
 
         userMapper.updateById(oldUser);
+        if (changeAvatarPreference) userMapper.updateAvatarPreference(currentUserId,oldUser.getQqNumber(),oldUser.getAvatarSource());
         if (pendingOjUpdate != null) {
             if (ojUserAccountMapper.exists(new QueryWrapper<OjUserAccount>().eq("user_id", currentUserId))) ojUserAccountMapper.updateById(pendingOjUpdate);
             else ojUserAccountMapper.insert(pendingOjUpdate);
@@ -1305,12 +1323,6 @@ public class UserController {
 
     @GetMapping("/search")
     public Result<List<UserSearchVO>> search(@RequestParam String keyword) {
-        if (!StringUtils.hasText(keyword) || keyword.trim().length() < 2 || keyword.length() > 100) return Result.success(List.of());
-        String key = keyword.trim();
-        List<Users> users = userMapper.selectList(new QueryWrapper<Users>()
-                .eq("account_status", "normal")
-                .like("user_name", key)
-                .last("LIMIT 20"));
-        return Result.success(users.stream().map(SecurityUtils::publicSearchUser).collect(Collectors.toList()));
+        return Result.success(UserDirectory.search(userMapper, keyword, 20));
     }
 }

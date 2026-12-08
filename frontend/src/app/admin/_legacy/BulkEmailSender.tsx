@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -8,20 +8,19 @@ import {
   Modal,
   Progress,
   Radio,
-  Select,
+  AutoComplete,
   Space,
-  Table,
   Tag,
   Typography,
   Upload,
   message,
 } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import type { ColumnsType } from 'antd/es/table';
 import {
   DeleteOutlined,
   DownloadOutlined,
   MailOutlined,
-  SearchOutlined,
   SendOutlined,
   UploadOutlined,
   UserAddOutlined,
@@ -72,6 +71,7 @@ const BulkEmailSender: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const [loadingAllUsers, setLoadingAllUsers] = useState(false);
   const [sending, setSending] = useState(false);
+  const [userQuery, setUserQuery] = useState('');
   const [userOptions, setUserOptions] = useState<Recipient[]>([]);
   const [searching, setSearching] = useState(false);
   const [sendResult, setSendResult] = useState<SendResult | null>(null);
@@ -135,23 +135,27 @@ const BulkEmailSender: React.FC = () => {
     }
   };
 
-  const searchSiteUsers = async (keyword: string) => {
-    if (!keyword.trim()) {
-      setUserOptions([]);
-      return;
-    }
-    setSearching(true);
-    try {
-      const res = await axios.get('/api/admin/bulk-email/users/search', { params: { keyword } });
-      if (res.data.code === 200) {
-        setUserOptions(res.data.data || []);
-      } else {
-        message.error(res.data.msg || '搜索用户失败');
+  useEffect(() => {
+    const keyword = userQuery.trim();
+    if (!keyword || sourceMode !== 'site') return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSearching(true);
+      try {
+        const { data } = await axios.get('/api/admin/bulk-email/users/search', {
+          params: { keyword }, signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (data.code === 200) setUserOptions(data.data || []);
+        else message.error(data.msg || '搜索用户失败');
+      } catch {
+        if (!controller.signal.aborted) message.error('搜索用户失败');
+      } finally {
+        if (!controller.signal.aborted) setSearching(false);
       }
-    } finally {
-      setSearching(false);
-    }
-  };
+    }, 220);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [userQuery, sourceMode]);
 
   const loadAllSiteUsers = async () => {
     setLoadingAllUsers(true);
@@ -462,19 +466,19 @@ const BulkEmailSender: React.FC = () => {
                 >
                   全选所有有邮箱的站内用户
                 </Button>
-                <Select
-                  showSearch
-                  value={undefined}
-                  placeholder="搜索姓名、账号、学号或邮箱后加入"
+                <AutoComplete
+                  value={userQuery}
+                  placeholder="输入姓名或学号搜索收件人"
                   filterOption={false}
-                  onSearch={searchSiteUsers}
-                  loading={searching}
-                  suffixIcon={<SearchOutlined />}
+                  onChange={value => { setUserQuery(value); setUserOptions([]); setSearching(false); }}
+                  notFoundContent={userQuery.trim() ? searching ? '正在搜索…' : '没有匹配的用户' : null}
                   style={{ width: '100%' }}
                   onSelect={(value) => {
                     const target = userOptions.find(item => item.email === value);
                     if (target) {
                       addRecipients([target]);
+                      setUserQuery('');
+                      setUserOptions([]);
                       message.success(`已加入 ${target.name}`);
                     }
                   }}

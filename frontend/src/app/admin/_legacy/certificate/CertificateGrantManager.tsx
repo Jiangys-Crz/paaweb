@@ -2,9 +2,11 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Button, Card, Col, DatePicker, Form, Input, InputNumber, List, Popconfirm,
-  Row, Select, Space, Spin, Statistic, Switch, Table, Tag, Upload, message,
+  Alert, Button, Card, Col, DatePicker, Form, Input, List, Popconfirm,
+  Row, Select, Space, Spin, Statistic, Tag, Upload, message,
 } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
+import { UserLookup } from '@/app/components/UserLookup';
 import {
   ArrowLeftOutlined, DeleteOutlined, DownloadOutlined, EditOutlined, FileExcelOutlined,
   FilePdfOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, UnorderedListOutlined, UsergroupAddOutlined,
@@ -33,7 +35,6 @@ type CertificateTemplate = {
   fontSize?: number;
   isTeam?: number;
   templateSchema?: string;
-  ratingEnabled?: boolean;
 };
 
 type ListPage = { records: CertificateTemplate[]; total: number };
@@ -62,7 +63,7 @@ type ApiResult<T> = { code: number; msg?: string; data: T };
 
 type TemplateFields = {
   typeName: string; level: number; term: number; time: dayjs.Dayjs; fontSize?: number;
-  isTeam: number; ratingEnabled: boolean;
+  isTeam: number;
 };
 
 function getErrorMessage(error: unknown, fallback: string) {
@@ -269,7 +270,6 @@ function TemplateList() {
       <Tag color="blue">{displayLevelScope(record.levelScope || levelOptions.find(item => item.value === record.typeId)?.levelType || levelTypeById[record.typeId])}</Tag>
     ) },
     { title: '类型', dataIndex: 'isTeam', width: 90, render: (value: number) => value === 1 ? <Tag color="purple">团队</Tag> : <Tag color="green">个人</Tag> },
-    { title: 'Rating积分', dataIndex: 'ratingEnabled', width: 110, render: (value: boolean) => value === false ? <Tag>不参与</Tag> : <Tag color="gold">参与</Tag> },
     { title: '所属学期', dataIndex: 'term', render: (termId: number) => terms.find(item => item.termId === termId)?.termName || termId },
     { title: '落款日期', dataIndex: 'time', render: (value?: string) => value ? dayjs(value).format('YYYY-MM-DD') : '-' },
     { title: '模板版本', dataIndex: 'templateSchema', render: (value?: string) => value ? <Tag color="cyan">占位符模板</Tag> : <Tag>旧版表单域</Tag> },
@@ -370,7 +370,6 @@ function TemplateEditorForm({ record, options: { terms, levelOptions, levelTypeB
     time: record?.time ? dayjs(record.time) : undefined,
     fontSize: record?.fontSize || 24,
     isTeam: record?.isTeam || 0,
-    ratingEnabled: record?.ratingEnabled !== false,
   };
 
   const onCertificateKindChange = (value: number) => {
@@ -397,7 +396,6 @@ function TemplateEditorForm({ record, options: { terms, levelOptions, levelTypeB
         time: values.time.format('YYYY-MM-DD'),
         fontSize: Number(values.fontSize || initialValues.fontSize),
         isTeam: values.isTeam,
-        ratingEnabled: values.ratingEnabled !== false,
         updateUserId: user?.userId,
         urlId: templateFileId,
         templateSchema: templateSchemaPayload(),
@@ -470,16 +468,6 @@ function TemplateEditorForm({ record, options: { terms, levelOptions, levelTypeB
                   <Button icon={<FilePdfOutlined />}>{templateFileId ? '重新上传 PDF' : '上传 PDF 模板'}</Button>
                 </Upload>
                 <div style={{ color: '#8c8c8c', fontSize: 12, marginTop: 6 }}>证书模板 PDF 必须且只能包含 1 页。</div>
-              </Form.Item>
-            </Col>
-            <Col xs={24} sm={12} lg={4}>
-              <Form.Item
-                name="ratingEnabled"
-                label="参与 Rating 积分"
-                valuePropName="checked"
-                tooltip="关闭后，该模板下已发放和后续发放的证书均不计入 Rating。"
-              >
-                <Switch checkedChildren="参与" unCheckedChildren="不参与" />
               </Form.Item>
             </Col>
             <Col xs={24} sm={12} lg={6} style={{ textAlign: 'right' }}>
@@ -908,7 +896,7 @@ function CertificateIdentityReview({ template }: { template?: CertificateTemplat
               identityForm.setFieldsValue({ userId: undefined, school: row?.schoolName || '', numberId: row?.userAccount || '', realName: row?.realName || '' });
             }} />
           </Form.Item>
-          <Form.Item name="userId" label="已实名审核通过的用户编号" rules={[{ required: true }]}><InputNumber min={1} precision={0} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item name="userId" label="已实名审核通过的用户" rules={[{ required: true, message: '请选择已实名审核通过的用户' }]}><UserLookup /></Form.Item>
           <Form.Item name="school" label="学校完整名称" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
           <Form.Item name="numberId" label="学号" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>
           <Form.Item name="realName" label="实名姓名" rules={[{ required: true, whitespace: true }]}><Input /></Form.Item>

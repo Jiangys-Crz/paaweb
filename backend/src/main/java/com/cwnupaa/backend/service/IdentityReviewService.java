@@ -101,11 +101,13 @@ public class IdentityReviewService {
         return reviewClaim(claims.getFirst(), operator.getUserId());
     }
 
-    public void reviewNext() {
-        if (!client.isEnabled()) return;
+    public boolean reviewNext() {
+        if (!client.isEnabled()) return false;
         List<IdentityReviewClaim> claims = jdbc.query(CLAIM_NEXT, REVIEW_CLAIM,
                 UUID.randomUUID().toString(), MAX_ATTEMPTS, MAX_ATTEMPTS);
-        if (!claims.isEmpty()) reviewClaim(claims.getFirst(), null);
+        if (claims.isEmpty()) return false;
+        reviewClaim(claims.getFirst(), null);
+        return true;
     }
 
     private static boolean isPendingStudentMaterial(Users user, Long fileId) {

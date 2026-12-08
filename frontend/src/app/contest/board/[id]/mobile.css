@@ -29,18 +29,18 @@
   .external-board-centered .rank-page-content .ant-tabs-nav { margin-bottom: 6px; }
   .external-board-centered .rank-page-content .ant-tabs-tab { padding-block: 8px; }
   .rank-mobile-toolbar { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .rank-mobile-toolbar > .ant-btn:last-child { margin-left: auto; }
+  .rank-mobile-actions { display: flex; flex: none; gap: 8px; margin-left: auto; }
   .rank-mobile-toolbar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
   .rank-mobile-toolbar .ant-btn { height: 34px; border-radius: 4px; }
   .external-board-centered .rank-page-filters, .external-board-centered .board-submission-filters {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center;
+    display: flex; flex-wrap: nowrap; align-items: center; overflow-x: auto;
     gap: 7px; padding-block: 8px;
   }
   .external-board-centered .rank-page-filters[hidden] { display: none; }
   .external-board-centered :is(.rank-page-filters, .board-submission-filters) > :is(.ant-select, .ant-input-affix-wrapper) {
-    width: 100% !important; min-width: 0;
+    flex-shrink: 0;
   }
-  .external-board-centered .rank-page-filters > :is(.ant-select-multiple, .ant-radio-group) { grid-column: 1 / -1; }
+  .external-board-centered .rank-page-filters .rank-participant-search { flex: 0 0 200px; }
   .external-board-centered .board-submissions-table .ant-table { font: 13px/1.4 Arial, "Microsoft YaHei", sans-serif; }
   .external-board-centered .board-submissions-table table { width: 100%; table-layout: fixed; }
   .external-board-centered .board-submissions-table .ant-table-thead > tr > th { padding: 6px; font: inherit; font-weight: 700; }

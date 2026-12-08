@@ -1,18 +1,14 @@
 package com.cwnupaa.backend.controller;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cwnupaa.backend.common.Result;
-import com.cwnupaa.backend.entity.AdminPermissions;
 import com.cwnupaa.backend.mapper.AdminPermissionsMapper;
 import com.cwnupaa.backend.service.OjRecentContestService;
+import com.cwnupaa.backend.utils.PermissionGrants;
 import com.cwnupaa.backend.utils.SecurityUtils;
 import com.cwnupaa.backend.vo.OjRecentContestVO;
 import com.cwnupaa.backend.vo.UserProfileVO;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -51,7 +47,7 @@ public class OjRecentContestController {
         if (user == null) return Result.error("未登录或会话已失效");
         String role = user.getRole();
         boolean topAdmin = "supper_admin".equals(role) || "super_admin".equals(role);
-        if (!topAdmin && !hasTrackerPermission(user.getUserId())) {
+        if (!topAdmin && !hasTrackerPermission(user)) {
             return Result.error("权限不足，无法触发赛事同步");
         }
         // 冷却（按用户维度，防止刷接口）
@@ -68,15 +64,8 @@ public class OjRecentContestController {
         }
     }
 
-    private boolean hasTrackerPermission(Long userId) {
-        if (userId == null) return false;
-        AdminPermissions perm = adminPermissionsMapper.selectOne(new QueryWrapper<AdminPermissions>().eq("user_id", userId));
-        if (perm == null || !StringUtils.hasText(perm.getPermissions())) return false;
-        try {
-            List<String> perms = new ObjectMapper().readValue(perm.getPermissions(), new TypeReference<List<String>>() {});
-            return perms != null && (perms.contains("manage_tracker") || perms.contains("manage_contest"));
-        } catch (Exception e) {
-            return false;
-        }
+    private boolean hasTrackerPermission(UserProfileVO user) {
+        List<String> perms = PermissionGrants.effective(adminPermissionsMapper, user.getUserId(), user.getRole(), user.getUserAccount());
+        return perms.contains("manage_tracker") || perms.contains("manage_contest");
     }
 }

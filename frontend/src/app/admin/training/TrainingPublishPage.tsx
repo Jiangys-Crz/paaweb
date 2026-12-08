@@ -4,7 +4,6 @@
 
 import {
   Alert,
-  Avatar,
   Button,
   Card,
   Col,
@@ -13,17 +12,19 @@ import {
   Form,
   Input,
   InputNumber,
-  Modal,
+
   Row,
   Select,
   Skeleton,
   Upload,
   message
 } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
 import type { UploadFile } from 'antd/es/upload/interface';
-import { ArrowLeftOutlined, SearchOutlined, UploadOutlined, UserAddOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, UploadOutlined, UserAddOutlined } from '@ant-design/icons';
+import { PublisherInput, UserIdsSelect, UserLookup } from '@/app/components/UserLookup';
 import axios from 'axios';
-import { userCardHtml, userSearchLabel, type UserSearchResult } from '@/types/user';
+import { userCardHtml, type UserSearchResult } from '@/types/user';
 import dayjs from 'dayjs';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
@@ -60,7 +61,6 @@ const TrainingPublishPage = () => {
   const [teacherOptions, setTeacherOptions] = useState<{ value: number; label: string }[]>([]);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [userModalOpen, setUserModalOpen] = useState(false);
-  const [insertUsers, setInsertUsers] = useState<SearchUser[]>([]);
 
   const adminRoles = useMemo(() => ['stu_admin', 'department', 'super_admin', 'supper_admin', 'admin'], []);
 
@@ -101,22 +101,6 @@ const TrainingPublishPage = () => {
       }).finally(() => setLoading(false));
     }
   }, [adminRoles, form, id, router, user]);
-
-  const searchUsers = async (keyword: string, target: 'lecturer' | 'insert') => {
-    if (!keyword) return;
-    const res = await axios.get('/api/user/search', { params: { keyword } });
-    const users = res.data.data || [];
-    if (target === 'lecturer') {
-      const nextOptions = users.map((item: SearchUser) => ({ value: item.userId, label: userSearchLabel(item) }));
-      setTeacherOptions(current => {
-        const merged = new Map(current.map(item => [item.value, item]));
-        nextOptions.forEach((item: { value: number; label: string }) => merged.set(item.value, item));
-        return Array.from(merged.values());
-      });
-    } else {
-      setInsertUsers(users);
-    }
-  };
 
   const insertUserCard = (target: SearchUser) => {
     const tag = userCardHtml(target);
@@ -171,8 +155,8 @@ const TrainingPublishPage = () => {
                 <Row gutter={18}>
                   <Col xs={24} md={16}><Form.Item name="name" label="培训/讲座标题" rules={[{ required: true }]}><Input className="bits-input" /></Form.Item></Col>
                   <Col xs={24} md={8}><Form.Item name="termId" label="所属学期" rules={[{ required: true }]}><Select className="bits-select" options={terms.map(term => ({ value: term.termId, label: term.termName }))} /></Form.Item></Col>
-                  <Col xs={24} md={12}><Form.Item name="teacherIds" label="授课讲师（可多选）" rules={[{ required: true, type: 'array', min: 1, message: '请至少指定一名讲师' }]}><Select mode="multiple" showSearch filterOption={false} onSearch={value => searchUsers(value, 'lecturer')} suffixIcon={<SearchOutlined />} options={teacherOptions} placeholder="输入昵称搜索，可选择多名" /></Form.Item></Col>
-                  <Col xs={24} md={12}><Form.Item name="publisherName" label="发布者" rules={[{ required: true, whitespace: true, message: '请输入发布者' }, { max: 100, message: '发布者不能超过100字' }]}><Input className="bits-input" placeholder={DEFAULT_PUBLISHER_NAME} /></Form.Item></Col>
+                  <Col xs={24} md={12}><Form.Item name="teacherIds" label="授课讲师（可多选）" rules={[{ required: true, type: 'array', min: 1, message: '请至少指定一名讲师' }]}><UserIdsSelect initialOptions={teacherOptions} placeholder="输入姓名或学号搜索讲师，可多选" /></Form.Item></Col>
+                  <Col xs={24} md={12}><Form.Item name="publisherName" label="发布者" rules={[{ required: true, whitespace: true, message: '请输入发布者' }, { max: 100, message: '发布者不能超过100字' }]}><PublisherInput /></Form.Item></Col>
                   <Col xs={24} md={12}><Form.Item name="maxCount" label="最大报名人数" rules={[{ required: true }]}><InputNumber min={1} max={1000} style={{ width: '100%' }} /></Form.Item></Col>
                   <Col xs={24} md={12}><Form.Item name="signupTime" label="报名起止时间" rules={[{ required: true }]}><RangePicker showTime format="YYYY-MM-DD HH:mm" style={{ width: '100%' }} /></Form.Item></Col>
                   <Col xs={24} md={12}><Form.Item name="trainTime" label="课程起止时间" rules={[{ required: true }]}><RangePicker showTime format="YYYY-MM-DD HH:mm" style={{ width: '100%' }} /></Form.Item></Col>
@@ -202,11 +186,9 @@ const TrainingPublishPage = () => {
           </Card>
         </section>
       </main>
-      <Modal title="插入用户名片" open={userModalOpen} onCancel={() => setUserModalOpen(false)} footer={null}>
-        <Select showSearch filterOption={false} onSearch={value => searchUsers(value, 'insert')} placeholder="输入昵称动态检索" style={{ width: '100%' }}>
-          {insertUsers.map(item => <Select.Option key={item.userId} value={item.userId} onClick={() => insertUserCard(item)}><Avatar size="small" src={item.avatarUrl} /> {userSearchLabel(item)}</Select.Option>)}
-        </Select>
-      </Modal>
+      <FormScreen title="插入用户名片" open={userModalOpen} onCancel={() => setUserModalOpen(false)} footer={null}>
+        <UserLookup onPick={insertUserCard} />
+      </FormScreen>
     </>
   );
 };

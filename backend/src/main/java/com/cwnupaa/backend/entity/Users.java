@@ -43,6 +43,16 @@ public class Users {
     private Long majorId;
     private String gradeYear;
     private String className;
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy=com.baomidou.mybatisplus.annotation.FieldStrategy.NEVER)
+    private String qqNumber;
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy=com.baomidou.mybatisplus.annotation.FieldStrategy.NEVER)
+    private String avatarSource;
+    @com.fasterxml.jackson.annotation.JsonProperty(access=com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    public String getQqNumber() { return qqNumber; }
+    public void setQqNumber(String value) { qqNumber=value; }
+    public String getAvatarSource() { return avatarSource; }
+    public void setAvatarSource(String value) { avatarSource=value; }
+
     private Long avatarFileId;
     private Long backgroundFileId;
     private Long idPhotoFileId;

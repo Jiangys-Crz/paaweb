@@ -1,14 +1,19 @@
 "use client";
 
+import RatedName from '@/app/components/RatedName';
+import QqAvatarFields from '../../../components/QqAvatarFields';
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Alert, Card, Table, Button, Image, Input, Select, Space, Tag, Modal, Form, Upload,
+  Alert, Card, Button, Image, Input, Select, Space, Tag, Form, Upload,
   message, Breadcrumb, Row, Col, Divider,
 } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import type { ColumnsType } from 'antd/es/table';
 import { SearchOutlined, EditOutlined, ReloadOutlined, UploadOutlined, DownloadOutlined, IdcardOutlined } from '@ant-design/icons';
 import ImgCrop from 'antd-img-crop';
 import axios from 'axios';
+import { describeRequestError } from '@/utils/errorMessage';
 import dayjs from 'dayjs';
 import AccountBanModal from './AccountBanModal';
 import ImportPreview, { ImportPreviewData } from '../components/ImportPreview';
@@ -36,7 +41,10 @@ interface UserItem {
     eduBg: string;
     className?: string;
     email?: string;
+    avatarFileId?: number;
     phone?: string;
+    qqNumber?: string;
+    avatarSource?: string;
     gender?: number;
     idPhotoFileId?: number;
     idPhotoUrl?: string;
@@ -103,6 +111,8 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
   const [form] = Form.useForm();
   const [editSchools, setEditSchools] = useState<{ schoolId: number; schoolName: string }[]>([]);
   const [editMajors, setEditMajors] = useState<{ majorId: number; majorName: string }[]>([]);
+  const [editAvatarFileId, setEditAvatarFileId] = useState<number>();
+  const [avatarUploading, setAvatarUploading] = useState(false);
   const [editIdPhotoFileId, setEditIdPhotoFileId] = useState<number | undefined>();
   const [editIdPhotoUrl, setEditIdPhotoUrl] = useState<string | undefined>();
   const [idPhotoUploading, setIdPhotoUploading] = useState(false);
@@ -308,6 +318,7 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
     setEditingUser(record);
     setIsModalOpen(true);
     setEditingEduBg(record.eduBg);
+    setEditAvatarFileId(record.avatarFileId);
     setEditIdPhotoFileId(record.idPhotoFileId);
     setEditIdPhotoUrl(record.idPhotoUrl);
 
@@ -320,6 +331,7 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
 
     form.setFieldsValue({
       ...record,
+      avatarSource: record.avatarSource || 'upload',
       universityId: record.universityId || null,
       schoolId: record.schoolId || null,
       majorId: record.majorId || null
@@ -337,12 +349,30 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
     await fetchMajors(val, 'edit');
   };
 
+  const uploadAvatar = async (file: File) => {
+    if (!editingUser) return;
+    setAvatarUploading(true);
+    try {
+      const data = new FormData();
+      data.append('file', file);
+      const response = await axios.post<{ code: number; data?: number; msg?: string }>('/api/file/upload', data);
+      if (response.data.code !== 200 || !response.data.data) throw new Error(response.data.msg || '头像上传失败');
+      setEditAvatarFileId(response.data.data);
+      form.setFieldValue('avatarSource', 'upload');
+      message.success('头像已上传，保存后生效');
+    } catch (error) {
+      message.error(describeRequestError(error, '头像上传失败'));
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
   const handleSave = async () => {
     try {
       const values = await form.validateFields();
       const payload: Record<string, unknown> = isSchoolScope
-        ? { ...editingUser, ...values, idPhotoFileId: editIdPhotoFileId, role: 'student', accountStatus: editingUser?.accountStatus }
-        : { ...editingUser, ...values, idPhotoFileId: editIdPhotoFileId };
+        ? { ...editingUser, ...values, qqNumber: values.qqNumber?.trim() || '', avatarSource: values.avatarSource || 'upload', avatarFileId: editAvatarFileId, idPhotoFileId: editIdPhotoFileId, role: 'student', accountStatus: editingUser?.accountStatus }
+        : { ...editingUser, ...values, qqNumber: values.qqNumber?.trim() || '', avatarSource: values.avatarSource || 'upload', avatarFileId: editAvatarFileId, idPhotoFileId: editIdPhotoFileId };
       if (!canChangeEmail) delete payload.email;
       if (!isSchoolScope) {
         if (!canChangeRole) delete payload.role;
@@ -391,7 +421,7 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
 
   const columns: ColumnsType<UserItem> = [
     { title: '序号', key: 'index', width: 60, align: 'center' as const, render: (_: unknown, __: UserItem, index: number) => (pagination.current - 1) * pagination.pageSize + index + 1 },
-    { title: '昵称', dataIndex: 'userName', ellipsis: true },
+    { title: '昵称', dataIndex: 'userName', ellipsis: true, render: (name: string, user: UserItem) => <RatedName name={name} userId={user.userId} role={user.role} /> },
     { title: '真实姓名', dataIndex: 'realName', width: 100 },
     { title: '学号', dataIndex: 'numberId', width: 120 },
     {
@@ -430,7 +460,7 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
   ];
 
   return (
-    <div style={{ padding: '24px' }}>
+    <div className="cwnu-admin-users">
       <Breadcrumb style={{ marginBottom: '16px' }}>
         <Breadcrumb.Item>管理后台</Breadcrumb.Item>
         <Breadcrumb.Item>{isSchoolScope ? '学校报名管理' : '用户管理'}</Breadcrumb.Item>
@@ -439,7 +469,7 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
 
       <Card>
         <Space direction="vertical" style={{ width: '100%', marginBottom: 16 }}>
-          <Row gutter={16}>
+          <Row className="cwnu-admin-user-search" gutter={16}>
             <Col span={8}>
               <Input
                 placeholder="搜索学号、账号、姓名、邮箱、手机号"
@@ -460,7 +490,7 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
             </Col>
           </Row>
 
-          <Row gutter={12} style={{ marginTop: 12 }}>
+          <Row className="cwnu-admin-user-filters" gutter={12} style={{ marginTop: 12 }}>
             {!isSchoolScope && <Col span={4}>
               <Select
                 placeholder="选择学校"
@@ -547,7 +577,7 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
         />
       </Card>
 
-      <Modal
+      <FormScreen
         title="导入用户"
         open={isImportModalOpen}
         onOk={handleImport}
@@ -582,12 +612,13 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
           {isSchoolScope ? '学校/学院以您管理的学校为准。' : ''}
         </p>
         {importPreview && <ImportPreview data={importPreview} />}
-      </Modal>
+      </FormScreen>
 
-      <Modal
+      <FormScreen
         title="编辑用户信息"
         open={isModalOpen}
         onOk={handleSave}
+        okButtonProps={{ disabled: avatarUploading || idPhotoUploading }}
         onCancel={() => setIsModalOpen(false)}
         width={800}
         destroyOnClose
@@ -639,6 +670,19 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
                 <Input />
               </Form.Item>
             </Col>
+            <QqAvatarFields />
+            <Col span={24}>
+              <Form.Item label="自定义头像">
+                <Space wrap>
+                  {editAvatarFileId && <Image width={44} height={44} src={`/api/file/image/${editAvatarFileId}`} alt="已上传头像" />}
+                  <ImgCrop aspect={1} modalTitle="裁剪头像">
+                    <Upload showUploadList={false} accept="image/jpeg,image/png" beforeUpload={file => { void uploadAvatar(file); return false; }}>
+                      <Button loading={avatarUploading} icon={<UploadOutlined />}>上传头像</Button>
+                    </Upload>
+                  </ImgCrop>
+                </Space>
+              </Form.Item>
+            </Col>
           </Row>
 
           <Row gutter={16}>
@@ -677,7 +721,8 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
             <Col flex="auto">
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
                 <Alert type="info" showIcon message="管理员可替用户更新证件照，照片保存后将用于比赛报名和参赛证明。" />
-                <ImgCrop rotationSlider aspect={3 / 4} quality={0.92} modalTitle="裁剪证件照">
+                <ImgCrop rotationSlider aspect={3 / 4} quality={0.92} modalTitle="裁剪证件照"
+                  modalClassName="form-screen-photo-crop" modalWidth="100%" modalProps={{ getContainer: false }}>
                   <Upload showUploadList={false} beforeUpload={handleIdPhotoUpload} accept="image/png,image/jpeg">
                     <Button icon={<IdcardOutlined />} loading={idPhotoUploading}>上传并裁剪证件照</Button>
                   </Upload>
@@ -778,7 +823,7 @@ const UserList: React.FC<UserListProps> = ({ scope = 'admin' }) => {
             )}
           </Card>
         </Form>
-      </Modal>
+      </FormScreen>
     </div>
   );
 };

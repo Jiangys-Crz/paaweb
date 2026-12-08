@@ -12,6 +12,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 class LoginInterceptorBanTests {
+    @Test void anonymousHeadAccessIsLimitedToTheNumericDownloadEndpoint() throws Exception {
+        var interceptor = new LoginInterceptor();
+        for (String path : java.util.List.of("/file/download/not-an-id", "/file/image/42", "/file/delete/42", "/user/update")) {
+            var response = new MockHttpServletResponse();
+            assertThat(interceptor.preHandle(new MockHttpServletRequest("HEAD", path), response, new Object())).as(path).isFalse();
+            assertThat(response.getStatus()).isEqualTo(401);
+        }
+    }
+
     @Test void existingSessionCannotModifyDataAfterBan() throws Exception {
         LoginInterceptor interceptor = new LoginInterceptor();
         UserMapper mapper = mock(UserMapper.class);

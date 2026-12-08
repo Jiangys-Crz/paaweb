@@ -1,5 +1,8 @@
 package com.cwnupaa.backend.controller;
 
+import com.cwnupaa.backend.utils.UserDirectory;
+import com.cwnupaa.backend.service.QqAvatarService;
+
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cwnupaa.backend.common.Result;
 import com.cwnupaa.backend.entity.*;
@@ -111,7 +114,7 @@ public class TeamController {
                     TeamMemberVO member = new TeamMemberVO();
                     member.setUserId(u.getUserId());
                     member.setUserName(u.getUserName());
-                    if (u.getAvatarFileId() != null) member.setAvatarUrl("/api/file/image/" + u.getAvatarFileId());
+                    member.setAvatarUrl(QqAvatarService.url(u));
                     boolean identityView = leaderView || userId.equals(u.getUserId());
                     member.setRealName(identityView ? u.getRealName() : maskName(u.getRealName()));
                     if (identityView) member.setNumberId(u.getNumberId());
@@ -181,10 +184,7 @@ public class TeamController {
 
     @GetMapping("/search-user")
     public Result<List<UserSearchVO>> searchUser(@RequestParam String keyword) {
-        if (!StringUtils.hasText(keyword)) return Result.success(List.of());
-        List<Users> users = userMapper.selectList(new QueryWrapper<Users>()
-                .like("user_name", keyword.trim()).eq("account_status", "normal").last("LIMIT 20"));
-        return Result.success(users.stream().map(SecurityUtils::publicSearchUser).toList());
+        return Result.success(UserDirectory.search(userMapper, keyword, 20));
     }
 
     @PostMapping("/invite")

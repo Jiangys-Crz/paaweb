@@ -21,6 +21,15 @@ class HydroBotClientTests {
 
     @AfterEach void stop() { if (server != null) server.stop(0); }
 
+    @Test void cacheReusesPublicCalendarAndDeduplicatesHydroContestIds() throws Exception {
+        String contest = "{\"id\":\"abc123\",\"title\":\"test\",\"beginAt\":\"2027-01-01T00:00:00Z\",\"endAt\":\"2027-01-01T03:00:00Z\"}";
+        var client = server(200, "{\"contests\":["+contest+","+contest+"]}", new AtomicReference<>(), new AtomicReference<>());
+        assertThat(client.contests()).hasSize(1);
+        server.stop(0);
+        server = null;
+        assertThat(client.contests()).extracting(HydroBotClient.HydroContest::id).containsExactly("abc123");
+    }
+
     @Test void profileAuthenticatesAndEncodesNormalizedStoredEmail() throws Exception {
         AtomicReference<String> query = new AtomicReference<>(), key = new AtomicReference<>();
         HydroBotClient client = server(200, """
@@ -40,7 +49,7 @@ class HydroBotClientTests {
         HydroBotClient client = server(404, "{\"error\":\"not_found\"}", new AtomicReference<>(), new AtomicReference<>());
         assertThatThrownBy(() -> client.profile("alice@example.com"))
                 .isInstanceOf(HydroBotClient.HydroUnavailableException.class)
-                .hasMessageContainingAll("尚未在配置的 OJ 创建账号", "/rating 用户名")
+                .hasMessageContainingAll("尚未在配置的 OJ 创建账号", "/OJRating 用户名")
                 .hasMessageNotContainingAny("private-api-key", "alice@example.com");
     }
 

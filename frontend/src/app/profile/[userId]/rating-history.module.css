@@ -1,0 +1,19 @@
+.plot { position: relative; width: 100%; height: 248px; }
+.plot:focus-visible { outline: 2px solid #5786af; outline-offset: -2px; }
+.count, .details summary { color: #626e79; font-size: 13px; }
+.reader { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.details { margin-top: 8px; }
+.details summary { width: fit-content; cursor: pointer; line-height: 28px; }
+.scroll { overflow-x: auto; margin-top: 8px; }
+.scroll table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+.scroll :is(td, th) { padding: 8px; text-align: start; border-bottom: 1px solid var(--line, #e7eaf0); white-space: nowrap; }
+.scroll tbody th { white-space: normal; min-width: 8em; font-weight: 500; }
+.up { color: #16734b; }
+.down { color: #b02e3d; }
+.even { color: #626e79; }
+.tip { max-width: 310px; max-height: 190px; overflow: auto; padding: 10px 13px; font-size: 13px; line-height: 1.5; color: #424c58; }
+.tip strong { display: block; overflow-wrap: anywhere; }
+.tip dl { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 3px 12px; margin: 7px 0 0; font-size: 12px; }
+.tip dl + strong { margin-top: 8px; border-top: 1px solid #e7eaf0; padding-top: 8px; }
+.tip dd { margin: 0; text-align: right; }
+@media (max-width: 600px) { .plot { height: 214px; } .tip { max-width: 248px; } }

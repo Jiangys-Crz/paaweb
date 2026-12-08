@@ -11,6 +11,7 @@ interface FerrofluidProps {
   className?: string;
   dpr?: number;
   paused?: boolean;
+  maxFps?: number;
   colors?: string[];
   speed?: number;
   scale?: number;
@@ -214,6 +215,7 @@ const Ferrofluid: React.FC<FerrofluidProps> = ({
   className,
   dpr,
   paused = false,
+  maxFps,
   colors = ['#8fdcff', '#b6f2e8', '#d8ccff'],
   speed = 0.32,
   scale = 1.7,
@@ -244,14 +246,20 @@ const Ferrofluid: React.FC<FerrofluidProps> = ({
     const container = containerRef.current;
     if (!container) return;
 
+    // The decorative background can fall back to CSS when the browser cannot render it efficiently.
+    const canvas = document.createElement('canvas');
+    const attributes = { alpha: true, antialias: true, premultipliedAlpha: false, failIfMajorPerformanceCaveat: true };
+    const gl2 = canvas.getContext('webgl2', attributes);
+    if (!gl2 && !canvas.getContext('webgl', attributes)) return;
     const renderer = new Renderer({
+      canvas,
+      webgl: gl2 ? 2 : 1,
       dpr: dpr ?? (typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1),
       alpha: true,
       antialias: true
     });
     rendererRef.current = renderer;
     const gl = renderer.gl;
-    const canvas = gl.canvas as HTMLCanvasElement;
     gl.clearColor(0, 0, 0, 0);
     canvas.style.width = '100%';
     canvas.style.height = '100%';
@@ -316,8 +324,12 @@ const Ferrofluid: React.FC<FerrofluidProps> = ({
 
     if (mouseInteraction) window.addEventListener('pointermove', onPointerMove);
 
+    let lastDraw = -Infinity;
+    const frameInterval = maxFps ? 1000 / maxFps : 0;
     const loop = (time: number) => {
       rafRef.current = requestAnimationFrame(loop);
+      if (frameInterval && time - lastDraw < frameInterval - 0.5) return;
+      lastDraw = time;
       uniforms.iTime.value = time * 0.001;
 
       if (mouseDampening > 0) {
@@ -338,15 +350,26 @@ const Ferrofluid: React.FC<FerrofluidProps> = ({
         renderer.render({ scene: meshRef.current });
       }
     };
-    rafRef.current = requestAnimationFrame(loop);
+    const runWhenVisible = () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+      if (document.hidden || paused) return;
+      lastDraw = -Infinity;
+      rafRef.current = requestAnimationFrame(loop);
+    };
+    document.addEventListener('visibilitychange', runWhenVisible);
+    runWhenVisible();
 
     return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      document.removeEventListener('visibilitychange', runWhenVisible);
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
       if (mouseInteraction) window.removeEventListener('pointermove', onPointerMove);
       ro.disconnect();
       if (canvas.parentElement === container) container.removeChild(canvas);
       programRef.current?.remove?.();
       geometryRef.current?.remove?.();
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
       rendererRef.current = null;
       programRef.current = null;
       geometryRef.current = null;
@@ -355,6 +378,7 @@ const Ferrofluid: React.FC<FerrofluidProps> = ({
   }, [
     dpr,
     paused,
+    maxFps,
     colors,
     speed,
     scale,

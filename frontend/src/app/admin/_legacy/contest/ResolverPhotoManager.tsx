@@ -3,16 +3,16 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Space, Upload, Progress, Typography, message } from 'antd';
 import { CameraOutlined, DownloadOutlined, UploadOutlined } from '@ant-design/icons';
 import axios from 'axios';
+import { externalBoardPath } from './externalBoardRoutes';
 
 export default function ResolverPhotoManager({ boardId }: { boardId: number }) {
   const [status, setStatus] = useState<{ photoCount: number; hasCover: boolean }>({ photoCount: 0, hasCover: false });
   const [busy, setBusy] = useState(false);
   const [percent, setPercent] = useState(0);
   const [unmatched, setUnmatched] = useState<string[]>([]);
-  const refresh = useCallback(async () => {
-    try { const res = await axios.get(`/api/leaderboard/admin/${boardId}/resolver/photos`); if (res.data.code === 200) setStatus(res.data.data); }
-    catch { message.error('无法加载滚榜照片状态'); }
-  }, [boardId]);
+  const refresh = useCallback(() => axios.get(`/api/leaderboard/admin/${boardId}/resolver/photos`).then(({ data }) => {
+    if (data.code === 200) setStatus(data.data);
+  }).catch(() => { message.error('无法加载滚榜照片状态'); }), [boardId]);
   useEffect(() => {
     void refresh();
     window.addEventListener('focus', refresh);
@@ -51,7 +51,7 @@ export default function ResolverPhotoManager({ boardId }: { boardId: number }) {
     <Alert type="info" showIcon title={`参赛照片 ${status.photoCount} 张 · ${status.hasCover ? '已设置滚榜封面' : '尚未设置滚榜封面'}`}
       description="拍摄页按当前外榜设置支持学校或学院筛选。照片 ZIP 可用系统报名或当前外榜导入的比赛账号匹配，图片以账号命名，支持 JPG、JPEG、PNG，可放在子文件夹中，并保留 PNG 透明区域。重复上传会更新照片，未匹配的文件会列出。封面用于滚榜开场，参赛者无照片时展示奖牌。" />
     <Space wrap style={{ marginTop: 12 }}>
-      <Button href={`/admin/contest/boards/${boardId}/resolver-photos`} target="_blank" rel="noopener" icon={<CameraOutlined />}>拍摄滚榜照</Button>
+      <Button href={externalBoardPath(boardId, 'resolver-photos')} target="_blank" rel="noopener" icon={<CameraOutlined />}>拍摄滚榜照</Button>
       <Upload accept=".zip" showUploadList={false} beforeUpload={file => upload(file, false)} disabled={busy}>
         <Button icon={<UploadOutlined />} loading={busy}>上传照片 ZIP（最多512MB）</Button>
       </Upload>

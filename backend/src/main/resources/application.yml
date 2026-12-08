@@ -4,7 +4,7 @@ server:
   tomcat:
     threads:
       max: 240
-      min-spare: 20
+      min-spare: 4
     max-connections: 1000
     accept-count: 500
     connection-timeout: 10s
@@ -26,10 +26,10 @@ spring:
     password: ${SPRING_DATASOURCE_PASSWORD:}
     hikari:
       maximum-pool-size: 30
-      minimum-idle: 5
+      minimum-idle: 2
       connection-timeout: 3000
       validation-timeout: 1000
-      idle-timeout: 600000
+      idle-timeout: 60000
       max-lifetime: 1800000
   jpa:
     open-in-view: false

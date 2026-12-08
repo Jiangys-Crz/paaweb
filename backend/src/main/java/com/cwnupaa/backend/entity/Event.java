@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.time.LocalDateTime;
 
@@ -17,6 +18,10 @@ public class Event {
     private String name;
 
     private String type;
+
+    @TableField(exist = false)
+    @JsonIgnore
+    private Integer externalBoardScorePrecision;
 
     private Integer isTeam;
     private Integer minMember;
@@ -103,6 +108,14 @@ public class Event {
 
     public void setType(String type) {
         this.type = type;
+    }
+
+    public Integer getExternalBoardScorePrecision() {
+        return externalBoardScorePrecision;
+    }
+
+    public void setExternalBoardScorePrecision(Integer externalBoardScorePrecision) {
+        this.externalBoardScorePrecision = externalBoardScorePrecision;
     }
 
     public Integer getIsTeam() {

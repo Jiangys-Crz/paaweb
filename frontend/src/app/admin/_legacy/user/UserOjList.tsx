@@ -1,10 +1,13 @@
 "use client";
 
+import RatedName from '@/app/components/RatedName';
 import React, { useState, useEffect } from 'react';
-import { 
-  Card, Table, Button, Input, Space, Modal, Form, 
+import {
+  Card, Button, Input, Space, Form,
   message, Breadcrumb, Row, Col
 } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { SearchOutlined, EditOutlined, ReloadOutlined, GlobalOutlined } from '@ant-design/icons';
 import axios from 'axios';
 
@@ -106,7 +109,7 @@ const UserOjList: React.FC = () => {
       align: 'center' as const, 
       render: (_: any, __: any, index: number) => (pagination.current - 1) * pagination.pageSize + index + 1 
     },
-    { title: '昵称', dataIndex: 'userName', width: 150, ellipsis: true },
+    { title: '昵称', dataIndex: 'userName', width: 150, ellipsis: true, render: (name: string, user: { userId: number }) => <RatedName name={name} userId={user.userId} /> },
     { title: '真实姓名', dataIndex: 'realName', width: 100 },
     { title: '学号', dataIndex: 'numberId', width: 120 },
     { 
@@ -189,7 +192,7 @@ const UserOjList: React.FC = () => {
         />
       </Card>
 
-      <Modal
+      <FormScreen
         title={
             <Space>
                 <GlobalOutlined />
@@ -209,8 +212,8 @@ const UserOjList: React.FC = () => {
             <Form.Item name="atcoderId" label="AtCoder 账号 (昵称)">
                 <Input placeholder="输入AtCoder Handle" />
             </Form.Item>
-            <Form.Item name="luoguId" label="洛谷 账号 (昵称)">
-                <Input placeholder="输入洛谷 ID" />
+            <Form.Item name="luoguId" label="洛谷账号" extra="请准确填写洛谷用户名（可以包含中文）或数字 UID。保存后将显示该账号的数字 UID。">
+                <Input placeholder="用户名或数字 UID" inputMode="text" autoCapitalize="none" spellCheck={false} />
             </Form.Item>
             <Form.Item name="newcoderId" label="牛客 账号 (竞赛首页学号)">
                 <Input placeholder="输入牛客 ID" />
@@ -222,7 +225,7 @@ const UserOjList: React.FC = () => {
                 注：修改后可能需要等待下一次爬虫运行才能更新最新的刷题数据。
             </div>
         </Form>
-      </Modal>
+      </FormScreen>
     </div>
   );
 };

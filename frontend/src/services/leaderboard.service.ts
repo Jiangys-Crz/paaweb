@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { ExternalBoardConfig, ExternalBoardSummary, BoardVO, BoardStats, SubmissionVO } from '../types/leaderboard';
+import type { AdminExternalBoardSummary, ExternalBoardConfig, ExternalBoardListPage, ExternalBoardSeasonOptions, ExternalBoardType, BoardVO, BoardStats, SubmissionVO } from '../types/leaderboard';
 
 const API_PREFIX = '/api'; 
 export const getLeaderboard = async (
@@ -25,7 +25,7 @@ export const getBoardConfig = async (boardId: string | number) => {
   return axios.get<{ code: number; data: ExternalBoardConfig }>(`${API_PREFIX}/leaderboard/admin/config/${boardId}`);
 };
 
-export const updateBoardConfig = async (data: Partial<ExternalBoardConfig> & Pick<ExternalBoardConfig, 'boardId' | 'eventId'>) => {
+export const updateBoardConfig = async (data: Partial<ExternalBoardConfig> & Pick<ExternalBoardConfig, 'boardId'>) => {
   return axios.post<{ code: number; msg: string }>(`${API_PREFIX}/leaderboard/admin/config/update`, data);
 };
 
@@ -42,12 +42,27 @@ export const getSubmissionCode = (submissionId: string | number) => {
     );
 };
 
-export const listEventBoards = (eventId: number) => axios.get<{ code: number; data: ExternalBoardSummary[] }>(
-  `${API_PREFIX}/leaderboard/admin/event/${eventId}/boards`
+export const listAdminBoards = () => axios.get<{ code: number; data: AdminExternalBoardSummary[] }>(
+  `${API_PREFIX}/leaderboard/admin/boards`
 );
 
-export const createBoard = (eventId: number, name: string) => axios.post<{ code: number; data: ExternalBoardConfig; msg?: string }>(
-  `${API_PREFIX}/leaderboard/admin/boards`, { eventId, name }
+export const listExternalBoardSeasons = (signal?: AbortSignal) =>
+  axios.get<{ code: number; data: ExternalBoardSeasonOptions }>(`${API_PREFIX}/leaderboard/admin/seasons`, { signal });
+
+export const listPublicBoardPage = (params: { season: string; keyword: string; page: number; pageSize: number }, signal?: AbortSignal) =>
+  axios.get<{ code: number; data: ExternalBoardListPage }>(`${API_PREFIX}/leaderboard/list/page`, { params, signal });
+
+type ExternalBoardCreateInput = {
+  name: string;
+  season: string;
+  actualStartTime: string;
+  actualEndTime: string;
+  freezeTime?: string;
+  practiceUrl?: string;
+} & ({ eventId: number } | { eventId: null; type: ExternalBoardType; isTeam: 0 | 1 });
+
+export const createBoard = (data: ExternalBoardCreateInput) => axios.post<{ code: number; data: ExternalBoardConfig; msg?: string }>(
+  `${API_PREFIX}/leaderboard/admin/boards`, data
 );
 
 export const deleteBoard = (boardId: number) => axios.delete<{ code: number; msg?: string }>(

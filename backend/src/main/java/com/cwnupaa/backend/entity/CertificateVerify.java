@@ -25,6 +25,13 @@ public class CertificateVerify {
     private String subProjectName;
     private Integer isTeam;
     private String advisor;
+    private String aiReviewStatus;
+    private String aiReviewReason;
+
+    public String getAiReviewStatus() { return aiReviewStatus; }
+    public void setAiReviewStatus(String value) { aiReviewStatus = value; }
+    public String getAiReviewReason() { return aiReviewReason; }
+    public void setAiReviewReason(String value) { aiReviewReason = value; }
 
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime createTime;

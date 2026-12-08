@@ -3,6 +3,9 @@ package com.cwnupaa.backend.vo;
 import com.cwnupaa.backend.entity.Users;
 
 public class UserProfileVO extends Users {
+    @Override
+    @com.fasterxml.jackson.annotation.JsonProperty(access=com.fasterxml.jackson.annotation.JsonProperty.Access.READ_WRITE)
+    public String getQqNumber() { return super.getQqNumber(); }
     private String avatarUrl;
     private String backgroundUrl;
     private String idPhotoUrl;
@@ -14,6 +17,9 @@ public class UserProfileVO extends Users {
     private String majorName;
     private Integer rating;
     private Integer rank;
+    private int ratedCount;
+    public int getRatedCount() { return ratedCount; }
+    public void setRatedCount(int ratedCount) { this.ratedCount = ratedCount; }
     private String newcoderId;
     private String luoguId;
     private String codeforcesId;

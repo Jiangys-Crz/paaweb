@@ -17,11 +17,15 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -32,7 +36,6 @@ public class IdentityReviewClient {
     // Uploads are capped at 5 MiB before image conversion, which can enlarge a PNG.
     private static final int MAX_IMAGE_BYTES = 7 * 1024 * 1024;
     private static final int MAX_RESPONSE_BYTES = 64 * 1024;
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(20);
     private static final byte[] JPEG_SIGNATURE = {(byte) 0xff, (byte) 0xd8, (byte) 0xff};
     private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a};
     private static final String EXTRACTION_PROMPT = """
@@ -74,48 +77,115 @@ public class IdentityReviewClient {
     public ExtractedIdentity extract(FileSystem file) throws Exception {
         IdentityReviewConfigDTO config = systemConfigService.getIdentityReviewConfig();
         if (!isConfigured(config)) throw new IOException("自动实名认证尚未配置");
+        JsonNode evidence = transcribe(readImage(file), config, EXTRACTION_PROMPT, "请提取图片中的学生姓名及学号，返回 JSON。", Document.IDENTITY);
+        try {
+            if (evidence.size() != 2) throw new IOException();
+            return new ExtractedIdentity(readField(evidence, "realName"), readField(evidence, "studentNumber"));
+        } catch (IOException e) {
+            throw new IOException("自动实名认证接口返回的识别结果格式无效");
+        }
+    }
 
+    record CertificateTranscription(JsonNode evidence, String imageHash) {}
+
+    /** Only messages created here may be included in a certificate review record. */
+    static final class VisionFailure extends IOException {
+        private final String certificateReason;
+
+        private VisionFailure(String message, String certificateReason) {
+            super(message);
+            this.certificateReason = certificateReason;
+        }
+
+        String certificateReason() { return certificateReason; }
+    }
+
+    CertificateTranscription transcribeCertificate(FileSystem file, String prompt) throws Exception {
+        IdentityReviewConfigDTO config = systemConfigService.getIdentityReviewConfig();
+        if (!hasCredentials(config) || !config.certificatesEnabled()) throw new VisionFailure(
+                "证书自动审核尚未配置", "证书自动审核未启用或缺少视觉服务配置，请管理员检查审核设置。");
         byte[] image = readImage(file);
+        JsonNode evidence = transcribe(image, config, prompt, "请从这张获奖证明图片抄录可辨认的证据信息，返回 JSON。", Document.CERTIFICATE);
+        return new CertificateTranscription(evidence, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(image)));
+    }
+
+    enum Document {
+        IDENTITY(200, 20), CERTIFICATE(1400, 60);
+
+        final int maxTokens;
+        final Duration timeout;
+
+        Document(int maxTokens, int seconds) {
+            this.maxTokens = maxTokens;
+            this.timeout = Duration.ofSeconds(seconds);
+        }
+
+        Map<String, Object> payload(URI endpoint, String model, String prompt, String instruction, String imageUrl) {
+            var body = new LinkedHashMap<String, Object>();
+            body.put("model", model);
+            body.put("response_format", Map.of("type", "json_object"));
+            body.put("max_tokens", maxTokens);
+            body.put("messages", List.of(Map.of("role", "system", "content", prompt),
+                    Map.of("role", "user", "content", List.of(
+                            Map.of("type", "image_url", "image_url", Map.of("url", imageUrl)),
+                            Map.of("type", "text", "text", instruction)))));
+            // Flash counts reasoning against max_tokens. Reserve the certificate budget for the extracted fields.
+            if (this == CERTIFICATE && "https".equalsIgnoreCase(endpoint.getScheme())
+                    && "api.deepseek.com".equalsIgnoreCase(endpoint.getHost())
+                    && Set.of("deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp").contains(model)) {
+                body.put("thinking", Map.of("type", "disabled"));
+            }
+            return body;
+        }
+    }
+
+    private JsonNode transcribe(byte[] image, IdentityReviewConfigDTO config, String prompt,
+                                String instruction, Document document) throws Exception {
         String imageUrl = "data:" + imageMimeType(image) + ";base64," + Base64.getEncoder().encodeToString(image);
-        byte[] body = json.writeValueAsBytes(Map.of(
-                "model", config.getModel(),
-                "response_format", Map.of("type", "json_object"),
-                "max_tokens", 200,
-                "messages", List.of(
-                        Map.of("role", "system", "content", EXTRACTION_PROMPT),
-                        Map.of("role", "user", "content", List.of(
-                                Map.of("type", "image_url", "image_url", Map.of("url", imageUrl)),
-                                Map.of("type", "text", "text", "请提取图片中的学生姓名及学号，返回 JSON。"))))));
         HttpRequest request;
         try {
-            request = HttpRequest.newBuilder(URI.create(config.getEndpoint()))
-                    .timeout(REQUEST_TIMEOUT)
+            URI endpoint = URI.create(config.getEndpoint());
+            byte[] body = json.writeValueAsBytes(document.payload(endpoint, config.getModel(), prompt, instruction, imageUrl));
+            request = HttpRequest.newBuilder(endpoint)
+                    .timeout(document.timeout)
                     .header("Authorization", "Bearer " + config.getApiKey())
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                     .build();
         } catch (IllegalArgumentException e) {
-            throw new IOException("自动实名认证接口配置无效");
+            throw new VisionFailure("自动实名认证接口配置无效", "视觉识别服务的接口地址或凭据格式无效，请管理员检查审核设置。");
         }
 
         CompletableFuture<HttpResponse<byte[]>> pending = http.sendAsync(request, SafeHttpBody.limited(MAX_RESPONSE_BYTES));
         HttpResponse<byte[]> response;
         try {
-            response = pending.get(REQUEST_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (TimeoutException | ExecutionException e) {
-            throw new IOException("自动实名认证接口暂不可用");
+            response = pending.get(document.timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            throw timeoutFailure();
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof java.net.http.HttpTimeoutException) throw timeoutFailure();
+            throw new VisionFailure("自动实名认证接口暂不可用", "视觉识别请求未能完成，请管理员检查服务连接并核对原件。");
         } finally {
             pending.cancel(true);
         }
         if (response.statusCode() != 200) {
-            throw new IOException("自动实名认证接口返回 HTTP " + response.statusCode());
+            throw new VisionFailure("自动实名认证接口返回 HTTP " + response.statusCode(),
+                    "视觉识别服务返回 HTTP " + response.statusCode() + "，请管理员检查服务状态和审核设置。");
         }
         return parseResponse(response.body());
     }
 
+    private static VisionFailure timeoutFailure() {
+        return new VisionFailure("自动实名认证接口暂不可用", "证书视觉识别请求超时，请管理员核对原件。");
+    }
+
     private static boolean isConfigured(IdentityReviewConfigDTO config) {
-        return config != null && config.isEnabled() && StringUtils.hasText(config.getEndpoint())
+        return hasCredentials(config) && config.isEnabled();
+    }
+
+    private static boolean hasCredentials(IdentityReviewConfigDTO config) {
+        return config != null && StringUtils.hasText(config.getEndpoint())
                 && StringUtils.hasText(config.getApiKey()) && StringUtils.hasText(config.getModel());
     }
 
@@ -130,16 +200,17 @@ public class IdentityReviewClient {
         } catch (InterruptedException e) {
             throw e;
         } catch (Exception e) {
-            throw new IOException("无法读取实名认证图片");
+            throw new VisionFailure("无法读取实名认证图片", "无法从文件存储读取证书图片，请管理员核对附件。");
         }
-        if (image.length > MAX_IMAGE_BYTES) throw new IOException("实名认证图片超出自动审核尺寸限制");
+        if (image.length > MAX_IMAGE_BYTES) throw new VisionFailure("实名认证图片超出自动审核尺寸限制",
+                "证书图片超过视觉识别大小上限，请人工核对原件。");
         return image;
     }
 
     private static String imageMimeType(byte[] image) throws IOException {
         if (startsWith(image, PNG_SIGNATURE)) return "image/png";
         if (startsWith(image, JPEG_SIGNATURE)) return "image/jpeg";
-        throw new IOException("自动实名认证仅支持 PNG 和 JPEG 图片");
+        throw new VisionFailure("自动实名认证仅支持 PNG 和 JPEG 图片", "证书图片内容无法识别为 PNG 或 JPEG，请人工核对原件。");
     }
 
     private static boolean startsWith(byte[] image, byte[] signature) {
@@ -147,20 +218,28 @@ public class IdentityReviewClient {
                 && Arrays.equals(image, 0, signature.length, signature, 0, signature.length);
     }
 
-    private ExtractedIdentity parseResponse(byte[] body) throws IOException {
+    private JsonNode parseResponse(byte[] body) throws IOException {
         try {
-            JsonNode choice = strictJson.readTree(body).path("choices").path(0);
+            JsonNode root = strictJson.readTree(body);
+            if (root == null) throw new IOException();
+            JsonNode choice = root.path("choices").path(0);
             JsonNode message = choice.path("message");
             JsonNode content = message.path("content");
+            if ("length".equals(choice.path("finish_reason").textValue())) {
+                throw new VisionFailure("自动实名认证接口返回的识别结果格式无效", "视觉识别输出已截断，证书字段不完整，请人工核对原件。");
+            }
             if (!"stop".equals(choice.path("finish_reason").textValue()) || message.hasNonNull("refusal") || !content.isTextual()) {
                 throw new IOException();
             }
-            JsonNode identity = strictJson.readTree(content.textValue());
-            if (!identity.isObject() || identity.size() != 2) throw new IOException();
-            return new ExtractedIdentity(readField(identity, "realName"), readField(identity, "studentNumber"));
+            JsonNode evidence = strictJson.readTree(content.textValue());
+            if (evidence == null || !evidence.isObject()) throw new IOException();
+            return evidence;
+        } catch (VisionFailure e) {
+            throw e;
         } catch (IOException e) {
             // Provider JSON and parse exceptions may contain the OCR text.
-            throw new IOException("自动实名认证接口返回的识别结果格式无效");
+            throw new VisionFailure("自动实名认证接口返回的识别结果格式无效",
+                    "视觉识别服务未返回完整、可解析的证书数据，请人工核对原件。");
         }
     }
 

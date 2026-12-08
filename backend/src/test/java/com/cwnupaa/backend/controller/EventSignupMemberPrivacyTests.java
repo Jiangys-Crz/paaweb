@@ -94,7 +94,7 @@ class EventSignupMemberPrivacyTests {
     @SuppressWarnings("unchecked")
     void ordinaryMemberTicketOnlyReceivesTheirOwnProfile() throws Exception {
         AdmissionTicketPdfService tickets = enableTickets(2L);
-        assertThat(controller.downloadAdmissionTicket(5L, request(2L)).getStatusCode().value()).isEqualTo(200);
+        assertThat(controller.renderAdmissionTicket(5L, null, 2L).getStatusCode().value()).isEqualTo(200);
         ArgumentCaptor<List<Users>> profiles = ArgumentCaptor.forClass(List.class);
         verify(tickets).renderTeam(any(), any(), any(), any(), profiles.capture());
         assertThat(profiles.getValue()).extracting(Users::getUserId).containsExactly(2L);
@@ -104,7 +104,7 @@ class EventSignupMemberPrivacyTests {
     @SuppressWarnings("unchecked")
     void captainTicketCanStillRenderTheTeamNames() throws Exception {
         AdmissionTicketPdfService tickets = enableTickets(1L);
-        assertThat(controller.downloadAdmissionTicket(5L, request(1L)).getStatusCode().value()).isEqualTo(200);
+        assertThat(controller.renderAdmissionTicket(5L, null, 1L).getStatusCode().value()).isEqualTo(200);
         ArgumentCaptor<List<Users>> profiles = ArgumentCaptor.forClass(List.class);
         verify(tickets).renderTeam(any(), any(), any(), any(), profiles.capture());
         assertThat(profiles.getValue()).extracting(Users::getUserId).containsExactly(1L, 2L, 3L);
@@ -115,7 +115,7 @@ class EventSignupMemberPrivacyTests {
         AdmissionTicketPdfService tickets = enableTickets(2L);
         SignupTeamDetailMapper details = dependency("signupTeamDetailMapper");
         when(details.selectList(any())).thenReturn(List.of(detail(1L, 0), detail(3L, 2)));
-        assertThat(controller.downloadAdmissionTicket(5L, request(2L)).getStatusCode().value()).isEqualTo(400);
+        assertThat(controller.renderAdmissionTicket(5L, null, 2L).getStatusCode().value()).isEqualTo(400);
         verify(tickets, never()).renderTeam(any(), any(), any(), any(), any());
     }
 

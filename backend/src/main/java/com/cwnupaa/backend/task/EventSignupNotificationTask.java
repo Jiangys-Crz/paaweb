@@ -1,12 +1,14 @@
 package com.cwnupaa.backend.task;
 
 import com.cwnupaa.backend.service.EmailService;
+import com.cwnupaa.backend.service.EventSignupNotificationService.NotificationQueued;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.util.concurrent.*;
 
@@ -28,7 +30,12 @@ public class EventSignupNotificationTask implements DisposableBean {
         this.email = email;
     }
 
-    @Scheduled(fixedDelayString = "${event.signup.notification-poll-ms:1000}")
+    @TransactionalEventListener
+    public void dispatchQueued(NotificationQueued queued) {
+        dispatch();
+    }
+
+    @Scheduled(fixedDelayString = "${event.signup.notification-poll-ms:15000}")
     public void dispatch() {
         for (int i = 0; i < 2; i++) {
             try {

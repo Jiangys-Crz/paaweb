@@ -17,6 +17,25 @@ import java.util.Map;
 
 @Mapper
 public interface UserMapper extends BaseMapper<Users> {
+    @Select("""
+            SELECT user_id, user_name, real_name, avatar_file_id, avatar_source
+            FROM users
+            WHERE account_status = 'normal'
+              AND (real_name ILIKE #{pattern} ESCAPE '!' OR number_id ILIKE #{pattern} ESCAPE '!')
+            ORDER BY CASE WHEN lower(real_name) = lower(#{keyword}) OR lower(number_id) = lower(#{keyword}) THEN 0
+                          WHEN position(lower(#{keyword}) in lower(real_name)) = 1 OR position(lower(#{keyword}) in lower(number_id)) = 1 THEN 1
+                          ELSE 2 END,
+                     real_name, user_id
+            LIMIT #{limit}
+            """)
+    List<Users> searchDirectory(@Param("keyword") String keyword, @Param("pattern") String pattern, @Param("limit") int limit);
+
+    @Update("UPDATE users SET qq_number=NULLIF(#{number},''), avatar_source=#{source} WHERE user_id=#{id}")
+    int updateAvatarPreference(@Param("id") Long id,@Param("number") String number,@Param("source") String source);
+
+    @Select("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(#{key}, 0))")
+    Integer lockIdentityKey(@Param("key") String key);
+
     @Select("<script>" +
             "SELECT u.user_id, u.user_account, u.user_name, u.real_name, u.number_id, u.email, v.university_name " +
             "FROM users u JOIN major m ON u.major_id = m.major_id " +

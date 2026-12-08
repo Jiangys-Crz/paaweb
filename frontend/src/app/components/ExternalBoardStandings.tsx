@@ -1,16 +1,17 @@
 'use client';
 
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { Empty, Modal, Tooltip } from 'antd';
 import { PushpinFilled } from '@ant-design/icons';
-import type { BoardAwardGroup, ProblemStatus } from '@/types/leaderboard';
+import type { ProblemStatus } from '@/types/leaderboard';
 import type { BoardDisplayRowMeta } from '@/app/utils/boardParticipants';
-import { BoardParticipantDetails, BoardParticipantOrganization, BoardParticipantTeam, BoardParticipantWatermark, BoardParticipantMetadata, type BoardParticipant } from './BoardParticipantIdentity';
+import { BoardParticipantDetails, BoardParticipantOrganization, BoardParticipantTeam, BoardParticipantWatermark, BoardParticipantMetadata, boardParticipantMemberNames, type BoardParticipant } from './BoardParticipantIdentity';
 import './ExternalBoardStandings.css';
 import type { BoardProblemHoverHandlers } from './BoardProblemHover';
 import { BOARD_RESULT_STYLE } from '@/app/utils/boardResultColors';
 import { getBoardScoreLevel } from '@/app/utils/boardScoreColors';
+import { formatTwoDecimalScore } from '@/app/utils/boardScoreFormatting';
 
 type StandingRow = BoardParticipant & BoardDisplayRowMeta & {
   solved?: number; penalty?: number; totalScore?: number; medal?: 'Gold' | 'Silver' | 'Bronze';
@@ -23,6 +24,10 @@ type StandingProblem = {
 };
 
 type FloatingHeader = { left: number; top: number; width: number; height: number; naturalWidth: number; scale: number };
+
+export function GpltGroupLabel({ group }: { group: string }) {
+  return <span className="gplt-group-label" data-gplt-group={group}>{group}</span>;
+}
 
 function problemBadgeStyle(color?: string | null): CSSProperties | undefined {
   if (!color || !/^#[\da-f]{6}$/i.test(color)) return;
@@ -79,20 +84,18 @@ function useFloatingHeader() {
 }
 
 /** Presentation only: rankings, frozen cells and summary values come from the board. */
-export default function ExternalBoardStandings<R extends StandingRow, P extends StandingProblem>({ rows, problems, isTeam, mobile, scored = false, showProblemScores = true, awardGroupName, awardGroups, categories, getProblemHoverProps }: {
-  rows: R[]; problems: P[]; isTeam: boolean; mobile: boolean; scored?: boolean; showProblemScores?: boolean; awardGroupName?: string; awardGroups?: BoardAwardGroup[]; categories?: readonly string[]; getProblemHoverProps: (row: R, problem: P) => BoardProblemHoverHandlers;
+export default function ExternalBoardStandings<R extends StandingRow, P extends StandingProblem>({ rows, problems, isTeam, mobile, scored = false, gplt = false, twoDecimalScores = gplt, showProblemScores = true, awardGroupName, gpltRankGroup, categories, getProblemHoverProps }: {
+  rows: R[]; problems: P[]; isTeam: boolean; mobile: boolean; scored?: boolean; gplt?: boolean; twoDecimalScores?: boolean; showProblemScores?: boolean; awardGroupName?: string; gpltRankGroup?: string; categories?: readonly string[]; getProblemHoverProps: (row: R, problem: P) => BoardProblemHoverHandlers;
 }) {
   const { sectionRef, headerRef, floating } = useFloatingHeader();
   const [detailId, setDetailId] = useState<number>();
   const detailRow = detailId === undefined ? undefined : rows.find(row => row.itemId === detailId);
+  const gpltTeam = gplt && isTeam;
+  const teamTotalColumn = gpltTeam && !mobile;
+  const gpltTeamClass = gpltTeam ? ' external-standing-gplt-team' : '';
+  const scoreLabel = gpltTeam ? '团体总分' : '总分';
+  const formatScore = twoDecimalScores ? formatTwoDecimalScore : String;
   const badgeStyles = mobile && !scored ? problems.map(problem => problemBadgeStyle(problem.color)) : [];
-  const groupLabels = useMemo(() => {
-    const labels = new Map<number, string[]>();
-    if (mobile) for (const group of awardGroups ?? []) {
-      for (const { itemId } of group.standings) labels.set(itemId, [...(labels.get(itemId) ?? []), group.name]);
-    }
-    return labels;
-  }, [awardGroups, mobile]);
   const style = { ...BOARD_RESULT_STYLE, '--standing-problems': Math.max(1, problems.length), '--standing-metric-columns': scored ? '58px minmax(0,1fr)' : '58px 57px minmax(0,1fr)', '--mobile-result-width': scored ? '3.8rem' : '5rem' } as CSSProperties;
   const stats = scored ? [
     { label: '提交', english: 'Submitted', key: 'submitted' },
@@ -113,6 +116,7 @@ export default function ExternalBoardStandings<R extends StandingRow, P extends 
     if (key === 'firstSolved' || key === 'lastSolved') return value < 0 ? '—' : `${value}′`;
     if (key === 'avgScore' || key === 'maxScore' || key === 'minScore') {
       if (!problem.submitted && !problem.attempted) return '—';
+      if (twoDecimalScores) return formatTwoDecimalScore(value);
       if (key === 'avgScore') return value.toFixed(1);
     }
     return value;
@@ -130,9 +134,9 @@ export default function ExternalBoardStandings<R extends StandingRow, P extends 
       const level = getBoardScoreLevel(score, maximum);
       return <button key={problem.id} type="button" className={`external-standing-problem score${hasScore ? '' : frozen ? ' frozen' : ' empty'}`}
         style={hasScore ? { background: level.color, color: level.textColor } : undefined} {...trigger}
-        aria-label={`${row.name}，${problem.id}，${hasScore ? `${score} / ${maximum} 分` : frozen ? '封榜待揭晓' : '未提交'}，查看提交记录`}>
+        aria-label={`${row.name}，${problem.id}，${hasScore ? `${formatScore(score)} / ${formatScore(maximum)} 分` : frozen ? '封榜待揭晓' : '未提交'}，查看提交记录`}>
         {mobile && (hasScore || frozen) && <span>{problem.id}</span>}
-        {hasScore ? <strong>{score}</strong> : frozen ? '?' : problem.id}
+        {hasScore ? <strong>{formatScore(score)}</strong> : frozen ? '?' : problem.id}
       </button>;
     }
     const kind = status?.status === 'AC' ? status.isFirstAc ? 'first-ac' : 'ac' : status?.status === 'WA' ? 'wa' : status?.status === 'PENDING' ? 'frozen' : 'empty';
@@ -151,16 +155,18 @@ export default function ExternalBoardStandings<R extends StandingRow, P extends 
     const medal = !unofficial && row.medal ? row.medal.toLowerCase() : '';
     const medalName = medal === 'gold' ? '金奖' : medal === 'silver' ? '银奖' : medal === 'bronze' ? '铜奖' : '';
     const category = categories && (row.group && categories.includes(row.group) ? row.group : '未归类');
+    const gradeBadge = gplt && category && <GpltGroupLabel group={category} />;
     const labels = mobile ? [
       (row.isGirl || row.group === 'girl') && (isTeam ? '女生队伍' : '女生选手'),
-      unofficial && '打星', category, ...(groupLabels.get(row.itemId) ?? [])
+      unofficial && '打星', !gplt && category
     ].filter(Boolean).join(' · ') : '';
-    const rankContext = awardGroupName || category || '正式排名';
+    const rankContext = awardGroupName || gpltRankGroup || category || '正式排名';
     const rankLabel = unofficial ? '打星参赛' : [`${rankContext}第 ${row.rank} 名`, medalName].filter(Boolean).join(' · ');
     const rank = <span className={`external-standing-rank ${unofficial ? 'unofficial' : medal}`} title={rankLabel}>{unofficial ? '*' : row.rank}</span>;
-    const scores = scored ? <span className="external-standing-score" title="总分">{row.totalScore ?? 0}</span> : <><span className="external-standing-solved" title="解题数">{row.solved ?? 0}</span><span className="external-standing-penalty" title="罚时（分钟）">{row.penalty ?? 0}</span></>;
+    const scores = scored ? <span className="external-standing-score" title={scoreLabel}>{formatScore(row.totalScore ?? 0)}</span> : <><span className="external-standing-solved" title="解题数">{row.solved ?? 0}</span><span className="external-standing-penalty" title="罚时（分钟）">{row.penalty ?? 0}</span></>;
     const cells = showProblemScores && problems.length > 0 && <div className="external-standing-problems">{problems.map((problem, index) => renderProblem(row, problem, index))}</div>;
-    return <article key={row.boardRowKey} className={`external-standing-row${row.isPinned ? ' is-pinned' : ''}`} aria-label={`${row.organization || ''} ${row.name}，${rankLabel}`}>
+    const members = gpltTeam && <span className="external-standing-team-members" role="group" aria-label="队伍成员" tabIndex={0}>{boardParticipantMemberNames(row) || '无'}</span>;
+    return <article key={row.boardRowKey} className={`external-standing-row${row.isPinned ? ' is-pinned' : ''}${gpltTeamClass}`} aria-label={`${row.organization || ''} ${row.name}，${rankLabel}`}>
       {mobile ? <>
         {medal && <span className={`external-standing-medal ${medal}`} role="img" aria-label={medalName}>★</span>}
         <button type="button" className="external-standing-team-button" aria-haspopup="dialog" aria-label={`查看${row.name}的详情`} onClick={() => setDetailId(row.itemId)}>
@@ -168,35 +174,39 @@ export default function ExternalBoardStandings<R extends StandingRow, P extends 
           <span className="external-standing-team-text">
             <span className="external-standing-team-line">
               {labels && <span className={`external-standing-group-tag${unofficial ? ' unofficial' : ''}`}>{labels}</span>}
+              {gradeBadge}
               <strong>{row.name}</strong>
             </span>
             {row.organization && <small>{row.organization}</small>}
           </span>
         </button>
         <div className="external-standing-metrics">{scores}</div>
-        {rank}{cells}
+        {rank}{members}{cells}
       </> : <>
         <div className="external-standing-sidebar">
           <BoardParticipantWatermark row={row} />
-          <div className="external-standing-people"><BoardParticipantMetadata row={row} isTeam={isTeam} /></div>
-          <div className="external-standing-metrics">{rank}{scores}</div>
+          <div className="external-standing-people"><BoardParticipantMetadata row={row} isTeam={isTeam} showMembers={!gpltTeam} usesMemberAccounts={gpltTeam} /></div>
+          <div className="external-standing-metrics">{rank}{!teamTotalColumn && scores}</div>
         </div>
         <div className="external-standing-content">
           <div className="external-standing-info">
             <BoardParticipantOrganization row={row} isTeam={isTeam} />
             <BoardParticipantTeam row={row} isTeam={isTeam} watermark={false} compact />
-            {category && <span className="external-standing-category">{category}</span>}
+            {gradeBadge || (category && <span className="external-standing-category">{category}</span>)}
           </div>
+          {members}
           {cells}
         </div>
+        {teamTotalColumn && <div className="external-standing-team-total">{scores}</div>}
       </>}
     </article>;
   };
-  const renderHeader = (ref?: Ref<HTMLDivElement>) => <div ref={ref} className="external-standing-head">
-    {mobile ? <><span>名次</span><span>{isTeam ? '队伍' : '选手'}</span><span>{scored ? '总分' : '过题 / 罚时'}</span></> : <>
-      <div className="external-standing-head-metrics"><span>排名<small>Rank</small></span>{scored ? <span>总分<small>Score</small></span> : <><span>题数<small>Solved</small></span><span>罚时<small>Penalty</small></span></>}</div>
-      {showProblemScores && <div className="external-standing-problems">{problems.map(problem => <Tooltip key={problem.id} title={scored ? `${problem.id}. ${problem.name} · 满分 ${problem.score ?? 100}${isTeam ? ' 分/人，格子显示全队成员得分之和' : ' 分'}` : `${problem.id}. ${problem.name} · ${problem.accepted} accepted / ${problem.submitted} submitted`}>
-        <span className="external-standing-problem-heading"><strong>{problem.id}</strong><small>{scored ? `${problem.score ?? 100}${isTeam ? '分/人' : '分'}` : `${problem.accepted}/${problem.submitted}`}</small></span>
+  const renderHeader = (ref?: Ref<HTMLDivElement>) => <div ref={ref} className={`external-standing-head${gpltTeamClass}`}>
+    {mobile ? <><span>名次</span><span>{isTeam ? '队伍' : '选手'}</span><span>{scored ? scoreLabel : '过题 / 罚时'}</span></> : <>
+      <div className="external-standing-head-metrics"><span>排名<small>Rank</small></span>{!teamTotalColumn && (scored ? <span>总分<small>Score</small></span> : <><span>题数<small>Solved</small></span><span>罚时<small>Penalty</small></span></>)}</div>
+      {teamTotalColumn && <span className="external-standing-team-total">{scoreLabel}<small>Score</small></span>}
+      {showProblemScores && <div className="external-standing-problems">{problems.map(problem => <Tooltip key={problem.id} title={scored ? `${problem.id}. ${problem.name} · 满分 ${formatScore(problem.score ?? 100)}${isTeam ? ' 分/人，格子显示全队成员得分之和' : ' 分'}` : `${problem.id}. ${problem.name} · ${problem.accepted} accepted / ${problem.submitted} submitted`}>
+        <span className="external-standing-problem-heading"><strong>{problem.id}</strong><small>{scored ? `${formatScore(problem.score ?? 100)}${isTeam ? '分/人' : '分'}` : `${problem.accepted}/${problem.submitted}`}</small></span>
       </Tooltip>)}</div>}
     </>}
     </div>;
@@ -223,7 +233,7 @@ export default function ExternalBoardStandings<R extends StandingRow, P extends 
     </div>)}
   </section>
   {detailRow && <Modal open centered title={detailRow.name} footer={null} width={420} rootClassName="external-board-modal external-standing-detail-modal" onCancel={() => setDetailId(undefined)}>
-    <BoardParticipantDetails row={detailRow} isTeam={isTeam} awardGroups={groupLabels.get(detailRow.itemId)} />
+    <BoardParticipantDetails row={detailRow} isTeam={isTeam} usesMemberAccounts={gpltTeam} />
   </Modal>}
   {floating && createPortal(<div className="external-standing-sticky-holder" aria-hidden="true" style={{ ...style, left: floating.left, top: floating.top, width: floating.width, height: floating.height }}>
     <div style={{ width: floating.naturalWidth, transform: `scale(${floating.scale})`, transformOrigin: 'top left' }}>{renderHeader()}</div>

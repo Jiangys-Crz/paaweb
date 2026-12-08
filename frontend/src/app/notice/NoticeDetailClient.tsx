@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import SiteHeader from '../components/SiteHeader';
 import MarkdownContent from '../components/content/MarkdownContent';
 import PageLoader from '../components/PageLoader';
+import styles from './attachments.module.css';
 
 const { Title, Text } = Typography;
 
@@ -80,20 +81,23 @@ const NoticeDetailClient = ({ id }: NoticeDetailClientProps) => {
                 </header>
                 <Divider />
                 <div className="center-readable">
-                  <MarkdownContent content={data.content} />
+                  <MarkdownContent readingControls content={data.content} />
                 </div>
                 {(data.attachments || []).length > 0 && (
                   <>
                     <Divider />
                     <div className="attachment-panel">
                       <strong><DownloadOutlined /> 附件下载</strong>
-                      <Space direction="vertical">
+                      <ul className={styles.list}>
                         {(data.attachments || []).map(file => (
-                          <a key={file.fileId} href={`/api/file/download/${file.fileId}`}>
-                            {file.name}
-                          </a>
+                          <li key={file.fileId}>
+                            <a className={styles.link} href={`/api/file/download/${file.fileId}`} download={file.name} aria-label={`下载 ${file.name}`}>
+                              <span className={styles.name}>{file.name}</span>
+                              <span className={styles.action}><DownloadOutlined /> 下载</span>
+                            </a>
+                          </li>
                         ))}
-                      </Space>
+                      </ul>
                     </div>
                   </>
                 )}

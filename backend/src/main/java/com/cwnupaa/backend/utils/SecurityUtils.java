@@ -45,7 +45,7 @@ public final class SecurityUtils {
     }
 
     public static boolean hasPermission(UserProfileVO user, String permission) {
-        return user != null && "normal".equals(user.getAccountStatus()) && isAdmin(user)
+        return user != null && "normal".equals(user.getAccountStatus()) && isAdmin(user) && !"school_admin".equals(user.getRole())
                 && (isRoot(user) || user.getPermissions() != null && user.getPermissions().contains(permission));
     }
 
@@ -69,7 +69,7 @@ public final class SecurityUtils {
         result.setUserId(user.getUserId());
         result.setUserName(user.getUserName());
         result.setAvatarFileId(user.getAvatarFileId());
-        if (user.getAvatarFileId() != null) result.setAvatarUrl("/api/file/image/" + user.getAvatarFileId());
+        result.setAvatarUrl(com.cwnupaa.backend.service.QqAvatarService.url(user));
         return result;
     }
 

@@ -289,7 +289,7 @@ export default function ErrorStatePage({ code = 'unknown', reset, message }: Err
             <Paragraph>{config.desc}</Paragraph>
             {message && <Text className="error-page-message">{message}</Text>}
             <Space wrap size={12} className="error-page-actions">
-              <Button className="bits-primary-button" icon={config.primaryAction === 'login' ? <LoginOutlined /> : config.primaryAction === 'reload' ? <ReloadOutlined /> : <HomeOutlined />} onClick={handlePrimary}>
+              <Button type="primary" className="bits-primary-button" icon={config.primaryAction === 'login' ? <LoginOutlined /> : config.primaryAction === 'reload' ? <ReloadOutlined /> : <HomeOutlined />} onClick={handlePrimary}>
                 {config.primaryText || '返回首页'}
               </Button>
               <Button className="bits-ghost-button" icon={<ArrowLeftOutlined />} onClick={() => router.back()}>

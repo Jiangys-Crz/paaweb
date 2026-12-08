@@ -5,6 +5,10 @@ import java.time.LocalDate;
 public class HonorWallVO {
     private String id;
     private String name;
+    private String source;
+    private Long termId;
+    private String termName;
+    private String awardName;
     private String levelName;
     private String levelType;
     private String rankType;
@@ -18,6 +22,17 @@ public class HonorWallVO {
     public void setId(String id) {
         this.id = id;
     }
+
+    public String getSource() { return source; }
+    public void setSource(String source) { this.source = source; }
+
+    public Long getTermId() { return termId; }
+    public void setTermId(Long termId) { this.termId = termId; }
+    public String getTermName() { return termName; }
+    public void setTermName(String termName) { this.termName = termName; }
+
+    public String getAwardName() { return awardName; }
+    public void setAwardName(String awardName) { this.awardName = awardName; }
 
     public String getName() {
         return name;

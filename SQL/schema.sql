@@ -1890,3 +1890,416 @@ CREATE TABLE public.external_board_photo (
     CONSTRAINT fk_board_photo_roster_participant FOREIGN KEY (board_id, external_participant_id)
         REFERENCES public.external_board_participant(board_id, participant_id) ON DELETE CASCADE
 );
+
+-- migration_board_admission_tickets.sql
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS public.external_board_admission_setting (
+    board_id bigint PRIMARY KEY REFERENCES public.external_board(board_id) ON DELETE CASCADE,
+    download_open boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE IF NOT EXISTS public.external_board_admission_credential (
+    board_id bigint NOT NULL REFERENCES public.external_board(board_id) ON DELETE CASCADE,
+    personal_signup_id bigint REFERENCES public.signup_personal(signup_id) ON DELETE CASCADE,
+    team_signup_id bigint REFERENCES public.signup_team(signup_id) ON DELETE CASCADE,
+    team_detail_id bigint REFERENCES public.signup_team_detail(detail_id) ON DELETE CASCADE,
+    contest_account varchar(200) NOT NULL CHECK (btrim(contest_account) <> ''),
+    contest_password varchar(255) NOT NULL CHECK (btrim(contest_password) <> ''),
+    seat_number varchar(255) NOT NULL CHECK (btrim(seat_number) <> ''),
+    CONSTRAINT board_admission_credential_owner CHECK (
+        (personal_signup_id IS NOT NULL AND team_signup_id IS NULL AND team_detail_id IS NULL)
+        OR (personal_signup_id IS NULL AND team_signup_id IS NOT NULL)
+    ),
+    UNIQUE NULLS NOT DISTINCT (board_id, personal_signup_id, team_signup_id, team_detail_id),
+    UNIQUE (board_id, contest_account)
+);
+
+COMMIT;
+
+-- migration_board_admission_ticket_rules.sql
+ALTER TABLE public.external_board_admission_setting
+    ADD COLUMN IF NOT EXISTS rules text;
+
+-- migration_external_board_medal_modes.sql
+ALTER TABLE public.external_board_award_group
+    ADD COLUMN IF NOT EXISTS proportional_medals BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- migration_hot_read_indexes.sql
+-- Run without an enclosing transaction so writes can continue during each build.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users_login_email
+    ON public.users (LOWER(email));
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_notification_receiver_time
+    ON public.notification (receiver_id, create_time DESC);
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_notification_receiver_read
+    ON public.notification (receiver_id, is_read);
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_notice_time
+    ON public.notice (create_time DESC);
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_notice_type_time
+    ON public.notice (type, create_time DESC);
+
+-- migration_association_department_permissions.sql
+CREATE TABLE IF NOT EXISTS public.association_department_permission (
+    id SMALLINT PRIMARY KEY CHECK (id = 1),
+    term VARCHAR(50),
+    permissions TEXT NOT NULL DEFAULT '{}'
+);
+
+INSERT INTO public.association_department_permission (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+CREATE INDEX IF NOT EXISTS idx_association_member_term_user ON public.association_member (term, user_id);
+
+-- migration_school_certificate_scope.sql
+ALTER TABLE public.university
+    ADD COLUMN IF NOT EXISTS certificate_scope_name VARCHAR(100);
+
+-- School admins can update the display name. Certificate lookup uses a name registered
+-- independently of that display field so a rename cannot expand access.
+UPDATE public.university current_school
+SET certificate_scope_name = BTRIM(current_school.university_name)
+WHERE current_school.certificate_scope_name IS NULL
+  AND NULLIF(BTRIM(current_school.university_name), '') IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM public.university other_school
+      WHERE other_school.university_id <> current_school.university_id
+        AND (BTRIM(other_school.university_name) = BTRIM(current_school.university_name)
+          OR other_school.certificate_scope_name = BTRIM(current_school.university_name))
+  );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_university_certificate_scope_name
+    ON public.university (certificate_scope_name)
+    WHERE certificate_scope_name IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION public.capture_university_certificate_scope()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.certificate_scope_name := NULLIF(BTRIM(NEW.university_name), '');
+    IF EXISTS (
+        SELECT 1 FROM public.university
+        WHERE certificate_scope_name = NEW.certificate_scope_name
+    ) THEN
+        NEW.certificate_scope_name := NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_capture_university_certificate_scope ON public.university;
+CREATE TRIGGER trg_capture_university_certificate_scope
+    BEFORE INSERT ON public.university
+    FOR EACH ROW EXECUTE FUNCTION public.capture_university_certificate_scope();
+
+-- migration_external_board_practice_url.sql
+ALTER TABLE public.external_board
+    ADD COLUMN IF NOT EXISTS practice_url VARCHAR(2048);
+
+-- migration_independent_external_boards.sql
+-- Run before updating the application. Existing boards keep their original
+-- IDs, event associations, names, problems, submissions and public URLs.
+BEGIN;
+
+ALTER TABLE public.external_board
+    ALTER COLUMN event_id DROP NOT NULL,
+    ADD COLUMN IF NOT EXISTS type VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS is_team SMALLINT;
+ALTER TABLE public.event_problem ALTER COLUMN event_id DROP NOT NULL;
+ALTER TABLE public.submit_record ALTER COLUMN event_id DROP NOT NULL;
+
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public.external_board'::regclass AND conname = 'ck_external_board_registration') THEN
+        ALTER TABLE public.external_board
+            ADD CONSTRAINT ck_external_board_registration CHECK (
+                (event_id IS NOT NULL AND type IS NULL AND is_team IS NULL)
+                OR (event_id IS NULL AND type IS NOT NULL AND type IN ('XCPC', 'GPLT', 'LANQIAO')
+                    AND is_team IS NOT NULL AND is_team IN (0, 1))
+            );
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public.event_problem'::regclass AND conname = 'fk_event_problem_board_id') THEN
+        ALTER TABLE public.event_problem ADD CONSTRAINT fk_event_problem_board_id
+            FOREIGN KEY (board_id) REFERENCES public.external_board(board_id) ON DELETE CASCADE NOT VALID;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public.submit_record'::regclass AND conname = 'fk_submit_record_board_id') THEN
+        ALTER TABLE public.submit_record ADD CONSTRAINT fk_submit_record_board_id
+            FOREIGN KEY (board_id) REFERENCES public.external_board(board_id) ON DELETE CASCADE NOT VALID;
+    END IF;
+END $$;
+
+-- The original composite FKs continue to verify non-null event IDs.
+-- This trigger fills the gap left by a composite FK with a null event ID.
+CREATE OR REPLACE FUNCTION public.check_external_board_child_registration()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM public.external_board WHERE board_id = NEW.board_id AND event_id IS NOT NULL) THEN
+        RAISE EXCEPTION 'Registration event is required for board %', NEW.board_id USING ERRCODE = '23503';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_event_problem_board_registration ON public.event_problem;
+CREATE TRIGGER trg_event_problem_board_registration
+    BEFORE INSERT OR UPDATE OF board_id, event_id ON public.event_problem
+    FOR EACH ROW WHEN (NEW.event_id IS NULL)
+    EXECUTE FUNCTION public.check_external_board_child_registration();
+
+DROP TRIGGER IF EXISTS trg_submit_record_board_registration ON public.submit_record;
+CREATE TRIGGER trg_submit_record_board_registration
+    BEFORE INSERT OR UPDATE OF board_id, event_id ON public.submit_record
+    FOR EACH ROW WHEN (NEW.event_id IS NULL)
+    EXECUTE FUNCTION public.check_external_board_child_registration();
+
+-- Registration is selected at creation. Keep the association stable so an
+-- existing event-less child cannot be implicitly moved into a registration.
+CREATE OR REPLACE FUNCTION public.prevent_external_board_registration_change()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'Cannot change the registration event of board %', OLD.board_id USING ERRCODE = '23514';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_external_board_registration_immutable ON public.external_board;
+CREATE TRIGGER trg_external_board_registration_immutable
+    BEFORE UPDATE OF event_id ON public.external_board
+    FOR EACH ROW WHEN (NEW.event_id IS DISTINCT FROM OLD.event_id)
+    EXECUTE FUNCTION public.prevent_external_board_registration_change();
+
+COMMIT;
+
+-- The old composite FKs already cover every pre-migration row. Validate the
+-- new direct FKs after releasing the schema-change locks on the large tables.
+ALTER TABLE public.event_problem VALIDATE CONSTRAINT fk_event_problem_board_id;
+ALTER TABLE public.submit_record VALIDATE CONSTRAINT fk_submit_record_board_id;
+
+-- migration_external_board_season.sql
+-- Assign existing external boards to an academic year before updating the application.
+BEGIN;
+SET LOCAL TIME ZONE 'Asia/Shanghai';
+
+ALTER TABLE public.external_board ADD COLUMN IF NOT EXISTS season VARCHAR(9);
+
+WITH board_dates AS (
+    SELECT b.board_id, COALESCE(b.actual_start_time, e.event_start, b.actual_end_time, CURRENT_DATE::timestamp)::date AS contest_date
+    FROM public.external_board b
+    LEFT JOIN public.event e USING (event_id)
+    WHERE b.season IS NULL
+), term_seasons AS (
+    SELECT t.term_id, t.start_time, t.end_time,
+           substring(t.term_name FROM '^([1-9][0-9]{3}-[1-9][0-9]{3})(?:-[12])?$') AS season
+    FROM public.term t
+), board_seasons AS (
+    SELECT b.board_id, COALESCE(t.season, format('%s-%s', fallback.start_year, fallback.start_year + 1)) AS season
+    FROM board_dates b
+    CROSS JOIN LATERAL (
+        SELECT extract(year FROM b.contest_date)::integer
+             - CASE WHEN extract(month FROM b.contest_date) < 9 THEN 1 ELSE 0 END AS start_year
+    ) fallback
+    LEFT JOIN LATERAL (
+        SELECT term_seasons.season
+        FROM term_seasons
+        WHERE b.contest_date BETWEEN start_time AND end_time
+          AND substring(season FROM 6 FOR 4)::integer = substring(season FROM 1 FOR 4)::integer + 1
+        ORDER BY start_time DESC, term_id DESC
+        LIMIT 1
+    ) t ON true
+)
+UPDATE public.external_board b SET season = s.season
+FROM board_seasons s WHERE s.board_id = b.board_id AND b.season IS NULL;
+
+ALTER TABLE public.external_board ALTER COLUMN season SET NOT NULL;
+
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public.external_board'::regclass AND conname = 'ck_external_board_season') THEN
+        ALTER TABLE public.external_board ADD CONSTRAINT ck_external_board_season CHECK (
+            CASE WHEN season ~ '^[1-9][0-9]{3}-[1-9][0-9]{3}$'
+                THEN substring(season FROM 6 FOR 4)::integer = substring(season FROM 1 FOR 4)::integer + 1
+                ELSE FALSE
+            END
+        );
+    END IF;
+END $$;
+
+COMMIT;
+
+-- migration_external_board_score_display_precision.sql
+BEGIN;
+
+ALTER TABLE public.external_board ADD COLUMN IF NOT EXISTS score_precision SMALLINT;
+
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public.external_board'::regclass AND conname = 'ck_external_board_score_precision') THEN
+        ALTER TABLE public.external_board ADD CONSTRAINT ck_external_board_score_precision
+            CHECK (score_precision IN (0, 2));
+    END IF;
+END $$;
+
+COMMIT;
+
+-- migration_external_board_rating_staff.sql
+ALTER TABLE public.external_board ADD COLUMN IF NOT EXISTS rating_enabled BOOLEAN;
+
+CREATE TABLE IF NOT EXISTS public.external_board_rating_staff (
+    board_id BIGINT NOT NULL REFERENCES public.external_board(board_id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES public.users(user_id) ON DELETE CASCADE,
+    role VARCHAR(6) NOT NULL CHECK (role IN ('setter', 'tester')),
+    PRIMARY KEY (board_id, user_id, role)
+);
+
+CREATE INDEX IF NOT EXISTS idx_external_board_rating_staff_user
+    ON public.external_board_rating_staff(user_id);
+
+-- migration_external_board_public_contest_accounts.sql
+CREATE TABLE IF NOT EXISTS public.external_board_public_contest_account (
+    board_id BIGINT NOT NULL REFERENCES public.external_board(board_id) ON DELETE CASCADE,
+    scope VARCHAR(8) NOT NULL CHECK (scope IN ('team', 'personal')),
+    item_id BIGINT NOT NULL,
+    account VARCHAR(200) NOT NULL CHECK (length(trim(account)) > 0),
+    source_reference TEXT NOT NULL,
+    PRIMARY KEY (board_id, scope, item_id),
+    UNIQUE (board_id, scope, account)
+);
+
+-- migration_contest_rating.sql
+BEGIN;
+ALTER TABLE public.rating_composition ADD COLUMN IF NOT EXISTS max_rating integer NOT NULL DEFAULT 0;
+ALTER TABLE public.rating_composition ADD COLUMN IF NOT EXISTS rated_count integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS public.rating_board_result (
+    board_id bigint NOT NULL REFERENCES public.external_board(board_id) ON DELETE CASCADE,
+    user_id bigint NOT NULL REFERENCES public.users(user_id) ON DELETE CASCADE,
+    group_name text NOT NULL,
+    contest_name text NOT NULL,
+    ended_at timestamp without time zone NOT NULL,
+    contest_rank numeric NOT NULL,
+    participants integer NOT NULL,
+    old_rating integer NOT NULL,
+    new_rating integer NOT NULL,
+    internal_rating integer NOT NULL,
+    rated_count integer NOT NULL,
+    max_rating integer NOT NULL,
+    PRIMARY KEY(board_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_rating_board_result_user_time ON public.rating_board_result(user_id, ended_at, board_id);
+COMMIT;
+
+-- migration_qq_bot_official.sql
+BEGIN;
+
+-- The official API uses an opaque group OpenID in place of the numeric group number.
+ALTER TABLE qq_bot_delivery ALTER COLUMN group_id TYPE VARCHAR(128);
+
+COMMIT;
+
+-- migration_qq_bot_identities.sql
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS qq_bot_identity (
+    app_id VARCHAR(32) NOT NULL,
+    kind VARCHAR(5) NOT NULL CHECK (kind IN ('group', 'user')),
+    open_id VARCHAR(128) NOT NULL,
+    official_name VARCHAR(128),
+    name_updated_at TIMESTAMPTZ,
+    alias VARCHAR(128),
+    last_seen_at TIMESTAMPTZ,
+    active BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (app_id, kind, open_id)
+);
+CREATE INDEX IF NOT EXISTS qq_bot_identity_recent ON qq_bot_identity
+    (app_id, kind, last_seen_at DESC NULLS LAST) WHERE active;
+
+CREATE TABLE IF NOT EXISTS qq_bot_member_card (
+    app_id VARCHAR(32) NOT NULL,
+    group_id VARCHAR(128) NOT NULL,
+    user_id VARCHAR(128) NOT NULL,
+    member_nickname VARCHAR(128) NOT NULL,
+    seen_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (app_id, group_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS qq_bot_member_card_by_user ON qq_bot_member_card
+    (app_id, user_id, seen_at DESC, group_id);
+
+COMMIT;
+
+-- migration_qq_bot_governance.sql
+CREATE TABLE IF NOT EXISTS qq_bot_group_policy (
+    app_id varchar(32) NOT NULL,
+    group_id varchar(128) NOT NULL,
+    join_enabled boolean NOT NULL DEFAULT false,
+    join_policy text NOT NULL DEFAULT '',
+    recall_enabled boolean NOT NULL DEFAULT false,
+    allowed_groups text[] NOT NULL DEFAULT '{}',
+    PRIMARY KEY (app_id, group_id)
+);
+
+CREATE TABLE IF NOT EXISTS qq_bot_moderation_log (
+    id bigserial PRIMARY KEY,
+    app_id varchar(32) NOT NULL,
+    group_id varchar(128) NOT NULL,
+    user_id varchar(128) NOT NULL,
+    kind varchar(10) NOT NULL,
+    event_key char(64) NOT NULL,
+    outcome varchar(12) NOT NULL DEFAULT 'pending',
+    reason varchar(300) NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (app_id, group_id, kind, event_key)
+);
+CREATE INDEX IF NOT EXISTS qq_bot_moderation_recent ON qq_bot_moderation_log (app_id, id DESC);
+
+-- migration_qq_bot_audit_sender.sql
+ALTER TABLE qq_bot_moderation_log
+    ADD COLUMN IF NOT EXISTS sender_username varchar(128),
+    ADD COLUMN IF NOT EXISTS member_nickname varchar(128);
+
+-- migration_certificate_ai_review.sql
+ALTER TABLE certificate_verify
+    ADD COLUMN IF NOT EXISTS ai_review_status varchar(16),
+    ADD COLUMN IF NOT EXISTS ai_review_reason text,
+    ADD COLUMN IF NOT EXISTS ai_image_hash char(64),
+    ADD COLUMN IF NOT EXISTS ai_printed_event varchar(500),
+    ADD COLUMN IF NOT EXISTS ai_review_token uuid,
+    ADD COLUMN IF NOT EXISTS ai_review_started timestamptz;
+CREATE INDEX IF NOT EXISTS certificate_ai_pending ON certificate_verify (certificate_verify_id)
+    WHERE status = 'pending' AND (ai_review_status IS NULL OR ai_review_status IN ('queued', 'processing'));
+CREATE INDEX IF NOT EXISTS certificate_approved_owner ON certificate_verify (user_id)
+    WHERE status = 'approved';
+
+-- migration_user_passkeys.sql
+CREATE TABLE IF NOT EXISTS user_passkey_handle (
+    user_id bigint PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+    handle bytea NOT NULL UNIQUE CHECK (octet_length(handle) = 32)
+);
+CREATE TABLE IF NOT EXISTS user_passkey (
+    id uuid PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES user_passkey_handle(user_id) ON DELETE CASCADE,
+    credential_id bytea NOT NULL UNIQUE,
+    public_key_cose bytea NOT NULL,
+    signature_count bigint NOT NULL,
+    backup_eligible boolean NOT NULL,
+    backed_up boolean NOT NULL,
+    name varchar(64) NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT NOW(),
+    last_used_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS idx_user_passkey_owner ON user_passkey(user_id);
+CREATE TABLE IF NOT EXISTS user_passkey_challenge (
+    id uuid PRIMARY KEY,
+    session_hash bytea NOT NULL,
+    operation varchar(8) NOT NULL,
+    owner_id bigint REFERENCES users(user_id) ON DELETE CASCADE,
+    options_json text NOT NULL,
+    expires_at timestamptz NOT NULL,
+    UNIQUE(session_hash,operation)
+);
+CREATE INDEX IF NOT EXISTS idx_user_passkey_expiration ON user_passkey_challenge(expires_at);
+
+-- migration_user_qq_avatar.sql
+ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS qq_number varchar(12),
+    ADD COLUMN IF NOT EXISTS avatar_source varchar(10) NOT NULL DEFAULT 'upload';

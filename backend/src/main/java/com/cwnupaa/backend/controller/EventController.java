@@ -1,5 +1,7 @@
 package com.cwnupaa.backend.controller;
 
+import com.cwnupaa.backend.service.QqAvatarService;
+
 import com.cwnupaa.backend.utils.AdvisorNames;
 import com.cwnupaa.backend.service.ExternalBoardService;
 
@@ -12,12 +14,16 @@ import com.cwnupaa.backend.dto.EventDTO;
 import com.cwnupaa.backend.entity.*;
 import com.cwnupaa.backend.mapper.*;
 import com.cwnupaa.backend.service.AdmissionTicketPdfService;
+import com.cwnupaa.backend.service.BoardAdmissionTicketService;
+import com.cwnupaa.backend.service.BoardAdmissionTicketService.Credential;
+import com.cwnupaa.backend.service.BoardAdmissionTicketService.Owner;
 import com.cwnupaa.backend.service.EmailService;
 import com.cwnupaa.backend.service.EventSignupNotificationService;
 import com.cwnupaa.backend.service.EventSignupPolicy;
 import com.cwnupaa.backend.service.SignupTeamIdentityService;
 import com.cwnupaa.backend.service.SignupCredentialService;
 import com.cwnupaa.backend.service.FileAccessPolicy;
+import com.cwnupaa.backend.service.FileAccessPolicy.PublicFileReferences;
 import com.cwnupaa.backend.utils.SecurityUtils;
 import com.cwnupaa.backend.utils.StudentNumberValidator;
 import com.cwnupaa.backend.vo.EventSignupVO;
@@ -36,13 +42,16 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.context.request.async.DeferredResult;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @RestController
 @RequestMapping("/event")
@@ -72,6 +81,8 @@ public class EventController {
     @Autowired private SignupCredentialService signupCredentials;
     @Autowired
     private AdmissionTicketPdfService admissionTicketPdfService;
+    @Autowired private AdmissionTicketDownloads admissionTicketDownloads;
+    @Autowired private BoardAdmissionTicketService boardTickets;
     @Autowired
     private UniversityMapper universityMapper;
     @Autowired
@@ -92,35 +103,74 @@ public class EventController {
     @GetMapping("/list")
     public Result<List<EventVO>> list() {
         List<Event> events = eventMapper.selectList(new QueryWrapper<Event>().eq("status", 1).orderByDesc("signup_start"));
-        List<EventVO> voList = events.stream().map(this::convertToVo).collect(Collectors.toList());
-        return Result.success(voList);
+        return Result.success(toEventViews(events));
     }
 
     @GetMapping("/detail/{id}")
     public Result<EventVO> detail(@PathVariable Long id) {
         Event event = eventMapper.selectById(id);
         if (event == null) return Result.error("赛事不存在");
-        return Result.success(convertToVo(event));
+        return Result.success(toEventViews(List.of(event)).getFirst());
     }
 
-    private EventVO convertToVo(Event e) {
+    private List<EventVO> toEventViews(List<Event> events) {
+        if (events.isEmpty()) return List.of();
+        Map<Long, ContestCategory> categories = loadByIds(events.stream().map(Event::getCategoryId), categoryMapper::selectBatchIds,
+                ContestCategory::getCategoryId);
+        Map<Long, Term> terms = loadByIds(events.stream().map(Event::getTermId), termMapper::selectBatchIds, Term::getTermId);
+        Map<Boolean, List<Long>> eventIdsByTeam = events.stream().collect(Collectors.partitioningBy(event -> Integer.valueOf(1).equals(event.getIsTeam()),
+                Collectors.mapping(Event::getEventId, Collectors.toList())));
+        Map<Long, Long> signupCounts = new HashMap<>();
+        if (!eventIdsByTeam.get(true).isEmpty()) {
+            indexSignupCounts(signupCounts, signupTeamMapper.selectMaps(new QueryWrapper<SignupTeam>()
+                    .select("event_id", "COUNT(*) AS signup_count").eq("status", "approved")
+                    .in("event_id", eventIdsByTeam.get(true)).groupBy("event_id")));
+        }
+        if (!eventIdsByTeam.get(false).isEmpty()) {
+            indexSignupCounts(signupCounts, signupPersonalMapper.selectMaps(new QueryWrapper<SignupPersonal>()
+                    .select("event_id", "COUNT(*) AS signup_count").eq("status", "approved")
+                    .in("event_id", eventIdsByTeam.get(false)).groupBy("event_id")));
+        }
+        Map<Long, List<FileSystem>> attachments = loadEventAttachments(events.stream().map(Event::getEventId).toList());
+        LocalDateTime now = LocalDateTime.now();
+        return events.stream().map(event -> {
+            EventVO vo = toEventView(event, now);
+            ContestCategory category = categories.get(event.getCategoryId());
+            if (category != null) vo.setCategoryName(category.getName());
+            Term term = terms.get(event.getTermId());
+            if (term != null) vo.setTermName(term.getTermName());
+            vo.setSignupCount(signupCounts.getOrDefault(event.getEventId(), 0L));
+            vo.setAttachments(attachments.get(event.getEventId()));
+            return vo;
+        }).toList();
+    }
+
+    private static void indexSignupCounts(Map<Long, Long> counts, List<Map<String, Object>> rows) {
+        for (Map<String, Object> row : rows) {
+            counts.put(((Number) row.get("event_id")).longValue(), ((Number) row.get("signup_count")).longValue());
+        }
+    }
+
+    private Map<Long, List<FileSystem>> loadEventAttachments(List<Long> eventIds) {
+        List<FileRelation> relations = fileRelationMapper.selectList(new QueryWrapper<FileRelation>()
+                .eq("biz_type", "event").in("business_id", eventIds));
+        if (relations.isEmpty()) return Map.of();
+        Map<Long, Set<Long>> eventsByFile = new LinkedHashMap<>();
+        Map<Long, List<FileSystem>> attachments = new HashMap<>();
+        for (FileRelation relation : relations) {
+            eventsByFile.computeIfAbsent(relation.getFileId(), ignored -> new HashSet<>()).add(relation.getBusinessId());
+            attachments.computeIfAbsent(relation.getBusinessId(), ignored -> new ArrayList<>());
+        }
+        for (FileSystem file : fileMapper.selectBatchIds(eventsByFile.keySet())) {
+            if (!fileAccessPolicy.canAccess(file, null)) continue;
+            for (Long eventId : eventsByFile.getOrDefault(file.getFileId(), Set.of())) attachments.get(eventId).add(file);
+        }
+        return attachments;
+    }
+
+    private static EventVO toEventView(Event e, LocalDateTime now) {
         EventVO vo = new EventVO();
         BeanUtils.copyProperties(e, vo);
-        ContestCategory cat = categoryMapper.selectById(e.getCategoryId());
-        if (cat != null) vo.setCategoryName(cat.getName());
-        Term term = termMapper.selectById(e.getTermId());
-        if (term != null) vo.setTermName(term.getTermName());
-
-        Long count;
-        if (e.getIsTeam() == 1) {
-            count = signupTeamMapper.countApproved(e.getEventId());
-        } else {
-            count = signupPersonalMapper.countApproved(e.getEventId());
-        }
-        vo.setSignupCount(count);
-
-        // 计算业务状态
-        LocalDateTime now = LocalDateTime.now();
         if (now.isBefore(e.getSignupStart())) {
             vo.setState("pending"); // 报名未开始
         } else if (now.isBefore(e.getSignupEnd())) {
@@ -132,14 +182,13 @@ public class EventController {
         } else {
             vo.setState("ended"); // 比赛已结束
         }
-
-        List<FileRelation> relations = fileRelationMapper.selectList(new QueryWrapper<FileRelation>().eq("biz_type", "event").eq("business_id", e.getEventId()));
-        if (!relations.isEmpty()) {
-            List<Long> fileIds = relations.stream().map(FileRelation::getFileId).collect(Collectors.toList());
-            List<FileSystem> files = fileMapper.selectBatchIds(fileIds);
-            vo.setAttachments(files.stream().filter(f -> fileAccessPolicy.canAccess(f, null)).toList());
-        }
         return vo;
+    }
+
+    private static <T> Map<Long, T> loadByIds(Stream<Long> ids, Function<Collection<Long>, List<T>> load, Function<T, Long> idOf) {
+        List<Long> distinctIds = ids.filter(Objects::nonNull).distinct().toList();
+        if (distinctIds.isEmpty()) return Collections.emptyMap();
+        return load.apply(distinctIds).stream().collect(Collectors.toMap(idOf, Function.identity()));
     }
 
     @PostMapping("/publish")
@@ -150,8 +199,8 @@ public class EventController {
         if (!checkPermission(operatorId)) return Result.error("无权发布赛事");
         Result<String> validation = validateEventDTO(dto);
         if (validation != null) return validation;
-        String fileError = fileAccessPolicy.validatePublicFiles(dto.getAttachmentIds(), SecurityUtils.currentUser(request));
-        if (fileError == null) fileError = fileAccessPolicy.validatePublicContent(dto.getDescription(), SecurityUtils.currentUser(request));
+        String fileError = fileAccessPolicy.validatePublicPublication(
+                new PublicFileReferences(dto.getDescription(), dto.getAttachmentIds(), null), null, SecurityUtils.currentUser(request));
         if (fileError != null) return Result.error(fileError);
 
         Event event = new Event();
@@ -182,12 +231,13 @@ public class EventController {
         if (!checkPermission(operatorId)) return Result.error("无权操作");
         Result<String> validation = validateEventDTO(dto);
         if (validation != null) return validation;
-        String fileError = fileAccessPolicy.validatePublicFiles(dto.getAttachmentIds(), SecurityUtils.currentUser(request));
-        if (fileError == null) fileError = fileAccessPolicy.validatePublicContent(dto.getDescription(), SecurityUtils.currentUser(request));
-        if (fileError != null) return Result.error(fileError);
-
         Event event = eventMapper.selectForSignupUpdate(dto.getEventId());
         if (event == null) return Result.error("赛事不存在");
+        String fileError = fileAccessPolicy.validatePublicPublication(
+                new PublicFileReferences(dto.getDescription(), dto.getAttachmentIds(), null),
+                new PublicFileReferences(event.getDescription(), fileAccessPolicy.linkedFileIds("event", event.getEventId()), null),
+                SecurityUtils.currentUser(request));
+        if (fileError != null) return Result.error(fileError);
         boolean teamBefore = Integer.valueOf(1).equals(event.getIsTeam());
         boolean teamAfter = Integer.valueOf(1).equals(dto.getIsTeam());
         boolean gpltBefore = "GPLT".equals(event.getType());
@@ -233,6 +283,8 @@ public class EventController {
         if (operatorId == null) return Result.error("未登录或会话已失效");
         if (!checkPermission(operatorId)) return Result.error("无权操作");
         Long eventId = params.get("eventId");
+        if (eventId == null) return Result.error("ID不能为空");
+        if (eventMapper.selectForSignupUpdate(eventId) == null) return Result.success("删除成功");
 
         fileRelationMapper.delete(new QueryWrapper<FileRelation>().eq("biz_type", "event").eq("business_id", eventId));
 
@@ -288,6 +340,7 @@ public class EventController {
             }
 
             if ("approved".equals(signup.getStatus())) {
+                vo.setAdmissionTickets(boardTickets.sessionsForOwner(eventId, new Owner(signup.getSignupId(), null, null)));
                 vo.setContestAccount(signup.getContestAccount());
                 vo.setContestPassword(signup.getContestPassword());
                 vo.setSeatNumber(signup.getSeatNumber());
@@ -335,6 +388,9 @@ public class EventController {
             if ("approved".equals(mySignup.getStatus())) {
                 Long finalUserId = userId;
                 SignupTeamDetail myDetail = details.stream().filter(d -> d.getUserId().equals(finalUserId)).findFirst().orElse(null);
+                if (myDetail != null) {
+                    vo.setAdmissionTickets(boardTickets.sessionsForOwner(eventId, new Owner(null, mySignup.getSignupId(), myDetail.getDetailId())));
+                }
                 if (myDetail != null && StringUtils.hasText(myDetail.getContestAccount())) {
                     List<MySignupInfoVO.MemberCredential> creds = new ArrayList<>();
                     MySignupInfoVO.MemberCredential mc = new MySignupInfoVO.MemberCredential();
@@ -430,26 +486,48 @@ public class EventController {
     }
 
     @GetMapping(value = "/admission-ticket", produces = MediaType.APPLICATION_PDF_VALUE)
-    public ResponseEntity<?> downloadAdmissionTicket(@RequestParam Long eventId, HttpServletRequest request) {
+    public DeferredResult<ResponseEntity<?>> downloadAdmissionTicket(@RequestParam Long eventId,
+            @RequestParam(required = false) Long boardId, HttpServletRequest request) {
+        Long userId = SecurityUtils.currentUserId(request);
+        if (userId != null) return admissionTicketDownloads.submit(() -> renderAdmissionTicket(eventId, boardId, userId));
+        var result = new DeferredResult<ResponseEntity<?>>();
+        result.setResult(ResponseEntity.status(401).contentType(MediaType.TEXT_PLAIN).body("未登录或会话已失效"));
+        return result;
+    }
+
+    ResponseEntity<?> renderAdmissionTicket(Long eventId, Long boardId, Long userId) {
         try {
-            Long userId = SecurityUtils.currentUserId(request);
-            if (userId == null) return ResponseEntity.status(401).contentType(MediaType.TEXT_PLAIN).body("未登录或会话已失效");
             Event event = eventMapper.selectById(eventId);
             if (event == null) return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("赛事不存在");
             Users user = userMapper.selectById(userId);
             if (user == null) return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("用户不存在");
-            if (!Boolean.TRUE.equals(event.getAdmissionTicketOpen())) {
+            ExternalBoard board = boardId == null ? null : boardTickets.board(eventId, boardId, false);
+            if (boardId != null && board == null) {
+                return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("赛事不存在该场次");
+            }
+            if (!(board == null ? Boolean.TRUE.equals(event.getAdmissionTicketOpen()) : boardTickets.isOpen(boardId))) {
                 return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("管理员尚未开放参赛证明下载");
             }
-            if (event.getEventEnd() != null && !LocalDateTime.now().isBefore(event.getEventEnd())) {
+            if (board == null && event.getEventEnd() != null && !LocalDateTime.now().isBefore(event.getEventEnd())) {
                 return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("比赛已结束，不能下载参赛证明");
             }
 
+            if (board != null) {
+                event.setName(event.getName() + " - " + board.getName());
+                String rules = boardTickets.rules(boardId);
+                if (rules != null) event.setAdmissionTicketRules(rules);
+            }
             byte[] pdf;
             if (event.getIsTeam() == 0) {
                 SignupPersonal signup = signupPersonalMapper.selectOne(new QueryWrapper<SignupPersonal>().eq("event_id", eventId).eq("user_id", userId));
                 if (signup == null) return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("未报名");
                 if (!"approved".equals(signup.getStatus())) return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("报名尚未通过，不能下载参赛证明");
+                if (board != null) {
+                    Credential credential = boardTickets.credential(boardId, new Owner(signup.getSignupId(), null, null));
+                    signup.setContestAccount(credential == null ? null : credential.account());
+                    signup.setContestPassword(credential == null ? null : credential.password());
+                    signup.setSeatNumber(credential == null ? null : credential.seat());
+                }
                 if (!admissionTicketPdfService.hasCredential(signup)) {
                     return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("管理员尚未导入参赛证明信息，暂不能下载");
                 }
@@ -461,6 +539,15 @@ public class EventController {
                 List<SignupTeamDetail> details = getSignupDetailsOrdered(signup.getSignupId());
                 SignupTeamDetail myDetail = details.stream().filter(d -> userId.equals(d.getUserId())).findFirst().orElse(null);
                 if (myDetail == null) return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("未报名");
+                if (board != null) {
+                    Credential credential = boardTickets.credential(boardId, new Owner(null, signup.getSignupId(), myDetail.getDetailId()));
+                    signup.setContestAccount(null);
+                    signup.setContestPassword(null);
+                    signup.setSeatNumber(null);
+                    myDetail.setContestAccount(credential == null ? null : credential.account());
+                    myDetail.setContestPassword(credential == null ? null : credential.password());
+                    myDetail.setSeatNumber(credential == null ? null : credential.seat());
+                }
                 if (!admissionTicketPdfService.hasCredential(signup, myDetail)) {
                     return ResponseEntity.badRequest().contentType(MediaType.TEXT_PLAIN).body("管理员尚未导入参赛证明信息，暂不能下载");
                 }
@@ -472,12 +559,95 @@ public class EventController {
             String fileName = URLEncoder.encode(event.getName() + "_参赛证明.pdf", StandardCharsets.UTF_8).replace("+", "%20");
             return ResponseEntity.ok()
                     .contentType(MediaType.APPLICATION_PDF)
+                    .cacheControl(org.springframework.http.CacheControl.noStore())
                     .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + fileName)
                     .body(pdf);
         } catch (Exception e) {
             org.slf4j.LoggerFactory.getLogger(EventController.class).warn("操作失败，请检查请求参数和服务配置");
             return ResponseEntity.internalServerError().contentType(MediaType.TEXT_PLAIN).body("参赛证明生成失败：" + e.getMessage());
         }
+    }
+
+    @GetMapping("/admin/admission-ticket-sessions")
+    public Result<List<BoardAdmissionTicketService.Session>> admissionTicketSessions(@RequestParam Long eventId, HttpServletRequest request) {
+        Long operatorId = SecurityUtils.currentUserId(request);
+        if (operatorId == null || !checkPermission(operatorId)) return Result.error("无权操作");
+        return Result.success(boardTickets.sessions(eventId));
+    }
+
+    public record TicketAdminDetail(boolean downloadOpen, String rules, boolean inheritsRules,
+                                    List<BoardAdmissionTicketService.AdminRow> rows) {}
+
+    public record TicketCredentialUpdate(Long eventId, Long boardId, Owner owner, String account, String password,
+                                         String seat) {}
+
+    @GetMapping("/admin/admission-ticket-credentials")
+    public Result<TicketAdminDetail> admissionTicketCredentials(@RequestParam Long eventId,
+            @RequestParam Long boardId, HttpServletRequest request, HttpServletResponse response) {
+        Long operatorId = SecurityUtils.currentUserId(request);
+        if (operatorId == null || !checkPermission(operatorId)) return Result.error("无权操作");
+        Event event = eventMapper.selectById(eventId);
+        if (event == null) return Result.error("赛事不存在");
+        if (boardTickets.board(eventId, boardId, false) == null) return Result.error("赛事不存在该场次");
+        String rules = boardTickets.rules(boardId);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        return Result.success(new TicketAdminDetail(boardTickets.isOpen(boardId),
+                rules == null ? event.getAdmissionTicketRules() : rules, rules == null, boardTickets.adminRows(eventId, boardId)));
+    }
+
+    @PostMapping("/admin/admission-ticket-credential")
+    @SignupWriteGuard
+    @Transactional(rollbackFor = Exception.class)
+    public Result<String> updateAdmissionTicketCredential(@RequestBody TicketCredentialUpdate update, HttpServletRequest request) {
+        Long operatorId = SecurityUtils.currentUserId(request);
+        if (operatorId == null || !checkPermission(operatorId)) return Result.error("无权操作");
+        Owner owner = update.owner();
+        Long eventId = update.eventId();
+        Long boardId = update.boardId();
+        if (owner == null || eventId == null || boardId == null || update.account() == null || update.seat() == null) {
+            return Result.error("参数不完整");
+        }
+        Event event = eventMapper.selectForSignupUpdate(eventId);
+        if (event == null) return Result.error("赛事不存在");
+        if (boardTickets.board(eventId, boardId, true) == null) return Result.error("赛事不存在该场次");
+
+        if (event.getIsTeam() == 0 && owner.personalSignupId() != null && owner.teamSignupId() == null && owner.teamDetailId() == null) {
+            SignupPersonal personal = signupPersonalMapper.selectById(owner.personalSignupId());
+            if (personal == null || !eventId.equals(personal.getEventId()) || !canUpdateTicket(personal.getStatus())) {
+                return Result.error("该报名记录无法修改参赛证明");
+            }
+        } else if (event.getIsTeam() == 1 && owner.personalSignupId() == null && owner.teamSignupId() != null) {
+            SignupTeam team = signupTeamMapper.selectById(owner.teamSignupId());
+            if (team == null || !eventId.equals(team.getEventId()) || !canUpdateTicket(team.getStatus())) {
+                return Result.error("该报名记录无法修改参赛证明");
+            }
+            if (owner.teamDetailId() != null) {
+                SignupTeamDetail member = signupTeamDetailMapper.selectById(owner.teamDetailId());
+                if (member == null || !owner.teamSignupId().equals(member.getSignupTeamId())) {
+                    return Result.error("该用户不是报名队伍成员");
+                }
+            }
+        } else {
+            return Result.error("参赛证明所属报名记录无效");
+        }
+
+        String password = update.password();
+        if (StringUtils.hasText(password)) {
+            password = password.trim();
+        } else {
+            password = boardTickets.existingPassword(boardId, owner);
+        }
+        Credential credential = new Credential(update.account().trim(), password == null ? "" : password, update.seat().trim());
+        Map<Owner, String> accounts = boardTickets.accounts(boardId);
+        Map<String, Owner> occupied = new HashMap<>();
+        accounts.forEach((id, account) -> occupied.put(account, id));
+        String error = importBoardCredential(boardId, owner, credential, accounts, occupied, false);
+        if (error != null) return Result.error(error);
+        return Result.success("参赛证明信息已保存");
+    }
+
+    private boolean canUpdateTicket(String status) {
+        return !"rejected".equals(status) && !"cancelled".equals(status);
     }
 
     @PostMapping("/admin/admission-ticket-open")
@@ -491,9 +661,16 @@ public class EventController {
         Long eventId = Long.valueOf(params.get("eventId").toString());
         Event event = eventMapper.selectForSignupUpdate(eventId);
         if (event == null) return Result.error("赛事不存在");
-        event.setAdmissionTicketOpen(Boolean.parseBoolean(params.get("open").toString()));
-        eventMapper.updateById(event);
-        return Result.success(Boolean.TRUE.equals(event.getAdmissionTicketOpen()) ? "已开放参赛证明下载" : "已关闭参赛证明下载");
+        boolean open = Boolean.parseBoolean(params.get("open").toString());
+        if (params.get("boardId") != null) {
+            Long boardId = Long.valueOf(params.get("boardId").toString());
+            if (boardTickets.board(eventId, boardId, true) == null) return Result.error("赛事不存在该场次");
+            boardTickets.setOpen(boardId, open);
+        } else {
+            event.setAdmissionTicketOpen(open);
+            eventMapper.updateById(event);
+        }
+        return Result.success(open ? "已开放参赛证明下载" : "已关闭参赛证明下载");
     }
 
     @PostMapping("/admin/admission-ticket-rules")
@@ -507,8 +684,15 @@ public class EventController {
         Long eventId = Long.valueOf(params.get("eventId").toString());
         Event event = eventMapper.selectForSignupUpdate(eventId);
         if (event == null) return Result.error("赛事不存在");
-        event.setAdmissionTicketRules(params.get("rules") == null ? "" : params.get("rules").toString());
-        eventMapper.updateById(event);
+        String rules = params.get("rules") == null ? "" : params.get("rules").toString();
+        if (params.get("boardId") != null) {
+            Long boardId = Long.valueOf(params.get("boardId").toString());
+            if (boardTickets.board(eventId, boardId, true) == null) return Result.error("赛事不存在该场次");
+            boardTickets.setRules(boardId, Boolean.TRUE.equals(params.get("inherit")) ? null : rules);
+        } else {
+            event.setAdmissionTicketRules(rules);
+            eventMapper.updateById(event);
+        }
         return Result.success("参赛证明参赛选手须知已保存");
     }
 
@@ -754,24 +938,27 @@ public class EventController {
         Page<EventSignupVO> resultPage = new Page<>(current, size);
         List<EventSignupVO> voList = new ArrayList<>();
         Map<EventSignupVO, Long> organizationUsers = new LinkedHashMap<>();
+        Map<Long, Users> listedUsers;
 
         if (event.getIsTeam() == 0) {
             Page<SignupPersonal> pageParam = new Page<>(current, size);
             pageParam.setOptimizeCountSql(false); // Disable count optimization
             Page<SignupPersonal> page = signupPersonalMapper.selectPublicSignupPage(pageParam, eventId, "approved", teamType, keyword);
             resultPage.setTotal(page.getTotal());
+            listedUsers = loadByIds(page.getRecords().stream().map(SignupPersonal::getUserId), userMapper::selectBatchIds, Users::getUserId);
 
             for (SignupPersonal sp : page.getRecords()) {
-                Users u = userMapper.selectById(sp.getUserId());
+                Users u = listedUsers.get(sp.getUserId());
                 EventSignupVO vo = new EventSignupVO();
                 // 仅返回公示所需字段
                 // 个人赛：学院、姓名、年级、参赛组别、指导老师、是否参与排名
-                vo.setRealName(u.getRealName());
-                vo.setGradeYear(u.getGradeYear());
+                if (u != null) {
+                    vo.setRealName(u.getRealName());
+                    vo.setGradeYear(u.getGradeYear());
+                }
                 vo.setTeamType(sp.getType());
                 vo.setAdvisor(sp.getAdvisor());
                 vo.setIsRanking(sp.getIsRanking());
-                fillUserSchoolInfo(vo, u);
                 organizationUsers.put(vo, sp.getUserId());
                 voList.add(vo);
             }
@@ -780,9 +967,15 @@ public class EventController {
             pageParam.setOptimizeCountSql(false); // Disable count optimization
             Page<SignupTeam> page = signupTeamMapper.selectPublicSignupPage(pageParam, eventId, "approved", teamType, keyword);
             resultPage.setTotal(page.getTotal());
+            List<Long> signupIds = page.getRecords().stream().map(SignupTeam::getSignupId).toList();
+            List<SignupTeamDetail> details = signupIds.isEmpty() ? List.of() : signupTeamDetailMapper.selectList(new QueryWrapper<SignupTeamDetail>()
+                    .in("signup_team_id", signupIds).orderByAsc("member_order", "detail_id"));
+            Map<Long, List<SignupTeamDetail>> membersByTeam = details.stream().collect(Collectors.groupingBy(SignupTeamDetail::getSignupTeamId));
+            listedUsers = loadByIds(details.stream().map(SignupTeamDetail::getUserId), userMapper::selectBatchIds, Users::getUserId);
 
             for (SignupTeam st : page.getRecords()) {
-                List<Users> members = loadSignupUsers(st.getSignupId());
+                List<Users> members = membersByTeam.getOrDefault(st.getSignupId(), List.of()).stream()
+                        .map(detail -> listedUsers.get(detail.getUserId())).filter(Objects::nonNull).toList();
                 EventSignupVO vo = new EventSignupVO();
                 // 团队赛：学院、队伍名称、队伍类型、队伍成员、指导老师、是否参与排名
                 vo.setTeamName(st.getTeamName());
@@ -791,9 +984,7 @@ public class EventController {
                 vo.setIsRanking(st.getIsRanking());
 
                 // 获取队长信息以填充学院
-                Users leader = members.isEmpty() ? null : members.get(0);
-                fillUserSchoolInfo(vo, leader);
-                if (leader != null) organizationUsers.put(vo, leader.getUserId());
+                if (!members.isEmpty()) organizationUsers.put(vo, members.getFirst().getUserId());
 
                 // 获取成员名单
                 String names = members.stream().map(Users::getRealName).collect(Collectors.joining(", "));
@@ -802,6 +993,12 @@ public class EventController {
                 voList.add(vo);
             }
         }
+        Map<Long, Major> majors = loadByIds(organizationUsers.values().stream().map(listedUsers::get)
+                .filter(Objects::nonNull).map(Users::getMajorId), majorMapper::selectBatchIds, Major::getMajorId);
+        Map<Long, School> schools = loadByIds(majors.values().stream().map(Major::getSchoolId), schoolMapper::selectBatchIds, School::getSchoolId);
+        Map<Long, University> universities = loadByIds(schools.values().stream().map(School::getUniversityId), universityMapper::selectBatchIds,
+                University::getUniversityId);
+        organizationUsers.forEach((vo, userId) -> fillUserSchoolInfo(vo, listedUsers.get(userId), majors::get, schools::get, universities::get));
         externalBoards.enrichSignupOrganizations(eventId, organizationUsers);
         resultPage.setRecords(voList);
         return Result.success(resultPage);
@@ -809,7 +1006,11 @@ public class EventController {
 
     @GetMapping("/admin/signups")
     public Result<Page<EventSignupVO>> listSignups(@RequestParam Long eventId, @RequestParam(defaultValue = "1") Integer current, @RequestParam(defaultValue = "10") Integer size, @RequestParam(required = false) String keyword, @RequestParam(required = false) String status, @RequestParam(required = false) String teamType, @RequestParam(defaultValue = "summary") String viewType) {
+        return listSignups(eventId, current, size, keyword, status, teamType, viewType, false);
+    }
 
+    private Result<Page<EventSignupVO>> listSignups(Long eventId, Integer current, Integer size, String keyword,
+            String status, String teamType, String viewType, boolean includeCredentials) {
         Event event = eventMapper.selectById(eventId);
         if (event == null) return Result.error("赛事不存在");
 
@@ -839,9 +1040,11 @@ public class EventController {
                 vo.setStatus(sp.getStatus());
                 vo.setAdvisor(sp.getAdvisor());
                 vo.setIsRanking(sp.getIsRanking());
-                vo.setContestAccount(sp.getContestAccount());
-                vo.setContestPassword(sp.getContestPassword());
-                vo.setSeatNumber(sp.getSeatNumber());
+                if (includeCredentials) {
+                    vo.setContestAccount(sp.getContestAccount());
+                    vo.setContestPassword(sp.getContestPassword());
+                    vo.setSeatNumber(sp.getSeatNumber());
+                }
                 vo.setTeamType(sp.getType());
                 fillUserSchoolInfo(vo, u);
                 voList.add(vo);
@@ -874,15 +1077,11 @@ public class EventController {
                         vo.setGradeYear(member.getGradeYear()); // 🔴 新增：设置年级
                         fillUserSchoolInfo(vo, member);
 
-                        SignupTeamDetail detail = i < signupDetails.size() ? signupDetails.get(i) : null;
-                        if (detail != null) {
-                            vo.setContestAccount(detail.getContestAccount());
-                            vo.setContestPassword(detail.getContestPassword());
-                            vo.setSeatNumber(detail.getSeatNumber());
-                        } else {
-                            vo.setContestAccount(st.getContestAccount());
-                            vo.setContestPassword(st.getContestPassword());
-                            vo.setSeatNumber(st.getSeatNumber());
+                        if (includeCredentials) {
+                            SignupTeamDetail detail = i < signupDetails.size() ? signupDetails.get(i) : null;
+                            vo.setContestAccount(detail == null ? st.getContestAccount() : detail.getContestAccount());
+                            vo.setContestPassword(detail == null ? st.getContestPassword() : detail.getContestPassword());
+                            vo.setSeatNumber(detail == null ? st.getSeatNumber() : detail.getSeatNumber());
                         }
                         voList.add(vo);
                     }
@@ -896,9 +1095,11 @@ public class EventController {
                     vo.setAdvisor(st.getAdvisor());
                     vo.setIsRanking(st.getIsRanking());
                     vo.setTeamType(st.getType());
-                    vo.setContestAccount(st.getContestAccount());
-                    vo.setContestPassword(st.getContestPassword());
-                    vo.setSeatNumber(st.getSeatNumber());
+                    if (includeCredentials) {
+                        vo.setContestAccount(st.getContestAccount());
+                        vo.setContestPassword(st.getContestPassword());
+                        vo.setSeatNumber(st.getSeatNumber());
+                    }
                     fillUserSchoolInfo(vo, leader);
                     String names = allMembers.stream().map(Users::getRealName).collect(Collectors.joining(","));
                     vo.setMembersContent(names);
@@ -1264,6 +1465,11 @@ public class EventController {
         boolean preview = Boolean.parseBoolean(String.valueOf(params.getOrDefault("preview", false)));
         Event event = eventMapper.selectForSignupUpdate(eventId);
         if (event == null) return Result.error("赛事不存在");
+        Long boardId = params.get("boardId") == null ? null : Long.valueOf(params.get("boardId").toString());
+        if (boardId != null && boardTickets.board(eventId, boardId, true) == null) return Result.error("赛事不存在该场次");
+        Map<Owner, String> scopedAccounts = boardId == null ? Map.of() : boardTickets.accounts(boardId);
+        Map<String, Owner> occupied = new HashMap<>();
+        scopedAccounts.forEach((owner, account) -> occupied.put(account, owner));
         String[] lines = content.split("\\r?\\n");
         int success = 0;
         int fail = 0;
@@ -1276,7 +1482,7 @@ public class EventController {
             if (event.getIsTeam() == 0) {
                 if (parts.length < 5) {
                     fail++;
-                    failedList.add(Map.of("content", line, "reason", "格式错误，应包含学校、学号、账号、密码、座位号"));
+                    failedList.add(Map.of("content", "第 " + (success + fail) + " 条", "reason", "格式错误，应包含学校、学号、账号、密码、座位号"));
                     continue;
                 }
                 String schoolName = parts[0].trim();
@@ -1292,12 +1498,20 @@ public class EventController {
                 }
                 SignupPersonal sp = signupPersonalMapper.selectOne(new QueryWrapper<SignupPersonal>().eq("event_id", eventId).eq("user_id", u.getUserId()));
                 if (sp != null) {
-                    if ("rejected".equals(sp.getStatus()) || "cancelled".equals(sp.getStatus())) {
+                    if (!canUpdateTicket(sp.getStatus())) {
                         fail++;
                         failedList.add(Map.of("content", schoolName + " / " + numberId, "reason", "报名已拒绝或取消，不能导入比赛凭证"));
                         continue;
                     }
-                    if (!preview) {
+                    if (boardId != null) {
+                        var owner = new Owner(sp.getSignupId(), null, null);
+                        String error = importBoardCredential(boardId, owner, new Credential(account, pwd, seat), scopedAccounts, occupied, preview);
+                        if (error != null) {
+                            fail++;
+                            failedList.add(Map.of("content", schoolName + " / " + numberId, "reason", error));
+                            continue;
+                        }
+                    } else if (!preview) {
                         sp.setContestAccount(account);
                         sp.setContestPassword(pwd);
                         sp.setSeatNumber(seat);
@@ -1312,7 +1526,7 @@ public class EventController {
             } else {
                 if (parts.length < 6) {
                     fail++;
-                    failedList.add(Map.of("content", line, "reason", "格式错误，应包含队伍名称、学校、成员学号、账号、密码、座位号"));
+                    failedList.add(Map.of("content", "第 " + (success + fail) + " 条", "reason", "格式错误，应包含队伍名称、学校、成员学号、账号、密码、座位号"));
                     continue;
                 }
                 String teamName = normalizeTeamName(parts[0]);
@@ -1322,7 +1536,7 @@ public class EventController {
                     failedList.add(Map.of("content", teamName, "reason", "队伍未报名本赛事"));
                     continue;
                 }
-                if ("rejected".equals(st.getStatus()) || "cancelled".equals(st.getStatus())) {
+                if (!canUpdateTicket(st.getStatus())) {
                     fail++;
                     failedList.add(Map.of("content", teamName, "reason", "报名已拒绝或取消，不能导入比赛凭证"));
                     continue;
@@ -1346,7 +1560,15 @@ public class EventController {
                             failedList.add(Map.of("content", teamName + " / " + schoolName + " / " + stuId, "reason", "该用户不是报名队伍成员"));
                             continue;
                         }
-                        if (!preview) {
+                        if (boardId != null) {
+                            var owner = new Owner(null, st.getSignupId(), detail.getDetailId());
+                            String error = importBoardCredential(boardId, owner, new Credential(account, pwd, seat), scopedAccounts, occupied, preview);
+                            if (error != null) {
+                                fail++;
+                                failedList.add(Map.of("content", teamName + " / " + schoolName + " / " + stuId, "reason", error));
+                                continue;
+                            }
+                        } else if (!preview) {
                             detail.setContestAccount(account);
                             detail.setContestPassword(pwd);
                             detail.setSeatNumber(seat);
@@ -1362,7 +1584,15 @@ public class EventController {
                     String account = parts[3].trim();
                     String pwd = parts[4].trim();
                     String seat = parts[5].trim();
-                    if (!preview) {
+                    if (boardId != null) {
+                        var owner = new Owner(null, st.getSignupId(), null);
+                        String error = importBoardCredential(boardId, owner, new Credential(account, pwd, seat), scopedAccounts, occupied, preview);
+                        if (error != null) {
+                            fail++;
+                            failedList.add(Map.of("content", teamName, "reason", error));
+                            continue;
+                        }
+                    } else if (!preview) {
                         st.setContestAccount(account);
                         st.setContestPassword(pwd);
                         st.setSeatNumber(seat);
@@ -1381,6 +1611,21 @@ public class EventController {
         return Result.success(result);
     }
 
+    private String importBoardCredential(Long boardId, Owner owner, Credential credential,
+                                         Map<Owner, String> accounts, Map<String, Owner> occupied, boolean preview) {
+        String error = boardTickets.validateCredential(credential);
+        if (error != null) return error;
+        Owner current = occupied.get(credential.account());
+        if ((current != null && !owner.equals(current)) || boardTickets.claimedByImportedRoster(boardId, credential.account())) {
+            return "该场次已有其他选手使用此账号";
+        }
+        String previous = accounts.put(owner, credential.account());
+        if (previous != null) occupied.remove(previous, owner);
+        occupied.put(credential.account(), owner);
+        if (!preview) boardTickets.save(boardId, owner, credential);
+        return null;
+    }
+
     @GetMapping("/admin/export")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public void exportSignups(@RequestParam Long eventId, @RequestParam(defaultValue = "summary") String viewType, @RequestParam(required = false) String keyword, @RequestParam(required = false) String status, @RequestParam(required = false) String teamType, HttpServletResponse response) {
@@ -1392,7 +1637,7 @@ public class EventController {
             }
             List<EventSignupVO> list = new ArrayList<>();
             for (int current = 1; ; current++) {
-                Result<Page<EventSignupVO>> result = listSignups(eventId, current, 100, keyword, status, teamType, viewType);
+                Result<Page<EventSignupVO>> result = listSignups(eventId, current, 100, keyword, status, teamType, viewType, true);
                 if (result.getCode() != 200 || result.getData() == null) {
                     throw new IllegalStateException("读取报名名单失败");
                 }
@@ -1533,7 +1778,7 @@ public class EventController {
     private void fillPublicMemberInfo(MySignupInfoVO.SimpleMemberInfo member, Users user) {
         member.setUserId(user.getUserId());
         member.setUserName(user.getUserName());
-        if (user.getAvatarFileId() != null) member.setAvatarUrl("/api/file/image/" + user.getAvatarFileId());
+        member.setAvatarUrl(QqAvatarService.url(user));
     }
 
     private Result<String> validateMembersIdPhoto(List<Users> members) {
@@ -1548,14 +1793,19 @@ public class EventController {
     }
 
     private void fillUserSchoolInfo(EventSignupVO vo, Users user) {
+        fillUserSchoolInfo(vo, user, id -> majorMapper.selectById(id), id -> schoolMapper.selectById(id), id -> universityMapper.selectById(id));
+    }
+
+    private static void fillUserSchoolInfo(EventSignupVO vo, Users user, Function<Long, Major> loadMajor,
+            Function<Long, School> loadSchool, Function<Long, University> loadUniversity) {
         if (user == null) return;
-        Major major = majorMapper.selectById(user.getMajorId());
+        Major major = loadMajor.apply(user.getMajorId());
         if (major != null) {
             vo.setMajorName(major.getMajorName());
-            School school = schoolMapper.selectById(major.getSchoolId());
+            School school = loadSchool.apply(major.getSchoolId());
             if (school != null) {
                 vo.setSchoolName(school.getSchoolName());
-                University uni = universityMapper.selectById(school.getUniversityId());
+                University uni = loadUniversity.apply(school.getUniversityId());
                 if (uni != null) vo.setUniversityName(uni.getUniversityName());
             }
         }

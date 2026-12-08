@@ -28,7 +28,7 @@ type KeyboardLock = { lock?: () => Promise<void>; unlock?: () => void };
 let keyboardOwner: symbol | null = null;
 
 /** Scope native-input suppression to the authorized resolver, restoring normal page behavior on exit. */
-export function installResolverInput(onAction: (action: ResolverAction) => void, root: HTMLElement, isBusy: () => boolean = () => false, getStepSpeed: () => number = () => 1, compact = false) {
+export function installResolverInput(onAction: (action: ResolverAction) => void, root: HTMLElement, isBusy: () => boolean = () => false, getStepSpeed: () => number = () => 1, compact = false, canUseSpace: () => boolean = () => true) {
   let active = true;
   let spaceHeld = false;
   let spaceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -58,6 +58,7 @@ export function installResolverInput(onAction: (action: ResolverAction) => void,
   const continueSpace = () => {
     spaceTimer = undefined;
     if (!active || !spaceHeld) return;
+    if (!canUseSpace()) { stopSpace(); return; }
     const remaining = intervalMs(400) - (performance.now() - lastAction);
     if (remaining <= 0 && !isBusy()) dispatch('forward');
     if (active && spaceHeld) spaceTimer = setTimeout(continueSpace, Math.max(1, Math.min(40, remaining > 0 ? remaining : 400)));
@@ -77,6 +78,7 @@ export function installResolverInput(onAction: (action: ResolverAction) => void,
     const action = resolverAction(event);
     if (event.key === ' ' && action === 'forward') {
       if (!spaceHeld) {
+        if (event.repeat || !canUseSpace()) return;
         spaceHeld = true;
         if (!isBusy()) dispatch('forward');
         continueSpace();
@@ -93,6 +95,13 @@ export function installResolverInput(onAction: (action: ResolverAction) => void,
   const onBlur = () => stopSpace();
   const onVisibilityChange = () => { if (document.hidden) stopSpace(); };
   const click = (event: MouseEvent) => { block(event); dispatch('forward'); };
+  const blockPointer = (event: Event) => {
+    if (['wheel', 'touchmove', 'mousedown'].includes(event.type)) {
+      const scrollArea = (event.target as Element | null)?.closest?.('[data-resolver-scroll]');
+      if (scrollArea && root.contains(scrollArea)) return;
+    }
+    block(event);
+  };
   const keyboard = (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
   const lockKeyboard = () => {
     if (compact || !active || !document.fullscreenElement || !keyboard?.lock) return;
@@ -104,7 +113,7 @@ export function installResolverInput(onAction: (action: ResolverAction) => void,
   root.focus({ preventScroll: true });
   const blocks = compact ? [] : ['wheel', 'touchmove', 'gesturestart', 'gesturechange', 'gestureend', 'contextmenu', 'dragstart', 'selectstart', 'mousedown'];
   const options = { capture: true, passive: false };
-  for (const name of blocks) window.addEventListener(name, block, options);
+  for (const name of blocks) window.addEventListener(name, blockPointer, options);
   window.addEventListener('keydown', keydown, options);
   window.addEventListener('keypress', keypress, options);
   window.addEventListener('keyup', keyup, options);
@@ -121,7 +130,7 @@ export function installResolverInput(onAction: (action: ResolverAction) => void,
     stopSpace();
     document.documentElement.classList.remove('resolver-input-active');
     document.body.classList.remove('resolver-input-active');
-    for (const name of blocks) window.removeEventListener(name, block, true);
+    for (const name of blocks) window.removeEventListener(name, blockPointer, true);
     window.removeEventListener('keydown', keydown, true);
     window.removeEventListener('keypress', keypress, true);
     window.removeEventListener('keyup', keyup, true);

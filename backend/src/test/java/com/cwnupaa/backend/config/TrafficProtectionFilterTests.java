@@ -1,9 +1,11 @@
 package com.cwnupaa.backend.config;
 
+import com.cwnupaa.backend.vo.UserProfileVO;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockHttpSession;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -101,13 +103,13 @@ class TrafficProtectionFilterTests {
     void publicCallerWithoutGatewayHeaderIsStillLimited() throws Exception {
         TrafficProtectionFilter filter = new TrafficProtectionFilter();
 
-        for (int i = 0; i < 300; i++) {
-            assertThat(executeWithoutRealIp(filter, "/notice/list", "GET", "203.0.113.30").getStatus()).isEqualTo(200);
+        for (int i = 0; i < 200; i++) {
+            assertThat(executeWithoutRealIp(filter, "/user/login", "POST", "203.0.113.30").getStatus()).isEqualTo(200);
         }
 
         int rejected = 0;
         for (int i = 0; i < 20; i++) {
-            if (executeWithoutRealIp(filter, "/notice/list", "GET", "203.0.113.30").getStatus() == 429) rejected++;
+            if (executeWithoutRealIp(filter, "/user/login", "POST", "203.0.113.30").getStatus() == 429) rejected++;
         }
         assertThat(rejected).isGreaterThanOrEqualTo(5);
     }
@@ -134,7 +136,9 @@ class TrafficProtectionFilterTests {
             List<Future<Integer>> uploads = new ArrayList<>();
             for (int i = 0; i < 30; i++) {
                 String ip = "203.0.113." + (21 + i);
-                uploads.add(executor.submit(() -> blockingUpload(filter, ip, entered, release)));
+                MockHttpServletRequest upload = request("/file/upload", "POST", ip);
+                upload.setContentType("multipart/form-data; boundary=test");
+                uploads.add(executor.submit(() -> blockingRequest(filter, upload, entered, release)));
             }
             assertThat(entered.await(3, TimeUnit.SECONDS)).isTrue();
 
@@ -156,10 +160,30 @@ class TrafficProtectionFilterTests {
         }
     }
 
-    private int blockingUpload(TrafficProtectionFilter filter, String ip, CountDownLatch entered,
-                               CountDownLatch release) throws Exception {
-        MockHttpServletRequest request = request("/file/upload", "POST", ip);
-        request.setContentType("multipart/form-data; boundary=test");
+    @Test
+    void admissionTicketRateLimitUsesEachSignedInUsersOwnQuota() throws Exception {
+        TrafficProtectionFilter filter = new TrafficProtectionFilter();
+        for (int i = 0; i < 3; i++) {
+            assertThat(ticketRequest(filter, 1L).getStatus()).isEqualTo(200);
+        }
+        assertThat(ticketRequest(filter, 1L).getStatus()).isEqualTo(429);
+        assertThat(ticketRequest(filter, 2L).getStatus()).isEqualTo(200);
+    }
+
+    private MockHttpServletResponse ticketRequest(TrafficProtectionFilter filter, Long userId) throws Exception {
+        var request = request("/event/admission-ticket", "GET", "203.0.113.1");
+        var user = new UserProfileVO();
+        user.setUserId(userId);
+        var session = new MockHttpSession();
+        session.setAttribute("user", user);
+        request.setSession(session);
+        var response = new MockHttpServletResponse();
+        filter.doFilter(request, response, new MockFilterChain());
+        return response;
+    }
+
+    private int blockingRequest(TrafficProtectionFilter filter, MockHttpServletRequest request, CountDownLatch entered,
+                                CountDownLatch release) throws Exception {
         MockHttpServletResponse response = new MockHttpServletResponse();
         filter.doFilter(request, response, (servletRequest, servletResponse) -> {
             entered.countDown();

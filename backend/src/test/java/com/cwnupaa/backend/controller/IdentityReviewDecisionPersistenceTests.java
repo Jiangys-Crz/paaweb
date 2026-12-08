@@ -75,7 +75,7 @@ class IdentityReviewDecisionPersistenceTests {
                     ban_until TIMESTAMP, ban_reason VARCHAR(255), pre_ban_status VARCHAR(20),
                     introduce TEXT, real_name VARCHAR(50), number_id VARCHAR(50), gender INTEGER,
                     edu_bg VARCHAR(20), major_id BIGINT, grade_year VARCHAR(20), class_name VARCHAR(50),
-                    avatar_file_id BIGINT, background_file_id BIGINT,
+                    qq_number VARCHAR(12), avatar_source VARCHAR(10) DEFAULT 'upload', avatar_file_id BIGINT, background_file_id BIGINT,
                     id_photo_file_id BIGINT, id_photo_updated_at TIMESTAMP, register_time TIMESTAMP,
                     student_card_file_id BIGINT, is_enrolled_stu INTEGER,
                     identity_submitted_at TIMESTAMP, identity_review_available_at TIMESTAMP, identity_review_token VARCHAR(36),

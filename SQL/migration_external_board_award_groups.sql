@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS public.external_board_award_group (
     gold INTEGER NOT NULL CHECK (gold BETWEEN 0 AND 100000),
     silver INTEGER NOT NULL CHECK (silver BETWEEN 0 AND 100000),
     bronze INTEGER NOT NULL CHECK (bronze BETWEEN 0 AND 100000),
+    proportional_medals BOOLEAN NOT NULL DEFAULT FALSE,
     show_medals BOOLEAN NOT NULL DEFAULT TRUE,
     show_podium BOOLEAN NOT NULL DEFAULT FALSE,
     best_female_team BOOLEAN NOT NULL DEFAULT FALSE,

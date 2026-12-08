@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { Form, Input, Button, DatePicker, InputNumber, Select, message, Card, Spin, Row, Col, Upload, Modal, Avatar, Radio, Space } from 'antd';
+import { Form, Input, Button, DatePicker, InputNumber, Select, message, Card, Row, Col, Upload, Radio, Space } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
 import { MdEditor, type ExposeParam } from '@/app/components/content/SecureMarkdownEditor';
-import { ArrowLeftOutlined, UploadOutlined, UserAddOutlined, UserOutlined, MinusOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, UploadOutlined, UserAddOutlined, MinusOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from '@/app/admin/_legacy/router';
+import { UserLookup } from '@/app/components/UserLookup';
 import axios from 'axios';
-import { userCardHtml, userSearchLabel } from '@/types/user';
+import { userCardHtml, type UserSearchResult } from '@/types/user';
 import dayjs from 'dayjs';
 
 const { Option } = Select;
@@ -23,7 +25,6 @@ const EventPublish: React.FC = () => {
     
     const editorRef = useRef<ExposeParam>(null);
     const [isUserModalOpen, setIsUserModalOpen] = useState(false);
-    const [userOptions, setUserOptions] = useState<any[]>([]);
     const [fileList, setFileList] = useState<any[]>([]);
     
     const [terms, setTerms] = useState<any[]>([]);
@@ -101,23 +102,10 @@ const EventPublish: React.FC = () => {
         }
     };
 
-    const handleSearchUser = async (val: string) => {
-        if(!val) return;
-        try {
-            const res = await axios.get(`/api/user/search?keyword=${val}`);
-            if(res.data.code === 200) {
-                setUserOptions(res.data.data || []);
-            }
-        } catch(e) { console.error(e); }
-    };
-
-    const insertUserCard = (userId: string) => {
-        const u = userOptions.find(it => String(it.userId) === userId);
-        if(u) {
-             const tag = userCardHtml(u);
-             editorRef.current?.insert(() => ({ targetValue: tag, select: false, deviationStart: 0, deviationEnd: 0 }));
-             setIsUserModalOpen(false);
-        }
+    const insertUserCard = (u: UserSearchResult) => {
+         const tag = userCardHtml(u);
+         editorRef.current?.insert(() => ({ targetValue: tag, select: false, deviationStart: 0, deviationEnd: 0 }));
+         setIsUserModalOpen(false);
     };
 
     const uploadProps = {
@@ -314,26 +302,9 @@ const EventPublish: React.FC = () => {
                 </Form>
              </Card>
 
-             <Modal title="插入用户" open={isUserModalOpen} onCancel={() => setIsUserModalOpen(false)} footer={null}>
-                <Select 
-                    showSearch 
-                    placeholder="搜索用户..." 
-                    onSearch={handleSearchUser} 
-                    onChange={insertUserCard} 
-                    style={{width:'100%'}} 
-                    filterOption={false}
-                    notFoundContent={loading ? <Spin size="small" /> : null}
-                >
-                    {(userOptions || []).map(u => (
-                        <Option key={u.userId} value={String(u.userId)}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <Avatar size="small" src={u.avatarUrl} icon={!u.avatarUrl && <UserOutlined />} />
-                                <span>{userSearchLabel(u)}</span>
-                            </div>
-                        </Option>
-                    ))}
-                </Select>
-             </Modal>
+             <FormScreen title="插入用户" open={isUserModalOpen} onCancel={() => setIsUserModalOpen(false)} footer={null}>
+                <UserLookup onPick={insertUserCard} />
+             </FormScreen>
         </div>
     );
 };

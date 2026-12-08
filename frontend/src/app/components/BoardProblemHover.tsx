@@ -1,15 +1,17 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type HTMLAttributes } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type HTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Modal, Popover, Spin } from 'antd';
 import { PlayCircleOutlined } from '@ant-design/icons';
 import axios from 'axios';
-import dayjs from 'dayjs';
 import type { ProblemStatus, SubmissionVO } from '@/types/leaderboard';
 import type { BoardParticipant } from './BoardParticipantIdentity';
 import './BoardProblemHover.css';
 import { BOARD_RESULT_COLORS } from '@/app/utils/boardResultColors';
+import { formatTwoDecimalScore, formatTwoDecimalSubmissionScore } from '@/app/utils/boardScoreFormatting';
+import { formatBoardTime } from '@/app/utils/boardClock';
+import { readBoardClock, type BoardClockSample } from '@/app/utils/useBoardClock';
 
 type Participant = BoardParticipant & { problemStatus: Record<string, ProblemStatus> };
 type Problem = { id: string; name: string; score?: number };
@@ -41,8 +43,8 @@ function verdict(value: string) {
 }
 
 /** One hover card and one active request for the entire board, including pinned copies. */
-export function useBoardProblemHover<R extends Participant, P extends Problem>({ boardId, isTeam, mobile, timePoint, revision, scored = false, onViewSubmission, onPlayReaction }: {
-  boardId: string; isTeam: boolean; mobile: boolean; timePoint?: number; revision: unknown; scored?: boolean;
+export function useBoardProblemHover<R extends Participant, P extends Problem>({ boardId, isTeam, mobile, timePoint, clockSample, revision, scored = false, twoDecimalScores = false, onViewSubmission, onPlayReaction }: {
+  boardId: string; isTeam: boolean; mobile: boolean; timePoint?: number; clockSample: BoardClockSample | null; revision: unknown; scored?: boolean; twoDecimalScores?: boolean;
   onViewSubmission?: (record: SubmissionVO) => void;
   onPlayReaction?: (record: SubmissionVO) => void;
 }) {
@@ -76,7 +78,7 @@ export function useBoardProblemHover<R extends Participant, P extends Problem>({
   const remember = useCallback((key: string, data: History) => {
     cache.current.delete(key);
     if (cache.current.size >= 40) cache.current.delete(cache.current.keys().next().value!);
-    cache.current.set(key, { data, at: Date.now() });
+    cache.current.set(key, { data, at: performance.now() });
   }, []);
   // Invalidate hover anchors when rows change. A mobile dialog stays on its
   // submission snapshot until it closes or the board / replay context changes.
@@ -106,12 +108,15 @@ export function useBoardProblemHover<R extends Participant, P extends Problem>({
   const participantId = target?.row.itemId;
   const problemId = target?.problem.id;
   const key = target ? `${boardId}:${isTeam}:${participantId}:${problemId}:${timePoint ?? 'live'}` : '';
+  const clockReady = timePoint !== undefined || clockSample !== null;
+  const readLiveTime = useEffectEvent(() => clockSample ? readBoardClock(clockSample) : null);
   useEffect(() => {
-    if (participantId == null || problemId == null || !key) return;
+    if (participantId == null || problemId == null || !key || !clockReady) return;
     const cached = cache.current.get(key);
-    const fresh = cached && Date.now() - cached.at < 15000 ? cached.data : null;
+    const fresh = cached && performance.now() - cached.at < 15000 ? cached.data : null;
+    const atTime = fresh?.atTime ?? timePoint ?? readLiveTime();
+    if (atTime === null) return;
     const controller = new AbortController();
-    const atTime = fresh?.atTime ?? timePoint ?? Date.now();
     const params = { pageSize: 50, problemId, ...(isTeam ? { signupTeamId: participantId } : { userId: participantId }), timePoint: atTime };
     const request: RequestContext = { key, controller, params, page: fresh?.page ?? 0, loading: !fresh };
     requestRef.current = request;
@@ -129,7 +134,7 @@ export function useBoardProblemHover<R extends Participant, P extends Problem>({
       }).catch(() => { if (!controller.signal.aborted) setHistory({ key, records: [], total: 0, page: 0, atTime, error: true }); }).finally(() => { request.loading = false; });
     }
     return () => { controller.abort(); if (requestRef.current === request) requestRef.current = null; };
-  }, [key, boardId, isTeam, timePoint, participantId, problemId, remember]);
+  }, [key, boardId, isTeam, timePoint, participantId, problemId, remember, clockReady]);
   const getTriggerProps = useCallback((row: R, problem: P): BoardProblemHoverHandlers => mobile ? {
     'aria-haspopup': 'dialog', onClick: () => setTarget({ row, problem }),
   } : ({
@@ -157,7 +162,8 @@ export function useBoardProblemHover<R extends Participant, P extends Problem>({
     }).catch(() => { if (!request.controller.signal.aborted) setHistory(previous => previous?.key === key ? { ...previous, morePending: false, moreError: true } : previous); }).finally(() => { request.loading = false; });
   };
   const status = target?.row.problemStatus[target.problem.id];
-  const summary = scored && status?.status === 'Scored' ? { chinese: `${status.score ?? 0} / ${status.maxScore ?? target?.problem.score ?? 100} 分`, english: isTeam ? 'Team score' : 'Score' } : status?.status === 'AC' ? { chinese: status.isFirstAc ? '首答' : '已通过', english: status.isFirstAc ? 'First Solve' : 'Accepted' } : status?.status === 'WA' ? { chinese: '未通过', english: 'Wrong Answer' } : status?.status === 'PENDING' ? { chinese: '封榜待揭晓', english: 'Frozen' } : { chinese: '未提交', english: 'No submissions' };
+  const formatScore = twoDecimalScores ? formatTwoDecimalScore : String;
+  const summary = scored && status?.status === 'Scored' ? { chinese: `${formatScore(status.score ?? 0)} / ${formatScore(status.maxScore ?? target?.problem.score ?? 100)} 分`, english: isTeam ? 'Team score' : 'Score' } : status?.status === 'AC' ? { chinese: status.isFirstAc ? '首答' : '已通过', english: status.isFirstAc ? 'First Solve' : 'Accepted' } : status?.status === 'WA' ? { chinese: '未通过', english: 'Wrong Answer' } : status?.status === 'PENDING' ? { chinese: '封榜待揭晓', english: 'Frozen' } : { chinese: '未提交', english: 'No submissions' };
   const details = target && <section className="board-problem-details" onMouseEnter={mobile ? undefined : keepOpen} onMouseLeave={mobile ? undefined : leave} aria-label={`${target.problem.id} 提交信息`}>
       <header><span><strong>题目 {target.problem.id}</strong><small>Problem {target.problem.id}</small></span><span><strong>{summary.chinese}</strong><small>{summary.english}</small></span><span><strong>{visible && !visible.pending && !visible.error ? visible.total : status?.tryCount ?? 0} 次提交</strong><small>submissions</small></span><span className="board-problem-participant-id">ID {target.row.itemId}</span></header>
       <p className="board-problem-title">{target.problem.name}</p>
@@ -165,10 +171,11 @@ export function useBoardProblemHover<R extends Participant, P extends Problem>({
       {mobile && status?.time != null && <p className="board-problem-time">比赛用时 {status.time} 分钟</p>}
       {!visible || visible.pending ? <div className="board-problem-loading"><Spin size="small" /> 正在加载提交记录</div> : visible.error ? <p className="board-problem-empty">暂时无法加载，请重新打开提交记录。</p> : !visible.records.length ? <p className="board-problem-empty">暂无提交记录</p> : <div className="board-problem-submissions" onScroll={event => { const element = event.currentTarget; if (element.scrollTop + element.clientHeight >= element.scrollHeight - 24) fetchMore(); }}>{visible.records.map((record, index) => {
         const result = verdict(record.status);
-        const resultLabel = <span className="board-problem-verdict" style={{ color: result.color }}>{scored && record.status !== 'PENDING' && record.scoreDisplay ? <><strong>{record.scoreDisplay} 分</strong><br /></> : null}{result.chinese}<small>{result.english}</small></span>;
+        const display = twoDecimalScores ? formatTwoDecimalSubmissionScore(record, target.problem.score) : record.scoreDisplay;
+        const resultLabel = <span className="board-problem-verdict" style={{ color: result.color }}>{scored && record.status !== 'PENDING' && display && display !== '-' ? <><strong>{display} 分</strong><br /></> : null}{result.chinese}<small>{result.english}</small></span>;
         return <div className="board-problem-submission" key={record.submissionId}>
           <span>#{visible.total - index}</span>
-          <time>{dayjs(record.submitTime).isValid() ? dayjs(record.submitTime).format('YYYY-MM-DD HH:mm:ss') : '—'}</time>
+          <time>{formatBoardTime(record.submitTime, 'YYYY-MM-DD HH:mm:ss')}</time>
           {onViewSubmission ? <button type="button" className="board-result-code-trigger" title="查看源代码"
             aria-label={`${result.chinese}，查看提交 #${record.submissionId} 的源代码`} onClick={() => {
               close();

@@ -1,4 +1,4 @@
-import dayjs from 'dayjs';
+import { boardTimeMs } from './boardClock';
 
 type ContestStatus = 'PENDING' | 'RUNNING' | 'FROZEN' | 'ENDED';
 
@@ -33,18 +33,18 @@ interface ProgressBoard extends BoardUnfreezeState {
 
 export function hasBoardFreezeWindow(board: { type?: string; freezeTime?: string }): boolean {
   return board.type !== 'GPLT' && board.type !== 'LANQIAO'
-    && !!board.freezeTime && dayjs(board.freezeTime).isValid();
+    && Number.isFinite(boardTimeMs(board.freezeTime));
 }
 
 /** Use the displayed contest time, including replay, rather than a cached status. */
-export function getBoardProgressStatus(board: ProgressBoard, timePoint = Date.now()): ContestStatus {
-  const start = board.startTime ? dayjs(board.startTime).valueOf() : NaN;
-  const end = board.endTime ? dayjs(board.endTime).valueOf() : NaN;
-  if (Number.isFinite(start) && Number.isFinite(end)) {
+export function getBoardProgressStatus(board: ProgressBoard, timePoint: number | null): ContestStatus {
+  const start = boardTimeMs(board.startTime);
+  const end = boardTimeMs(board.endTime);
+  if (timePoint !== null && Number.isFinite(start) && Number.isFinite(end)) {
     if (timePoint < start) return 'PENDING';
     if (timePoint >= end) return !hasBoardFreezeWindow(board) || readBoardUnfreezeState(board) === true ? 'ENDED' : 'FROZEN';
     if (!hasBoardFreezeWindow(board)) return 'RUNNING';
-    const freeze = dayjs(board.freezeTime).valueOf();
+    const freeze = boardTimeMs(board.freezeTime);
     return timePoint >= freeze ? 'FROZEN' : 'RUNNING';
   }
   if (!hasBoardFreezeWindow(board)) return board.status === 'FROZEN' ? 'RUNNING' : board.status;

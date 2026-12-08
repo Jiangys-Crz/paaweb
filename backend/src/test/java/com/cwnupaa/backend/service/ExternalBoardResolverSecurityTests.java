@@ -9,6 +9,7 @@ import com.cwnupaa.backend.entity.ExternalBoard;
 import com.cwnupaa.backend.mapper.EventMapper;
 import com.cwnupaa.backend.mapper.ExternalBoardMapper;
 import com.cwnupaa.backend.mapper.SubmitRecordMapper;
+import com.cwnupaa.backend.vo.UserProfileVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -34,7 +35,7 @@ class ExternalBoardResolverSecurityTests {
         ReflectionTestUtils.setField(service, "externalBoardMapper", boards);
         ReflectionTestUtils.setField(service, "submitRecordMapper", submissions);
         event = new Event(); event.setEventId(4L); event.setType("XCPC");
-        event.setEventStart(LocalDateTime.now().minusHours(6)); event.setEventEnd(LocalDateTime.now().minusHours(1));
+        event.setEventStart(LocalDateTime.now(ExternalBoardService.CONTEST_ZONE).minusHours(6)); event.setEventEnd(LocalDateTime.now(ExternalBoardService.CONTEST_ZONE).minusHours(1));
         board = new ExternalBoard(); board.setBoardId(5L); board.setEventId(4L); board.setExternalOpen(true);
         board.setResolverEnabled(true); board.setUnfrozen(false);
         board.setResolverPasswordHash(new BCryptPasswordEncoder(4).encode("test-password-123"));
@@ -55,9 +56,33 @@ class ExternalBoardResolverSecurityTests {
         assertThatThrownBy(() -> service.resolveBoard(5L, "test-password-123")).isInstanceOf(ResponseStatusException.class);
         board.setExternalOpen(true); event.setType("GPLT");
         assertThatThrownBy(() -> service.resolveBoard(5L, "test-password-123")).isInstanceOf(ResponseStatusException.class);
-        event.setType("XCPC"); event.setEventEnd(LocalDateTime.now().plusHours(1));
+        event.setType("XCPC"); event.setEventEnd(LocalDateTime.now(ExternalBoardService.CONTEST_ZONE).plusHours(1));
         assertThatThrownBy(() -> service.resolveBoard(5L, "test-password-123")).isInstanceOf(ResponseStatusException.class);
         verifyNoInteractions(submissions);
+    }
+
+    @Test void runningBoardCanBePreviewedOnlyWithContestManagementPermission() {
+        event.setEventEnd(LocalDateTime.now(ExternalBoardService.CONTEST_ZONE).plusHours(1));
+        var manager = new UserProfileVO();
+        manager.setRole("stu_admin");
+        manager.setUserId(7L);
+        manager.setAccountStatus("normal");
+        assertThatThrownBy(() -> service.previewResolver(5L, null))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("401");
+        assertThatThrownBy(() -> service.previewResolver(5L, manager))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("403");
+        assertThatThrownBy(() -> service.resolveBoard(5L, "test-password-123"))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("比赛结束后");
+        verifyNoInteractions(submissions);
+
+        manager.setPermissions(java.util.List.of("manage_contest"));
+        var previewService = spy(service);
+        var config = new ExternalBoardConfigDTO();
+        config.setProblems(java.util.List.of());
+        doReturn(config).when(previewService).getConfig(5L);
+        var reachedSnapshotRead = new IllegalStateException("snapshot query reached");
+        when(submissions.selectList(any())).thenThrow(reachedSnapshotRead);
+        assertThatThrownBy(() -> previewService.previewResolver(5L, manager)).isSameAs(reachedSnapshotRead);
     }
 
     @Test void configuringUnfrozenBoardDoesNotRequirePasswordButRefreezingDoes() {
@@ -107,6 +132,7 @@ class ExternalBoardResolverSecurityTests {
         settings.getDisplay().setRowsPerScreen(31);
         assertThatThrownBy(() -> service.updateConfig(dto)).isInstanceOf(ResponseStatusException.class);
         settings.getDisplay().setRowsPerScreen(12);
+        settings.getDisplay().setShowMedalLists(true);
         var award = new ResolverSettingsDTO.CustomAward(); award.setCitation("Prize"); award.setParticipantIds(java.util.List.of(8L));
         settings.getAwards().setCustomAwards(java.util.List.of(award)); event.setIsTeam(1);
         var teams = mock(SignupTeamMapper.class); ReflectionTestUtils.setField(service, "signupTeamMapper", teams);
@@ -114,7 +140,7 @@ class ExternalBoardResolverSecurityTests {
         assertThatThrownBy(() -> service.updateConfig(dto)).isInstanceOf(ResponseStatusException.class).hasMessageContaining("当前赛事");
         var valid = new SignupTeam(); valid.setSignupId(8L); when(teams.selectList(any())).thenReturn(java.util.List.of(valid));
         service.updateConfig(dto);
-        assertThat(board.getResolverSettings()).contains("Prize");
+        assertThat(board.getResolverSettings()).contains("Prize", "\"showMedalLists\":true");
     }
 
     @Test void limitsRepeatedPasswordAttemptsBeforeReadingResults() {

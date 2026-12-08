@@ -1,31 +1,22 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Form, Input, Button, Upload, message, Card, Radio, Modal, Select, Avatar, Spin, DatePicker, type UploadFile, type UploadProps } from 'antd';
+import { Form, Input, Button, Upload, message, Card, Radio, Spin, DatePicker, type UploadFile, type UploadProps } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
 import { MdEditor, type ExposeParam } from '@/app/components/content/SecureMarkdownEditor';
 import { UploadOutlined, ArrowLeftOutlined, UserAddOutlined } from '@ant-design/icons';
+import { PublisherInput, UserLookup } from '@/app/components/UserLookup';
 import axios from 'axios';
-import { userCardHtml, userSearchLabel, type UserSearchResult } from '@/types/user';
+import { userCardHtml, type UserSearchResult } from '@/types/user';
 import { useNavigate, useParams } from '@/app/admin/_legacy/router';
 import dayjs, { type Dayjs } from 'dayjs';
-
-const debounce = <Args extends unknown[]>(func: (...args: Args) => void | Promise<void>, wait: number) => {
-    let timeout: ReturnType<typeof setTimeout>;
-    return (...args: Args) => {
-        clearTimeout(timeout);
-        timeout = setTimeout(() => {
-            void func(...args);
-        }, wait);
-    };
-};
+import attachmentStyles from '@/app/notice/attachments.module.css';
 
 interface AdminUserInfo {
   userId?: number | string;
   realName?: string;
   userName?: string;
 }
-
-type UserOption = UserSearchResult;
 
 interface FileUploadResponse {
   code?: number;
@@ -36,7 +27,6 @@ interface FileUploadResponse {
 interface AttachmentFile {
   fileId: number | string;
   name: string;
-  url: string;
 }
 
 interface NoticeDetailData {
@@ -65,12 +55,13 @@ const NoticePublish: React.FC = () => {
   const { id } = useParams();
   const [content, setContent] = useState('');
   const [fileList, setFileList] = useState<UploadFile<FileUploadResponse>[]>([]);
+  const [loadedNotice, setLoadedNotice] = useState('');
+  const [failedNotice, setFailedNotice] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [loading, setLoading] = useState(false);
   
   const editorRef = useRef<ExposeParam>(null);
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
-  const [fetchingUser, setFetchingUser] = useState(false);
-  const [userOptions, setUserOptions] = useState<UserOption[]>([]);
 
   const userStr = localStorage.getItem('user_info');
   const user = useMemo<AdminUserInfo | null>(() => {
@@ -88,91 +79,60 @@ const NoticePublish: React.FC = () => {
       }
 
       if(id) {
-          axios.get<ApiResponse<NoticeDetailData>>(`/api/notice/detail/${id}`).then(res => {
-              if(res.data.code === 200) {
+          const controller = new AbortController();
+          setLoadedNotice('');
+          setFailedNotice('');
+          axios.get<ApiResponse<NoticeDetailData>>(`/api/notice/detail/${id}`, {
+              signal: controller.signal, params: { incrementView: false },
+          }).then(res => {
+              if (controller.signal.aborted) return;
+              if (res.data.code === 200 && res.data.data) {
                   const data = res.data.data;
-                  if (!data) return;
                   form.setFieldsValue({
                       ...data,
                       createTime: data.createTime ? dayjs(data.createTime) : dayjs()
                   });
                   setContent(data.content || '');
-                  if(data.attachments) {
-                      setFileList(data.attachments.map((f) => ({
+                  setFileList((data.attachments || []).map((f) => ({
                           uid: String(f.fileId),
                           name: f.name, 
                           status: 'done', 
-                          url: `/api${f.url}`,
-                          response: { data: f.fileId }
-                      })));
-                  }
+                          url: `/api/file/download/${f.fileId}`,
+                          response: { code: 200, data: f.fileId }
+                  })));
+                  setLoadedNotice(String(id));
+              } else {
+                  setFailedNotice(String(id));
               }
+          }).catch(() => {
+              if (!controller.signal.aborted) setFailedNotice(String(id));
           });
+          return () => controller.abort();
       }
-  }, [id, user, navigate, form]); 
+  }, [id, user, navigate, form, loadAttempt]);
 
-  const handleUserSearch = useMemo(() => debounce(async (value: string) => {
-      if (!value) return;
-      setFetchingUser(true);
-      try {
-          const res = await axios.get<ApiResponse<UserOption[]>>(`/api/user/search?keyword=${value}`);
-          if (res.data.code === 200) {
-              setUserOptions(res.data.data || []);
-          }
-      } finally {
-          setFetchingUser(false);
-      }
-  }, 500), []);
+  const onSelectUser = (targetUser: UserSearchResult) => {
+      const tag = userCardHtml(targetUser);
 
-  const onSelectUser = (userId: string) => {
-      const targetUser = userOptions.find(u => String(u.userId) === userId);
-      if (targetUser) {
-          const tag = userCardHtml(targetUser);
-          
-          editorRef.current?.insert(() => {
-              return {
-                  targetValue: tag,
-                  select: false,
-                  deviationStart: 0,
-                  deviationEnd: 0
-              };
-          });
+      editorRef.current?.insert(() => {
+          return {
+              targetValue: tag,
+              select: false,
+              deviationStart: 0,
+              deviationEnd: 0
+          };
+      });
 
-          setIsUserModalOpen(false);
-          setUserOptions([]);
-      }
-  };
-
-  const onUploadImg = async (files: File[], callback: (urls: string[]) => void) => {
-      const res = await Promise.all(
-          files.map((file) => {
-              const formData = new FormData();
-              formData.append('file', file);
-              if (user?.userId) {
-                  formData.append('uploaderId', String(user.userId));
-              }
-
-              return axios.post<FileUploadResponse>('/api/file/upload', formData, {
-                  headers: {
-                      'Content-Type': 'multipart/form-data',
-                  },
-              });
-          })
-      );
-
-      const urls = res.map((item) => {
-          if (item.data.code === 200) {
-              const fileId = item.data.data;
-              return `/api/file/image/${fileId}`;
-          }
-          return '';
-      }).filter(url => url !== '');
-      
-      callback(urls);
+      setIsUserModalOpen(false);
   };
 
   const handlePublish = async (values: NoticeFormValues) => {
+      if (id && loadedNotice !== String(id)) return;
       if(!content) return message.error("请输入正文内容");
+      if (fileList.some(file => file.status === 'uploading')) return message.warning('请等待附件上传完成再发布');
+      if (fileList.some(file => file.status !== 'done' || !file.response?.data)) {
+          return message.error('有附件上传失败，请移除或重新上传后再发布');
+      }
       setLoading(true);
       
       const validFileIds = fileList
@@ -207,24 +167,49 @@ const NoticePublish: React.FC = () => {
       name: 'file',
       action: '/api/file/upload',
       data: { uploaderId: user?.userId },
+      itemRender: (item, file) => file.status === 'done' && file.url ? (
+          <div className={attachmentStyles.uploadRow}>
+              {item}
+              <a className={attachmentStyles.action} href={file.url} download={file.name} aria-label={`下载 ${file.name}`}>下载</a>
+          </div>
+      ) : item,
       beforeUpload: (file) => {
-          const isLt50M = file.size / 1024 / 1024 < 50;
-          if (!isLt50M) {
-              message.error('文件大小不能超过 50MB!');
-              return Upload.LIST_IGNORE;
+          const maxMiB = /\.(?:png|jpe?g|gif)$/i.test(file.name) ? 5 : /\.xlsx?$/i.test(file.name) ? 10 : 20;
+          if (file.size > maxMiB * 1024 * 1024) {
+              message.error(`${file.name} 超过附件大小上限（${maxMiB} MiB）`);
+              return false;
           }
           return true;
       },
       onChange(info) {
-          const newFileList = [...info.fileList];
+          const newFileList = info.fileList.map(file => {
+              if (!file.status) return { ...file, status: 'error' as const };
+              if (file.status !== 'done') return file;
+              if (file.response?.code !== 200 || !file.response.data) {
+                  return { ...file, status: 'error' as const, error: new Error(file.response?.msg || '附件上传失败') };
+              }
+              return { ...file, url: `/api/file/download/${file.response.data}` };
+          });
           if (info.file.status === 'done') {
-              message.success(`${info.file.name} 上传成功`);
+              if (info.file.response?.code === 200 && info.file.response.data) {
+                  message.success(`${info.file.name} 上传成功`);
+              } else {
+                  message.error(info.file.response?.msg || `${info.file.name} 上传失败`);
+              }
           } else if (info.file.status === 'error') {
               message.error(`${info.file.name} 上传失败`);
           }
           setFileList(newFileList);
       }
   };
+
+  if (id && loadedNotice !== String(id)) {
+      return <Card title="编辑公告">
+          {failedNotice === String(id)
+              ? <div role="alert">公告加载失败。 <Button onClick={() => setLoadAttempt(value => value + 1)}>重新加载</Button></div>
+              : <Spin aria-label="正在加载公告和附件" />}
+      </Card>;
+  }
 
   return (
     <div style={{ maxWidth: 1200, margin: '20px auto', padding: '0 20px' }}>
@@ -236,7 +221,7 @@ const NoticePublish: React.FC = () => {
               </Form.Item>
               
               <Form.Item name="publisherName" label="发布人" rules={[{ required: true, message: '请输入发布人' }, { max: 100, message: '发布人不能超过100字' }]}>
-                  <Input placeholder="请输入发布人，例如：程序设计协会" size="large" />
+                  <PublisherInput size="large" />
               </Form.Item>
 
               <Form.Item name="createTime" label="发布时间" rules={[{ required: true, message: '请选择发布时间' }]}>
@@ -263,7 +248,6 @@ const NoticePublish: React.FC = () => {
                     ref={editorRef} 
                     modelValue={content} 
                     onChange={setContent} 
-                    onUploadImg={onUploadImg} 
                     style={{ height: '500px' }} 
                   />
               </Form.Item>
@@ -281,26 +265,9 @@ const NoticePublish: React.FC = () => {
               </Form.Item>
           </Form>
 
-          <Modal title="插入用户名片" open={isUserModalOpen} onCancel={() => setIsUserModalOpen(false)} footer={null} destroyOnClose>
-                <Select
-                    showSearch
-                    placeholder="输入昵称动态检索..."
-                    filterOption={false}
-                    onSearch={handleUserSearch}
-                    onChange={onSelectUser}
-                    notFoundContent={fetchingUser ? <Spin size="small" /> : null}
-                    style={{ width: '100%' }}
-                >
-                    {userOptions.map(u => (
-                        <Select.Option key={u.userId} value={String(u.userId)}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <Avatar size="small" src={u.avatarUrl} />
-                                <span>{userSearchLabel(u)}</span>
-                            </div>
-                        </Select.Option>
-                    ))}
-                </Select>
-          </Modal>
+          <FormScreen title="插入用户名片" open={isUserModalOpen} onCancel={() => setIsUserModalOpen(false)} footer={null} destroyOnClose>
+                <UserLookup onPick={onSelectUser} />
+          </FormScreen>
       </Card>
     </div>
   );

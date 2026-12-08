@@ -3,6 +3,7 @@ package com.cwnupaa.backend.service;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.util.CellRangeAddressList;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.multipart.MultipartFile;
@@ -26,6 +27,11 @@ public final class ExternalBoardWorkbook {
     public record Row(int line, List<String> values) {}
 
     public static byte[] template(String sheetName, List<String> headers, Set<Integer> textColumns) {
+        return template(sheetName, headers, textColumns, Map.of());
+    }
+
+    static byte[] template(String sheetName, List<String> headers, Set<Integer> textColumns,
+                           Map<Integer, List<String>> columnChoices) {
         try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             var sheet = workbook.createSheet(sheetName);
             var header = sheet.createRow(0);
@@ -42,6 +48,15 @@ public final class ExternalBoardWorkbook {
                 sheet.setColumnWidth(column, 24 * 256);
                 if (textColumns.contains(column)) sheet.setDefaultColumnStyle(column, textStyle);
             }
+            var validations = sheet.getDataValidationHelper();
+            columnChoices.forEach((column, choices) -> {
+                var constraint = validations.createExplicitListConstraint(choices.toArray(String[]::new));
+                var validation = validations.createValidation(constraint,
+                        new CellRangeAddressList(1, MAX_DATA_ROWS, column, column));
+                validation.setShowErrorBox(true);
+                validation.createErrorBox("选项无效", "请选择下拉列表中提供的选项。");
+                sheet.addValidationData(validation);
+            });
             sheet.createFreezePane(0, 1);
             workbook.write(output);
             return output.toByteArray();

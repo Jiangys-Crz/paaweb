@@ -19,7 +19,23 @@
         <lombok.version>1.18.30</lombok.version>
     </properties>
 
+    <!-- The upstream CBOR 4.x range otherwise resolves to a 5.x prerelease in Maven. -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.upokecenter</groupId>
+                <artifactId>cbor</artifactId>
+                <version>4.5.6</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
+        <dependency>
+            <groupId>com.yubico</groupId>
+            <artifactId>webauthn-server-core</artifactId>
+            <version>2.10.1</version>
+        </dependency>
         <!-- Used only by ICPC Tools trace error handling; no Sentry DSN is configured. -->
         <dependency>
             <groupId>io.sentry</groupId>
@@ -51,6 +67,19 @@
         <dependency>
             <groupId>com.github.ben-manes.caffeine</groupId>
             <artifactId>caffeine</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.ligoj</groupId>
+            <artifactId>simplecaptcha</artifactId>
+            <version>2.0.0</version>
+            <exclusions>
+                <!-- The standalone renderers use the JDK. The inherited platform adds a separate Spring Security filter chain. -->
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <dependency>

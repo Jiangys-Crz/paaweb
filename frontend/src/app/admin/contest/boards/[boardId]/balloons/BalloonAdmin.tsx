@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, ColorPicker, Input, Modal, Pagination, QRCode, Select, Spin } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
 import Link from 'next/link';
+import { externalBoardsPath } from '@/app/admin/_legacy/contest/externalBoardRoutes';
 import BalloonTaskIdentity from '@/app/components/BalloonTaskIdentity';
 import { balloonJson, balloonRequest } from '@/app/utils/balloonRequest';
 import type { BalloonAdminSnapshot, BalloonOrganization, BalloonProblem, BalloonRunner, BalloonTask } from '@/types/balloon';
@@ -272,6 +274,7 @@ export default function BalloonAdmin({ boardId }: { boardId: string }) {
   const organizations = snapshot?.organizations?.slice() ?? [];
   if (selection && !organizations.some(option => option.value === selection.value)) organizations.push(selection);
   const updateTasks = () => { void refresh(true); };
+  const SettingsSurface = tab === 'qr' ? Modal : FormScreen;
   const tableInput = <>
     <Input.TextArea value={text} disabled={saving} onChange={event => { setText(event.target.value); setFile(undefined); }}
       rows={3} maxLength={20000} placeholder={tab === 'runners' ? '粘贴 Excel 表格或 CSV' : '例如 A,#E63946'} aria-label="粘贴表格" />
@@ -284,7 +287,7 @@ export default function BalloonAdmin({ boardId }: { boardId: string }) {
     <header className="balloon-header">
       <div><h1>气球分发后台</h1><p>{snapshot?.name ?? `外榜 #${boardId}`}</p></div>
       <div className="balloon-toolbar">
-        <Link href="/admin/contest">返回比赛管理</Link>
+        <Link href={externalBoardsPath}>返回外榜管理</Link>
         <Button onClick={() => open('qr')}>分发员入口</Button>
         <Button disabled={!snapshot} onClick={() => open('accounts')}>管理分发员</Button>
         <Button disabled={!snapshot} onClick={() => open('colors')}>题目气球颜色</Button>
@@ -324,9 +327,9 @@ export default function BalloonAdmin({ boardId }: { boardId: string }) {
         base={base} runners={snapshot.runners} updated={updateTasks} />
     </>}
 
-    {tab === 'accounts' && <BalloonRunnerManager base={base} runners={snapshot?.runners ?? []} onClose={() => setTab(undefined)}
+    {(tab === 'accounts' || tab === 'runners') && <BalloonRunnerManager base={base} runners={snapshot?.runners ?? []} onClose={() => setTab(undefined)}
       onImport={() => open('runners')} onChanged={async message => { setSuccess(message); await refresh(true); }} />}
-    <Modal open={!!tab && tab !== 'accounts'} onCancel={() => { if (!saving) setTab(tab === 'runners' ? 'accounts' : undefined); }} onOk={() => void save()}
+    <SettingsSurface open={!!tab && tab !== 'accounts'} onCancel={() => { if (!saving) setTab(tab === 'runners' ? 'accounts' : undefined); }} onOk={() => void save()}
       title={tab === 'runners' ? '导入气球分发员' : tab === 'colors' ? '题目气球颜色' : '分发员入口'}
       footer={tab === 'qr' ? null : undefined} confirmLoading={saving} okText={tab === 'runners' ? '导入' : '保存'} cancelText={tab === 'runners' ? '返回账号列表' : '取消'}
       okButtonProps={{ disabled: tab === 'runners' ? !file && !text.trim() : !Object.keys(edits).length }} destroyOnHidden>
@@ -351,6 +354,6 @@ export default function BalloonAdmin({ boardId }: { boardId: string }) {
         </>}
         {settingsError && <Alert type="error" title={settingsError} showIcon />}
       </div>}
-    </Modal>
+    </SettingsSurface>
   </main>;
 }

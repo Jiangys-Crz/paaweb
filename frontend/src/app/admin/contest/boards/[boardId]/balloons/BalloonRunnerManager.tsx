@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Alert, Button, Form, Input, Modal, Popconfirm } from 'antd';
+import { Alert, Button, Form, Input, Popconfirm } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
 import { balloonJson, balloonRequest } from '@/app/utils/balloonRequest';
 import type { BalloonRunner } from '@/types/balloon';
 
@@ -57,7 +58,7 @@ export default function BalloonRunnerManager({ base, runners, onClose, onImport,
       create ? '已新增分发员' : '已保存分发员账号');
   }
 
-  return <Modal open title="管理气球分发员" footer={null} width={680} closable={!busy} keyboard={!busy}
+  return <FormScreen open title="管理气球分发员" footer={null} width={680} closable={!busy} keyboard={!busy}
     mask={{ closable: !busy }} onCancel={onClose}>
     <div className="balloon-settings">
       {error && <Alert type="error" title={error} showIcon />}
@@ -107,5 +108,5 @@ export default function BalloonRunnerManager({ base, runners, onClose, onImport,
         </div>
       </>}
     </div>
-  </Modal>;
+  </FormScreen>;
 }

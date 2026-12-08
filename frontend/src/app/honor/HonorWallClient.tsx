@@ -1,18 +1,16 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Col, Empty, Input, Row, Select, Skeleton, Space, Tag, Typography } from 'antd';
+import { Button, Card, Col, Empty, Input, Row, Skeleton, Space, Tag, Typography } from 'antd';
 import { ArrowRightOutlined, SearchOutlined, TrophyOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import SiteHeader from '../components/SiteHeader';
 import PageLoader from '../components/PageLoader';
 import Link from 'next/link';
+import { availableHonorYears, compareHonorPeriods, fetchHonorTerms, itemYear, honorPeriodLabel, type SchoolTerm } from './academicYears';
+import HonorYearSelect from './HonorYearSelect';
 
 const { Title, Paragraph } = Typography;
-
-interface Term {
-  termName: string;
-}
 
 // A single honor item stored in sys_intro content JSON array
 interface HonorItem {
@@ -20,50 +18,53 @@ interface HonorItem {
   imageUrl: string;
   title?: string;
   academicYear?: string;
+  termName?: string;
   sortOrder?: number;
 }
 
 const HonorWallClient = () => {
   const [rawHonors, setRawHonors] = useState<HonorItem[]>([]);
-  const [availableYears, setAvailableYears] = useState<string[]>([]);
-  const [selectedYear, setSelectedYear] = useState<string>('');
+  const [terms, setTerms] = useState<SchoolTerm[]>([]);
+  const [selectedYear, setSelectedYear] = useState('all');
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState('');
 
-  // 1. Fetch honors JSON
   useEffect(() => {
+    const abort = new AbortController();
+    fetchHonorTerms(abort.signal)
+      .then(list => { if (!abort.signal.aborted) setTerms(list); })
+      .catch(() => { /* Tagged honors remain available if the school calendar is unavailable. */ });
+    return () => abort.abort();
+  }, []);
+
+  useEffect(() => {
+    const abort = new AbortController();
     const fetchAll = async () => {
       setLoading(true);
       try {
-        const honorsRes = await axios.get<{ code: number; data?: { content?: string } }>('/api/intro/honors');
+        const honorsRes = await axios.get<{ code: number; data?: { content?: string } }>('/api/intro/honors', { signal: abort.signal });
 
         // Parse honors JSON
         let parsed: HonorItem[] = [];
         if (honorsRes.data.code === 200 && honorsRes.data.data?.content) {
           try {
             const arr = JSON.parse(honorsRes.data.data.content);
-            if (Array.isArray(arr)) parsed = arr;
+            if (Array.isArray(arr)) parsed = arr.filter(h => h && typeof h === 'object');
           } catch (e) {
             console.error('荣誉墙数据解析失败', e);
           }
         }
-        setRawHonors(parsed);
-
-        // Extract unique academic years from honors, sorted descending
-        const years = Array.from(
-          new Set(parsed.map(h => h.academicYear).filter((y): y is string => !!y))
-        ).sort((a, b) => b.localeCompare(a));
-        setAvailableYears(years);
-
-        // Default: latest year with tagged honors, or 'all' if none tagged
-        setSelectedYear(years.length > 0 ? years[0] : 'all');
-      } catch (e) {
-        console.error(e);
+        if (!abort.signal.aborted) {
+          setRawHonors(parsed);
+        }
+      } catch (error) {
+        if (!abort.signal.aborted) console.error(error);
       } finally {
-        setLoading(false);
+        if (!abort.signal.aborted) setLoading(false);
       }
     };
-    fetchAll();
+    void fetchAll();
+    return () => abort.abort();
   }, []);
 
   // 2. Filter + sort client-side
@@ -72,27 +73,22 @@ const HonorWallClient = () => {
 
     // Academic year filter
     if (selectedYear && selectedYear !== 'all') {
-      list = list.filter(h => h.academicYear === selectedYear);
+      list = list.filter(h => itemYear(h) === selectedYear);
     }
 
     // Keyword filter
     if (keyword.trim()) {
-      const q = keyword.toLowerCase();
+      const q = keyword.trim().toLowerCase();
       list = list.filter(h => (h.title || '').toLowerCase().includes(q));
     }
 
-    // Sort by sortOrder ascending (lower number = higher priority)
-    return [...list].sort((a, b) => {
-      const sa = a.sortOrder ?? 9999;
-      const sb = b.sortOrder ?? 9999;
-      return sa !== sb ? sa - sb : 0;
-    });
+    return [...list].sort(compareHonorPeriods);
   }, [rawHonors, selectedYear, keyword]);
 
-  const yearOptions = [
+  const yearOptions = useMemo(() => [
     { value: 'all', label: '全部荣誉' },
-    ...availableYears.map(y => ({ value: y, label: y + '学年' })),
-  ];
+    ...availableHonorYears(terms, rawHonors).map(year => ({ value: year, label: year + '学年' })),
+  ], [terms, rawHonors]);
 
   return (
     <>
@@ -114,15 +110,16 @@ const HonorWallClient = () => {
             alignItems: 'center',
             gap: 16,
             flexWrap: 'wrap',
-            background: 'rgba(255,255,255,0.7)',
+            background: 'var(--paper)',
             padding: '12px 20px',
-            borderRadius: 16,
-            backdropFilter: 'blur(6px)',
-            border: '1px solid rgba(24,144,255,0.08)',
+            borderRadius: 8,
+            border: '1px solid var(--line)',
           }}>
             <Space size={12}>
-              <span style={{ fontWeight: 600, color: '#486174' }}>学年筛选:</span>
-              <Select
+              <span style={{ fontWeight: 600, color: 'var(--muted)' }}>学年筛选:</span>
+              <HonorYearSelect
+                label="学年筛选"
+                disabled={loading}
                 value={selectedYear}
                 onChange={setSelectedYear}
                 style={{ minWidth: 160 }}
@@ -145,25 +142,23 @@ const HonorWallClient = () => {
         <div style={{ width: 'min(1200px, 100%)', margin: '0 auto' }}>
           <Skeleton loading={loading} active paragraph={{ rows: 10 }}>
             {filteredHonors.length === 0 ? (
-              <Card variant="borderless" style={{
-                borderRadius: 24,
-                background: 'rgba(255,255,255,0.8)',
+              <Card style={{
                 padding: '40px 0',
               }}>
-                <Empty description={keyword ? '未找到匹配的荣誉记录' : '暂无荣誉记录，请管理员在后台添加'} />
+                <Empty description={keyword.trim() ? '未找到匹配的荣誉记录' : selectedYear === 'all' ? '暂无荣誉记录' : '该学年暂无荣誉记录'} />
               </Card>
             ) : (
-              <Row gutter={[24, 24]}>
+              <Row className="public-card-gallery honor-gallery" gutter={[{ xs: 10, sm: 16, md: 24 }, { xs: 10, sm: 16, md: 24 }]}>
                 {filteredHonors.map((item, idx) => (
-                  <Col xs={24} sm={12} md={8} key={item.uid || idx}>
+                  <Col xs={12} sm={12} md={8} key={item.uid || idx}>
                     <Card
                       className="bits-card"
-                      variant="borderless"
                       hoverable
                       cover={
                         item.imageUrl ? (
-                          <div style={{ height: 200, overflow: 'hidden', borderRadius: '16px 16px 0 0', position: 'relative', zIndex: 1 }}>
+                          <div style={{ height: 200, overflow: 'hidden', borderRadius: '8px 8px 0 0', position: 'relative', zIndex: 1 }}>
                             <img
+                              loading="lazy"
                               src={item.imageUrl}
                               alt={item.title || '荣誉'}
                               style={{
@@ -183,27 +178,19 @@ const HonorWallClient = () => {
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                            borderRadius: '16px 16px 0 0',
+                            background: '#e6f4ff',
+                            borderRadius: '8px 8px 0 0',
                             position: 'relative',
                             zIndex: 1
                           }}>
-                            <TrophyOutlined style={{ fontSize: 56, color: 'rgba(255,255,255,0.85)' }} />
+                            <TrophyOutlined style={{ fontSize: 56, color: 'var(--accent)' }} />
                           </div>
                         )
                       }
-                      style={{
-                        borderRadius: 16,
-                        overflow: 'hidden',
-                        background: 'rgba(255,255,255,0.88)',
-                        backdropFilter: 'blur(8px)',
-                        boxShadow: '0 8px 24px rgba(120,180,220,0.08)',
-                        border: '1px solid rgba(24,144,255,0.07)',
-                        height: '100%',
-                      }}
+                      style={{ overflow: 'hidden', height: '100%' }}
                       styles={{ body: { padding: '20px 20px 20px' } }}
                     >
-                      <div style={{
+                      <div className="honor-gallery-title" style={{
                         fontSize: 16,
                         fontWeight: 700,
                         color: '#17212b',
@@ -216,9 +203,9 @@ const HonorWallClient = () => {
                       }}>
                         {item.title || '协会荣誉'}
                       </div>
-                      {availableYears.find(y => y === item.academicYear) && (
+                      {honorPeriodLabel(item) && (
                         <Tag color="blue" style={{ marginTop: 12 }}>
-                          {item.academicYear}学年
+                          {honorPeriodLabel(item)}
                         </Tag>
                       )}
                     </Card>

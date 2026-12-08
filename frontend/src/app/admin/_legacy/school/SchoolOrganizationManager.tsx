@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Col, Empty, Form, Input, InputNumber, Modal, Popconfirm, Row, Space, Table, message } from 'antd';
+import { Button, Card, Col, Empty, Form, Input, InputNumber, Popconfirm, Row, Space, message } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import axios from 'axios';
 
@@ -135,12 +137,12 @@ const SchoolOrganizationManager: React.FC = () => {
         </Col>
       </Row>
 
-      <Modal title={editingCollege ? '编辑学院' : '新增学院'} open={collegeModal} onCancel={() => setCollegeModal(false)} onOk={saveCollege} destroyOnHidden>
+      <FormScreen title={editingCollege ? '编辑学院' : '新增学院'} open={collegeModal} onCancel={() => setCollegeModal(false)} onOk={saveCollege} destroyOnHidden>
         <Form form={collegeForm} layout="vertical"><Form.Item name="schoolName" label="学院名称" rules={[{ required: true, message: '请输入学院名称' }]}><Input maxLength={100} showCount /></Form.Item></Form>
-      </Modal>
-      <Modal title={editingMajor ? '编辑专业' : '新增专业'} open={majorModal} onCancel={() => setMajorModal(false)} onOk={saveMajor} destroyOnHidden>
+      </FormScreen>
+      <FormScreen title={editingMajor ? '编辑专业' : '新增专业'} open={majorModal} onCancel={() => setMajorModal(false)} onOk={saveMajor} destroyOnHidden>
         <Form form={majorForm} layout="vertical"><Form.Item name="majorName" label="专业名称" rules={[{ required: true, message: '请输入专业名称' }]}><Input maxLength={100} showCount /></Form.Item><Form.Item name="schoolingYears" label="学制（年）" rules={[{ required: true, message: '请输入学制' }]}><InputNumber min={0} max={10} style={{ width: '100%' }} /></Form.Item></Form>
-      </Modal>
+      </FormScreen>
       <style>{`.custom-row-selected td { background-color: #e6f7ff !important; font-weight: 600; color: #1890ff; }`}</style>
     </div>
   );

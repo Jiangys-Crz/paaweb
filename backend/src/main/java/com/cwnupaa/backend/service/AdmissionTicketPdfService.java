@@ -26,7 +26,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import javax.imageio.ImageIO;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.File;
 import java.nio.file.Files;
@@ -194,16 +198,39 @@ public class AdmissionTicketPdfService {
     }
 
     private PDImageXObject loadLogo(PDDocument document) throws Exception {
-        try (InputStream input = getClass().getClassLoader().getResourceAsStream("images/logo.png")) {
-            if (input == null) return null;
-            return PDImageXObject.createFromByteArray(document, input.readAllBytes(), "logo.png");
-        }
+        return TicketArtwork.LOGO == null ? null : PDImageXObject.createFromByteArray(document, TicketArtwork.LOGO, "logo.png");
     }
 
     private PDImageXObject loadSeal(PDDocument document) throws Exception {
-        try (InputStream input = getClass().getClassLoader().getResourceAsStream("images/association-seal.png")) {
-            if (input == null) return null;
-            return PDImageXObject.createFromByteArray(document, input.readAllBytes(), "association-seal.png");
+        return TicketArtwork.SEAL == null ? null : PDImageXObject.createFromByteArray(document, TicketArtwork.SEAL, "association-seal.png");
+    }
+
+    /** These application assets are shared lazily at the resolution used for 300 dpi printing. */
+    private static final class TicketArtwork {
+        private static final byte[] LOGO = load("images/logo.png", LOGO_WIDTH);
+        private static final byte[] SEAL = load("images/association-seal.png", SEAL_SIZE);
+
+        private static byte[] load(String asset, float widthPoints) {
+            try (InputStream input = AdmissionTicketPdfService.class.getClassLoader().getResourceAsStream(asset)) {
+                if (input == null) return null;
+                BufferedImage original = ImageIO.read(input);
+                if (original == null) throw new IOException("无法读取图片资源：" + asset);
+                int width = Math.min(original.getWidth(), (int) Math.ceil(widthPoints * 300 / 72));
+                int height = Math.max(1, Math.round((float) original.getHeight() * width / original.getWidth()));
+                var resized = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+                var graphics = resized.createGraphics();
+                try {
+                    graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                    graphics.drawImage(original, 0, 0, width, height, null);
+                } finally {
+                    graphics.dispose();
+                }
+                var output = new ByteArrayOutputStream();
+                ImageIO.write(resized, "png", output);
+                return output.toByteArray();
+            } catch (IOException e) {
+                throw new IllegalStateException("参赛证明图片准备失败：" + asset, e);
+            }
         }
     }
 
@@ -343,18 +370,28 @@ public class AdmissionTicketPdfService {
             return lines;
         }
         StringBuilder current = new StringBuilder();
+        float width = 0;
+        boolean hasText = false;
         for (int offset = 0; offset < text.length();) {
             int codePoint = text.codePointAt(offset);
             String token = new String(Character.toChars(codePoint));
             if ("\n".equals(token) || "\r".equals(token)) {
                 lines.add(current.toString());
                 current.setLength(0);
-            } else if (textWidth(font, current + token, fontSize) <= maxWidth || current.isEmpty()) {
-                current.append(token);
+                width = 0;
+                hasText = false;
             } else {
-                lines.add(current.toString());
-                current.setLength(0);
+                float tokenWidth = font.getStringWidth(sanitize(font, token));
+                boolean tokenHasText = StringUtils.hasText(token);
+                if (!current.isEmpty() && (hasText || tokenHasText) && (width + tokenWidth) / 1000f * fontSize > maxWidth) {
+                    lines.add(current.toString());
+                    current.setLength(0);
+                    width = 0;
+                    hasText = false;
+                }
                 current.append(token);
+                width += tokenWidth;
+                hasText |= tokenHasText;
             }
             offset += Character.charCount(codePoint);
         }

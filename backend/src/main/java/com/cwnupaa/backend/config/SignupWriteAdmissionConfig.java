@@ -24,6 +24,8 @@ import java.util.concurrent.locks.ReentrantLock;
 /** Keep lock waiters outside the shared connection pool, through transaction commit. */
 @Configuration(proxyBeanMethods = false)
 public class SignupWriteAdmissionConfig {
+    private static final long EVENT_LOCK_WAIT_SECONDS = 8;
+
     @Bean
     @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
     public Advisor signupWriteAdmissionAdvisor(DataSource dataSource) {
@@ -49,7 +51,8 @@ public class SignupWriteAdmissionConfig {
             }
             boolean locked = false, admitted = false;
             try {
-                locked = queue.lock.tryLock(3, TimeUnit.SECONDS);
+                // Let a signup wait behind a slow commit before acquiring any database connection.
+                locked = queue.lock.tryLock(EVENT_LOCK_WAIT_SECONDS, TimeUnit.SECONDS);
                 if (!locked) return Result.error(429, "该比赛正在处理其他报名操作，请稍后重试");
                 admitted = permits.tryAcquire(3, TimeUnit.SECONDS);
                 if (!admitted) return Result.error(429, "报名操作繁忙，请稍后重试");

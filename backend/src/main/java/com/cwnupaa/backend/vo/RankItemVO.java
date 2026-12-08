@@ -3,12 +3,15 @@ package com.cwnupaa.backend.vo;
 import com.cwnupaa.backend.utils.AdvisorNames;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
 public class RankItemVO {
     private Integer rank;
     private Long itemId;
+    private String teamContestAccount;
+    private String contestAccount;
     private String name;
     private String members;
     private List<Long> memberIds;
@@ -43,7 +46,7 @@ public class RankItemVO {
     private Integer solved;
     private Long penalty;
     private Long penaltyMillis;
-    private Integer totalScore;
+    private BigDecimal totalScore;
 
     @JsonIgnore
     private boolean hasSubmission;
@@ -65,6 +68,14 @@ public class RankItemVO {
     public void setItemId(Long itemId) {
         this.itemId = itemId;
     }
+
+    public String getContestAccount() { return contestAccount; }
+
+    public void setContestAccount(String value) { contestAccount = value; }
+
+    public String getTeamContestAccount() { return teamContestAccount; }
+
+    public void setTeamContestAccount(String value) { teamContestAccount = value; }
 
     public String getName() {
         return name;
@@ -170,12 +181,16 @@ public class RankItemVO {
         this.penaltyMillis = penaltyMillis;
     }
 
-    public Integer getTotalScore() {
+    public BigDecimal getTotalScore() {
         return totalScore;
     }
 
-    public void setTotalScore(Integer totalScore) {
+    public void setPreciseTotalScore(BigDecimal totalScore) {
         this.totalScore = totalScore;
+    }
+
+    public void setTotalScore(Integer totalScore) {
+        this.totalScore = totalScore == null ? null : BigDecimal.valueOf(totalScore);
     }
 
     public boolean getHasSubmission() {
@@ -201,7 +216,7 @@ public class RankItemVO {
 
     public static class ProblemStatus {
         private String status;
-        private Integer score;
+        private BigDecimal score;
         private Integer maxScore;
         public Integer getMaxScore() { return maxScore; }
         public void setMaxScore(Integer value) { maxScore = value; }
@@ -220,12 +235,16 @@ public class RankItemVO {
             this.status = status;
         }
 
-        public Integer getScore() {
+        public BigDecimal getScore() {
             return score;
         }
 
-        public void setScore(Integer score) {
+        public void setPreciseScore(BigDecimal score) {
             this.score = score;
+        }
+
+        public void setScore(Integer score) {
+            this.score = score == null ? null : BigDecimal.valueOf(score);
         }
 
         public Long getTime() {

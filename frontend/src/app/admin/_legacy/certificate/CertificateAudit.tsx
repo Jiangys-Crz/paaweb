@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from 'react';
-import { Card, Button, Image, Input, message, Tag, Row, Col, Typography, Empty, Spin, Tabs, Table, Modal, Descriptions, List, Badge, Space } from 'antd';
+import { Alert, Card, Button, Grid, Image, Input, Modal, message, Select, Tag, Row, Col, Typography, Empty, Spin, Tabs, Descriptions, List, Badge, Space } from 'antd';
+import RatedName from '@/app/components/RatedName';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import type { ColumnsType } from 'antd/es/table';
 import { CheckCircleOutlined, CloseCircleOutlined, ReloadOutlined, SearchOutlined, EyeOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import axios from 'axios';
@@ -28,14 +31,31 @@ interface PendingCertificate {
     auditUserRealName?: string;
     status?: string;
     comments?: string;
+    aiReviewStatus?: 'manual' | 'approved' | 'rejected';
+    aiReviewReason?: string;
     replayTime?: string;
     subProjectName?: string;
     isTeam?: number;
     advisor?: string;
-    members?: { name: string; studentId: string; isCaptain: number }[];
+    members?: { userId?: number; name: string; studentId: string; isCaptain: number }[];
 }
 
+const aiResults = { manual: '转人工复核', approved: 'AI 通过', rejected: 'AI 驳回' };
+const auditViews = [
+    { key: 'pending', label: '待审核（工作台）' },
+    { key: 'approved', label: '已通过记录' },
+    { key: 'rejected', label: '已驳回记录' },
+    { key: 'all', label: '全部记录' },
+];
+function AiReviewNotes({ record }: { record: PendingCertificate }) {
+    if (!record.aiReviewStatus || !aiResults[record.aiReviewStatus]) return null;
+    return <Alert showIcon type={record.aiReviewStatus === 'manual' ? 'warning' : record.aiReviewStatus === 'approved' ? 'success' : 'info'}
+        title={aiResults[record.aiReviewStatus]} description={record.aiReviewReason || undefined} style={{ marginBlock: 12, overflowWrap: 'anywhere' }} />;
+}
+type AuditDecision = { id: number; pass: boolean; comment: string };
+
 const CertificateAudit: React.FC = () => {
+    const compact = Grid.useBreakpoint().md === false;
     const [activeTab, setActiveTab] = useState('pending');
     const [loading, setLoading] = useState(false);
     const [user, setUser] = useState<{ realName?: string; userId?: number } | null>(null);
@@ -45,6 +65,7 @@ const CertificateAudit: React.FC = () => {
     const [currentCert, setCurrentCert] = useState<PendingCertificate | null>(null);
     const [comment, setComment] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const [duplicateCheck, setDuplicateCheck] = useState<{ decision: AuditDecision; reason: string } | null>(null);
     const [listData, setListData] = useState<PendingCertificate[]>([]);
     const [pagination, setPagination] = useState({ current: 1, pageSize: 10, total: 0 });
     const [keyword, setKeyword] = useState(''); 
@@ -72,6 +93,7 @@ const CertificateAudit: React.FC = () => {
             const res = await axios.post('/api/certificate/admin/audit', {
                 id: revokingCertId,
                 pass: false,
+                expectedStatus: 'approved',
                 comment: revokeReason.trim(),
                 operatorId: user?.userId
             });
@@ -184,33 +206,34 @@ const CertificateAudit: React.FC = () => {
         fetchHistoryList(1);
     };
 
-    const handleAudit = async (pass: boolean) => {
-        if (!pass && !comment.trim()) {
-            message.warning('驳回时必须填写审核意见');
-            return;
-        }
-        const finalComment = comment.trim() || (pass ? "审核通过，信息无误。" : "");
-        if (!currentCert) return;
+    const submitDecision = async (decision: AuditDecision, confirmDistinct = false) => {
+        if (submitting) return;
         setSubmitting(true);
         try {
-            const res = await axios.post('/api/certificate/admin/audit', {
-                id: currentCert.certificateVerifyId,
-                pass: pass,
-                comment: finalComment,
-                operatorId: user?.userId
-            });
-            if (res.data.code === 200) {
-                message.success(pass ? '已通过' : '已驳回');
-                await fetchPendingQueue(); 
-                setSubmitting(false);
+            const { data } = await axios.post('/api/certificate/admin/audit', {
+                ...decision, operatorId: user?.userId, ...(confirmDistinct ? { confirmDistinct: true } : {}),
+            }, { validateStatus: status => (status >= 200 && status < 300) || status === 409 });
+            if (data.code === 200) {
+                setDuplicateCheck(null);
+                message.success(decision.pass ? '已通过' : '已驳回');
+                await fetchPendingQueue();
+            } else if (data.code === 409 && decision.pass && !confirmDistinct && String(data.msg || '').includes('疑似重复')) {
+                setDuplicateCheck({ decision, reason: data.msg });
             } else {
-                message.error(res.data.msg);
-                setSubmitting(false);
+                setDuplicateCheck(null);
+                message.error(data.msg || '操作失败');
             }
-        } catch (e) {
-            message.error('操作失败');
+        } catch {
+            message.error('操作失败，请刷新后核对当前状态');
+        } finally {
             setSubmitting(false);
         }
+    };
+
+    const handleAudit = (pass: boolean) => {
+        if (!currentCert) return;
+        if (!pass && !comment.trim()) return message.warning('驳回时必须填写审核意见');
+        void submitDecision({ id: currentCert.certificateVerifyId, pass, comment: comment.trim() || '审核通过，信息无误。' });
     };
 
     const handleOpenView = (record: PendingCertificate) => {
@@ -228,13 +251,19 @@ const CertificateAudit: React.FC = () => {
                 </Empty>
             );
         }
-        const filteredQueue = pendingQueue.filter(item => (item.userRealName || '').includes(sidebarSearch) || (item.eventName || '').includes(sidebarSearch));
+        const query = sidebarSearch.trim().toLocaleLowerCase();
+        const filteredQueue = pendingQueue.filter(item => [item.userRealName, item.userNumberId, item.eventName]
+            .some(field => (field || '').toLocaleLowerCase().includes(query)));
 
         return (
-            <Row gutter={24} style={{ height: 'calc(100vh - 240px)' }}>
-                <Col span={6} style={{ borderRight: '1px solid #f0f0f0', height: '100%', display: 'flex', flexDirection: 'column' }}>
+            <Row gutter={[compact ? 0 : 24, 16]} style={compact ? undefined : { height: 'calc(100vh - 240px)' }}>
+                {compact ? <Col span={24}>
+                    <Select aria-label="选择待审核证书" showSearch={{ optionFilterProp: 'label', searchValue: sidebarSearch, onSearch: setSidebarSearch }}
+                        style={{ width: '100%' }} value={currentIndex} onChange={index => { handleSwitchCert(index); setSidebarSearch(''); }}
+                        options={pendingQueue.map((item, index) => ({ value: index, label: [item.userRealName, item.userNumberId, item.eventName].filter(Boolean).join(' · ') || '待审核证书' }))} />
+                </Col> : <Col span={6} style={{ borderRight: '1px solid #f0f0f0', height: '100%', display: 'flex', flexDirection: 'column' }}>
                     <div style={{ marginBottom: 12 }}>
-                        <Input prefix={<SearchOutlined />} placeholder="搜姓名或赛事..." onChange={e => setSidebarSearch(e.target.value)} allowClear />
+                        <Input prefix={<SearchOutlined />} value={sidebarSearch} placeholder="搜索姓名、学号或赛事" onChange={e => setSidebarSearch(e.target.value)} allowClear />
                     </div>
                     <div style={{ flex: 1, overflowY: 'auto' }}>
                         <List
@@ -246,16 +275,16 @@ const CertificateAudit: React.FC = () => {
                                 const isSelected = currentCert.certificateVerifyId === item.certificateVerifyId;
                                 return (
                                     <List.Item onClick={() => handleSwitchCert(queueIndex)} style={{ cursor: 'pointer', padding: '12px', backgroundColor: isSelected ? '#e6f7ff' : 'transparent', borderLeft: isSelected ? '3px solid #1890ff' : '3px solid transparent', transition: 'all 0.2s', borderBottom: '1px solid #f0f0f0' }}>
-                                        <List.Item.Meta title={<div style={{ display: 'flex', justifyContent: 'space-between' }}><Text strong>{item.userRealName || '未知用户'}</Text><Text type="secondary" style={{ fontSize: 12 }}>{item.createTime ? dayjs(item.createTime).format('MM-DD') : '-'}</Text></div>} description={<div style={{ fontSize: 12, color: '#666', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.eventName || '未知赛事'}</div>} />
+                                        <List.Item.Meta title={<div style={{ display: 'flex', justifyContent: 'space-between' }}><Text strong><RatedName userId={item.userId} name={item.userRealName || '未知用户'} /></Text><Text type="secondary" style={{ fontSize: 12 }}>{item.createTime ? dayjs(item.createTime).format('MM-DD') : '-'}</Text></div>} description={<div style={{ fontSize: 12, color: '#666', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.eventName || '未知赛事'}</div>} />
                                     </List.Item>
                                 );
                             }}
                         />
                     </div>
-                </Col>
-                <Col span={18} style={{ height: '100%', overflowY: 'auto' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, padding: '12px 20px', background: '#fafafa', borderRadius: 8 }}>
-                        <Space size="large">
+                </Col>}
+                <Col xs={24} md={18} style={compact ? undefined : { height: '100%', overflowY: 'auto' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 16, padding: compact ? 8 : '12px 20px', background: '#fafafa', borderRadius: 8 }}>
+                        <Space wrap>
                             <Badge count={pendingQueue.length} overflowCount={999} color="#1890ff"><Title level={5} style={{ margin: 0 }}>待审核证书</Title></Badge>
                             <Text type="secondary">当前进度：{currentIndex + 1} / {pendingQueue.length}</Text>
                         </Space>
@@ -264,9 +293,9 @@ const CertificateAudit: React.FC = () => {
                             <Button icon={<RightOutlined />} onClick={() => handleSwitchCert(currentIndex + 1)} disabled={currentIndex === pendingQueue.length - 1}>下一条</Button>
                         </Space>
                     </div>
-                    <Row gutter={24}>
-                        <Col span={12} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                            <div style={{ width: '100%', height: 500, background: '#333', display: 'flex', justifyContent: 'center', alignItems: 'center', borderRadius: 8, overflow: 'hidden', padding: 10, position: 'relative' }}>
+                    <Row gutter={[compact ? 0 : 24, 16]}>
+                        <Col xs={24} md={12} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                            <div style={{ width: '100%', height: compact ? currentCert.imageUrl ? 'min(65vw, 320px)' : 88 : 500, background: '#333', display: 'flex', justifyContent: 'center', alignItems: 'center', borderRadius: 8, overflow: 'hidden', padding: 10, position: 'relative' }}>
                                 {currentCert.imageUrl ? (
                                     <>
                                         {imageLoading && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1, color: 'white' }}><Spin tip="正在加载证书图片..." /></div>}
@@ -275,7 +304,7 @@ const CertificateAudit: React.FC = () => {
                                             src={currentCert.imageUrl}
                                             onLoad={() => setImageLoading(false)}
                                             onError={() => setImageLoading(false)}
-                                            style={{ maxHeight: 480, maxWidth: '100%', objectFit: 'contain', opacity: imageLoading ? 0 : 1, transition: 'opacity 0.2s' }}
+                                            style={{ maxHeight: compact ? 'min(60vw, 300px)' : 480, maxWidth: '100%', objectFit: 'contain', opacity: imageLoading ? 0 : 1, transition: 'opacity 0.2s' }}
                                         />
                                     </>
                                 ) : (
@@ -283,10 +312,10 @@ const CertificateAudit: React.FC = () => {
                                 )}
                             </div>
                         </Col>
-                        <Col span={12}>
+                        <Col xs={24} md={12}>
                             <Card size="small" title="申请人信息" style={{ marginBottom: 16 }}>
                                 <Descriptions column={1} size="small">
-                                    <Descriptions.Item label="姓名"><Text strong>{currentCert.userRealName || '-'}</Text></Descriptions.Item>
+                                    <Descriptions.Item label="姓名"><Text strong><RatedName userId={currentCert.userId} name={currentCert.userRealName || '-'} /></Text></Descriptions.Item>
                                     <Descriptions.Item label="学号">{currentCert.userNumberId || '-'}</Descriptions.Item>
                                     <Descriptions.Item label="专业班级">{currentCert.userMajorName} {currentCert.userClassName}</Descriptions.Item>
                                 </Descriptions>
@@ -308,20 +337,21 @@ const CertificateAudit: React.FC = () => {
                                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                                             {currentCert.members.map((m, idx) => (
                                                 <Tag key={idx} color={m.isCaptain ? 'geekblue' : 'default'}>
-                                                    {m.name} ({m.studentId}) {m.isCaptain === 1 && <span style={{fontSize: 10}}>(队长)</span>}
+                                                    {m.userId ? <RatedName userId={m.userId} name={m.name} /> : m.name} ({m.studentId}) {m.isCaptain === 1 && <span style={{fontSize: 10}}>(队长)</span>}
                                                 </Tag>
                                             ))}
                                         </div>
                                     </div>
                                 )}
                             </Card>
-                            <div style={{ background: '#f6ffed', padding: 16, borderRadius: 8, border: '1px solid #b7eb8f' }}>
-                                <div style={{ marginBottom: 8, fontWeight: 'bold', color: '#389e0d' }}>审核操作</div>
+                            <div style={{ background: 'var(--neu-surface, #f0f0f3)', padding: 16, borderRadius: 8, border: '1px solid var(--neu-shade, #c9cbd4)' }}>
+                                <AiReviewNotes record={currentCert} />
+                                <div style={{ marginBottom: 8, fontWeight: 'bold', color: 'var(--neu-ink, #292b3b)' }}>审核操作</div>
                                 <TextArea rows={3} value={comment} onChange={e => setComment(e.target.value)} placeholder="请输入审核意见（驳回时必填）..." style={{ marginBottom: 12 }} />
-                                <Row gutter={16}>
-                                    <Col span={12}><Button danger block icon={<CloseCircleOutlined />} onClick={() => handleAudit(false)} loading={submitting}>驳回</Button></Col>
-                                    <Col span={12}><Button type="primary" block icon={<CheckCircleOutlined />} onClick={() => handleAudit(true)} loading={submitting}>通过</Button></Col>
-                                </Row>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, scrollMarginBottom: 72 }}>
+                                    <Button danger block icon={<CloseCircleOutlined />} onClick={() => handleAudit(false)} loading={submitting}>驳回</Button>
+                                    <Button type="primary" block icon={<CheckCircleOutlined />} onClick={() => handleAudit(true)} loading={submitting}>通过</Button>
+                                </div>
                             </div>
                         </Col>
                     </Row>
@@ -333,10 +363,11 @@ const CertificateAudit: React.FC = () => {
     const renderList = () => {
         const columns: ColumnsType<PendingCertificate> = [
             { title: 'ID', dataIndex: 'certificateVerifyId', width: 80 },
-            { title: '姓名', dataIndex: 'userRealName', width: 100 },
+            { title: '姓名', dataIndex: 'userRealName', width: 100, render: (name: string, user: PendingCertificate) => <RatedName name={name} userId={user.userId} /> },
             { title: '赛事名称', dataIndex: 'eventName', ellipsis: true },
             { title: '奖项等级', key: 'level', width: 180, render: (_, r) => <span><Tag>{r.levelType}</Tag>{r.levelName}</span> },
             { title: '状态', dataIndex: 'status', width: 100, render: (status: string) => { if (status === 'approved') return <Tag color="success">已通过</Tag>; if (status === 'rejected') return <Tag color="error">已驳回</Tag>; return <Tag color="default">{status}</Tag>; } },
+            { title: 'AI 核验', dataIndex: 'aiReviewStatus', width: 110, render: (_, item) => item.aiReviewStatus ? aiResults[item.aiReviewStatus] || '—' : '—' },
             { title: '提交时间', dataIndex: 'createTime', width: 160, render: (t: string) => t ? dayjs(t).format('YYYY-MM-DD HH:mm') : '-' },
             { title: '操作', key: 'action', width: 160, render: (_, record) => (
                 <Space>
@@ -350,7 +381,7 @@ const CertificateAudit: React.FC = () => {
         return (
             <div>
                 <div style={{ marginBottom: 16, display: 'flex', gap: 10 }}>
-                    <Input placeholder="搜索姓名或赛事名称" value={keyword} onChange={e => setKeyword(e.target.value)} onPressEnter={handleSearchHistory} style={{ width: 300 }} allowClear />
+                    <Input placeholder="搜索申请人姓名或学号" value={keyword} onChange={e => setKeyword(e.target.value)} onPressEnter={handleSearchHistory} style={{ width: 300 }} allowClear />
                     <Button type="primary" icon={<SearchOutlined />} onClick={handleSearchHistory}>搜索</Button>
                     <Button icon={<ReloadOutlined />} onClick={() => fetchHistoryList(1)}>刷新</Button>
                 </div>
@@ -361,12 +392,15 @@ const CertificateAudit: React.FC = () => {
 
     return (
         <Card title="证书审核管理" extra={<Tag color="blue">当前管理员: {user?.realName || 'Admin'}</Tag>}>
-            <Tabs activeKey={activeTab} onChange={(key) => setActiveTab(key)} type="card" items={[ { key: 'pending', label: '待审核 (工作台)' }, { key: 'approved', label: '已通过记录' }, { key: 'rejected', label: '已驳回记录' }, { key: 'all', label: '全部记录' }, ]} style={{ marginBottom: 16 }} />
+            {compact ? <select aria-label="审核记录范围" value={activeTab} onChange={event => setActiveTab(event.target.value)}
+                style={{ width: '100%', minHeight: 44, paddingInline: 12, marginBottom: 16, font: 'inherit', color: 'var(--neu-ink)', background: 'var(--neu-surface)', border: '1px solid var(--neu-shade)', borderRadius: 8 }}>
+                {auditViews.map(view => <option key={view.key} value={view.key}>{view.label}</option>)}
+            </select> : <Tabs activeKey={activeTab} onChange={setActiveTab} type="card" items={auditViews} style={{ marginBottom: 16 }} />}
             {activeTab === 'pending' ? renderWorkbench() : renderList()}
-            <Modal title="证书认证详情" open={viewModalOpen} footer={null} onCancel={() => setViewModalOpen(false)} width={800}>
+            <FormScreen title="证书认证详情" open={viewModalOpen} footer={null} onCancel={() => setViewModalOpen(false)} width={800}>
                 {viewRecord && (
-                    <Row gutter={24}>
-                        <Col span={12}>
+                    <Row gutter={[compact ? 0 : 24, 16]}>
+                        <Col xs={24} md={12}>
                             {viewRecord.imageUrl ? (
                                 <div style={{ position: 'relative', minHeight: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                     {viewImageLoading && <Spin tip="正在加载图片..." />}
@@ -380,9 +414,9 @@ const CertificateAudit: React.FC = () => {
                                 </div>
                             ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无证书图片" />}
                         </Col>
-                        <Col span={12}>
+                        <Col xs={24} md={12}>
                             <Descriptions title="基本信息" column={1} size="small" bordered>
-                                <Descriptions.Item label="申请人">{viewRecord.userRealName} ({viewRecord.userNumberId})</Descriptions.Item>
+                                <Descriptions.Item label="申请人"><RatedName name={viewRecord.userRealName} userId={viewRecord.userId} /> ({viewRecord.userNumberId})</Descriptions.Item>
                                 <Descriptions.Item label="赛事名称">{viewRecord.eventName}</Descriptions.Item>
                                 <Descriptions.Item label="赛事类型">{viewRecord.categoryName || '-'}</Descriptions.Item>
                                 <Descriptions.Item label="奖项">{viewRecord.levelType} - {viewRecord.levelName}</Descriptions.Item>
@@ -401,15 +435,16 @@ const CertificateAudit: React.FC = () => {
                                         dataSource={viewRecord.members}
                                         renderItem={(item) => (
                                             <List.Item>
-                                                {item.name} ({item.studentId}) {item.isCaptain === 1 && <Tag color="blue">队长</Tag>}
+                                                {item.userId ? <RatedName userId={item.userId} name={item.name} /> : item.name} ({item.studentId}) {item.isCaptain === 1 && <Tag color="blue">队长</Tag>}
                                             </List.Item>
                                         )}
                                     />
                                 </div>
                             )}
                             <div style={{ marginTop: 20 }}>
+                                <AiReviewNotes record={viewRecord} />
                                 <Descriptions title="审核结果" column={1} size="small" bordered>
-                                    <Descriptions.Item label="结果">{viewRecord.status === 'approved' ? <Tag color="green">通过</Tag> : <Tag color="red">驳回</Tag>}</Descriptions.Item>
+                                    <Descriptions.Item label="结果">{viewRecord.status === 'approved' ? <Tag color="green">通过</Tag> : viewRecord.status === 'rejected' ? <Tag color="red">驳回</Tag> : <Tag>待审核</Tag>}</Descriptions.Item>
                                     <Descriptions.Item label="审核意见">{viewRecord.comments}</Descriptions.Item>
                                     <Descriptions.Item label="审核人">{viewRecord.auditUserRealName || '-'}</Descriptions.Item>
                                     <Descriptions.Item label="审核时间">{viewRecord.replayTime ? dayjs(viewRecord.replayTime).format('YYYY-MM-DD HH:mm') : '-'}</Descriptions.Item>
@@ -418,11 +453,16 @@ const CertificateAudit: React.FC = () => {
                         </Col>
                     </Row>
                 )}
+            </FormScreen>
+            <Modal title="确认两份获奖材料不同" open={!!duplicateCheck} cancelText="返回核对" okText="已核实不同，通过申请"
+                confirmLoading={submitting} cancelButtonProps={{ disabled: submitting }} closable={!submitting} mask={{ closable: false }}
+                onCancel={() => setDuplicateCheck(null)} onOk={() => duplicateCheck && submitDecision(duplicateCheck.decision, true)}>
+                <p>{duplicateCheck?.reason}</p>
             </Modal>
-            <Modal title="驳回已审核记录" open={revokeModalOpen} onCancel={() => setRevokeModalOpen(false)} onOk={submitRevoke} confirmLoading={submitting}>
+            <FormScreen title="驳回已审核记录" open={revokeModalOpen} onCancel={() => setRevokeModalOpen(false)} onOk={submitRevoke} confirmLoading={submitting}>
                 <div style={{ marginBottom: 8 }}>请输入驳回原因（将通知申请人）：</div>
                 <TextArea rows={4} value={revokeReason} onChange={e => setRevokeReason(e.target.value)} placeholder="例如：证书信息有误，请重新上传" />
-            </Modal>
+            </FormScreen>
         </Card>
     );
 };

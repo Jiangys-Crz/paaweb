@@ -2,6 +2,7 @@ package com.cwnupaa.backend.controller;
 
 import com.cwnupaa.backend.dto.UserUpdateDTO;
 import com.cwnupaa.backend.entity.Users;
+import com.cwnupaa.backend.entity.OjUserAccount;
 import com.cwnupaa.backend.mapper.*;
 import com.cwnupaa.backend.service.*;
 import com.cwnupaa.backend.utils.Md5Util;
@@ -48,6 +49,27 @@ class UserAccountChangeSecurityTests {
         ReflectionTestUtils.setField(controller, "adminPermissionsMapper", mock(AdminPermissionsMapper.class));
     }
     private void code(String email, String purpose) { ReflectionTestUtils.invokeMethod(controller, "cacheEmailCode", email, "123456", purpose, 8L); }
+    @Test void newLuoguBindingStoresResolvedUidAndExistingBindingsStayLocked() {
+        var accounts = mock(OjUserAccountMapper.class);
+        var resolver = mock(LuoguAccountResolver.class);
+        ReflectionTestUtils.setField(controller, "ojUserAccountMapper", accounts);
+        ReflectionTestUtils.setField(controller, "luoguAccounts", resolver);
+        when(resolver.resolve("算法同学")).thenReturn("123");
+        var dto = new UserUpdateDTO();
+        dto.setLuoguId("算法同学");
+        dto.setVerifyCode("123456");
+        code("old@example.invalid", "binding");
+        assertThat(controller.update(dto, request).getCode()).isEqualTo(200);
+        var captured = org.mockito.ArgumentCaptor.forClass(OjUserAccount.class);
+        verify(accounts).insert(captured.capture());
+        assertThat(captured.getValue().getLuoguId()).isEqualTo("123");
+
+        when(accounts.selectById(8L)).thenReturn(captured.getValue());
+        dto.setLuoguId("另一个用户");
+        code("old@example.invalid", "binding");
+        assertThat(controller.update(dto, request).getMsg()).contains("已绑定");
+        verify(resolver, never()).resolve("另一个用户");
+    }
     @Test void newMailboxProofAloneCannotTakeOverAnAccount() {
         code("new@example.invalid", "change-email-new");
         var dto = new UserUpdateDTO(); dto.setEmail("new@example.invalid"); dto.setNewEmailVerifyCode("123456"); dto.setPassword("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");

@@ -35,10 +35,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** Exercise real SQL and commit/rollback, with unrelated profile/content tables absent. */
 @SpringJUnitConfig(UserAuthPersistenceTests.Config.class)
-@MockBean({EmailService.class, AuthStateChangeService.class, SecurityAuditService.class,
+@MockBean({LuoguAccountResolver.class, EmailService.class, AuthStateChangeService.class, SecurityAuditService.class,
         CertificateGrantService.class, FileStorageService.class})
 class UserAuthPersistenceTests {
     @Autowired private UserController controller;
+    @Autowired private com.cwnupaa.backend.mapper.UserMapper userMapper;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactions;
     private MockMvc mvc;
@@ -61,7 +62,7 @@ class UserAuthPersistenceTests {
                     ban_until TIMESTAMP, ban_reason VARCHAR(255), pre_ban_status VARCHAR(20),
                     introduce TEXT, real_name VARCHAR(50), number_id VARCHAR(50), gender INTEGER,
                     edu_bg VARCHAR(20), major_id BIGINT, grade_year VARCHAR(20), class_name VARCHAR(50),
-                    avatar_file_id BIGINT, background_file_id BIGINT,
+                    qq_number VARCHAR(12), avatar_source VARCHAR(10) DEFAULT 'upload', avatar_file_id BIGINT, background_file_id BIGINT,
                     id_photo_file_id BIGINT, id_photo_updated_at TIMESTAMP, register_time TIMESTAMP,
                     student_card_file_id BIGINT REFERENCES file_system(file_id), is_enrolled_stu INTEGER,
                     identity_submitted_at TIMESTAMP, identity_review_available_at TIMESTAMP, identity_review_token VARCHAR(36),
@@ -100,6 +101,20 @@ class UserAuthPersistenceTests {
         assertThat(snapshot().getMajorName()).isEqualTo("原专业");
         assertThat(jdbc.queryForObject("SELECT real_name FROM users WHERE user_id=8", String.class)).isEqualTo("实名姓名");
         assertThat(jdbc.queryForObject("SELECT auth_version FROM users WHERE user_id=8", Long.class)).isZero();
+    }
+
+    @Test
+    void qqSettingsPersistAcrossUnrelatedUpdatesAndClearingRestoresTheUploadedAvatar() {
+        var oldUser = userMapper.selectById(8L);
+        assertThat(userMapper.updateAvatarPreference(8L,"234567899","qq")).isEqualTo(1);
+        oldUser.setUserName("资料更新");
+        userMapper.updateById(oldUser);
+        var user=userMapper.selectById(8L);
+        assertThat(user.getQqNumber()).isEqualTo("234567899");
+        assertThat(user.getAvatarSource()).isEqualTo("qq");
+        assertThat(userMapper.updateAvatarPreference(8L,"","upload")).isEqualTo(1);
+        assertThat(userMapper.selectById(8L).getQqNumber()).isNull();
+        assertThat(userMapper.selectById(8L).getAvatarSource()).isEqualTo("upload");
     }
 
     @Test
@@ -236,6 +251,7 @@ class UserAuthPersistenceTests {
         @Bean JdbcTemplate jdbcTemplate(DataSource dataSource) { return new JdbcTemplate(dataSource); }
         @Bean PlatformTransactionManager transactionManager(DataSource dataSource) { return new DataSourceTransactionManager(dataSource); }
         @Bean UserController userController() { return new UserController(); }
+        @Bean HumanVerificationService humanVerificationService() { return new HumanVerificationService(); }
         @Bean FileAccessPolicy fileAccessPolicy() { return new FileAccessPolicy(); }
         @Bean AccountSecurityService accountSecurityService(UserMapper users, AccountSecurityMapper security) {
             return new AccountSecurityService(users, security);

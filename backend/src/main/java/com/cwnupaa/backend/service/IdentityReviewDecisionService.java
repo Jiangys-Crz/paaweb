@@ -102,7 +102,7 @@ public class IdentityReviewDecisionService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                String title = "【程序设计算法协会】身份认证审核结果通知 - " + (pass ? "认证通过" : "认证未通过");
+                String title = "【PAAWeb】身份认证审核结果通知 - " + (pass ? "认证通过" : "认证未通过");
                 String content = pass ? "您的身份认证已通过审核。" : "您的身份认证未通过，原因：" + reason;
                 try {
                     notifications.send(userId, 0, title, content);

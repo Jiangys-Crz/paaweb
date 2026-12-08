@@ -1,5 +1,6 @@
 package com.cwnupaa.backend.service;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -13,10 +14,14 @@ import java.util.Map;
 @Service
 public class EventSignupNotificationService {
     private final JdbcTemplate jdbc;
+    private final ApplicationEventPublisher events;
 
-    public EventSignupNotificationService(JdbcTemplate jdbc) {
+    public EventSignupNotificationService(JdbcTemplate jdbc, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
+        this.events = events;
     }
+
+    public record NotificationQueued() {}
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueue(Long eventId, String signupKind, Long signupId, Map<String, String> targets,
@@ -30,6 +35,7 @@ public class EventSignupNotificationService {
         });
         if (!rows.isEmpty()) {
             jdbc.batchUpdate("INSERT INTO event_signup_notification(event_id,signup_kind,signup_id,email,recipient_name,event_name,team_name,signup_status,reason) VALUES (?,?,?,?,?,?,?,?,?)", rows);
+            events.publishEvent(new NotificationQueued());
         }
     }
 

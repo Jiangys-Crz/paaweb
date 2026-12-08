@@ -2,9 +2,12 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/set-state-in-effect */
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Form, Input, Modal, Popconfirm, Radio, Select, Space, Table, Tag, message } from 'antd';
-import { ArrowLeftOutlined, ReloadOutlined, SearchOutlined, SendOutlined, StopOutlined, SyncOutlined } from '@ant-design/icons';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Card, Form, Input, Modal, Popconfirm, Radio, Select, Space, Tag, message } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
+import { ArrowLeftOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined, SendOutlined, StopOutlined, SyncOutlined } from '@ant-design/icons';
+import { UserIdsSelect } from '@/app/components/UserLookup';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import AdvisorInput, { advisorText } from '@/app/components/AdvisorInput';
@@ -12,6 +15,29 @@ import { useNavigate, useParams } from '@/app/admin/_legacy/router';
 import { signupGroupText, signupSourceText, signupStatusText } from '@/utils/contestDisplay';
 
 const { Option } = Select;
+
+type TicketSession = { boardId?: number | null; name: string; downloadOpen: boolean; endTime?: string | null };
+type TicketSelection = number | 'event';
+const ticketApi = '/api/admin/school-signup/admission-tickets';
+const ticketSelection = (session: TicketSession): TicketSelection => session.boardId ?? 'event';
+
+async function readTicketError(response: Response) {
+  const fallback: Record<number, string> = {
+    400: '场次或报名信息无效，请重新选择场次。',
+    403: '当前账号无权下载该场次的准考证。',
+    409: '准考证下载状态已变化，请重新获取可用场次。',
+    429: '下载过于频繁，请稍后重试。',
+  };
+  const type = response.headers.get('content-type') || '';
+  if (type.includes('json')) {
+    const result = await response.json().catch(() => null);
+    if (typeof result?.msg === 'string' && result.msg.trim()) return result.msg;
+  } else if (type.includes('text/plain')) {
+    const detail = (await response.text()).trim();
+    if (detail) return detail;
+  }
+  return fallback[response.status] || '获取准考证失败，请稍后重试。';
+}
 
 const statusMap: Record<string, { text: string; color: string }> = {
   approved: { text: '已通过', color: 'green' },
@@ -33,9 +59,15 @@ const SchoolSignupManager: React.FC = () => {
   const [viewType, setViewType] = useState('summary');
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [signupOpen, setSignupOpen] = useState(false);
-  const [studentOptions, setStudentOptions] = useState<any[]>([]);
   const [teamOptions, setTeamOptions] = useState<any[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [ticketOpen, setTicketOpen] = useState(false);
+  const [ticketSessions, setTicketSessions] = useState<TicketSession[]>([]);
+  const [ticketBoard, setTicketBoard] = useState<TicketSelection | null>(null);
+  const [ticketLoading, setTicketLoading] = useState(false);
+  const [ticketExporting, setTicketExporting] = useState(false);
+  const [ticketError, setTicketError] = useState('');
+  const ticketRequest = useRef<AbortController | null>(null);
   const [form] = Form.useForm();
   const [now, setNow] = useState(() => dayjs());
   const canCancel = !!eventInfo.eventId && !!eventInfo.signupEnd && now.isBefore(eventInfo.signupEnd);
@@ -45,6 +77,73 @@ const SchoolSignupManager: React.FC = () => {
     const timer = window.setInterval(() => setNow(dayjs()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => () => ticketRequest.current?.abort(), [eventId]);
+
+  const openTicketDownload = async () => {
+    if (!eventId) return;
+    ticketRequest.current?.abort();
+    const controller = new AbortController();
+    ticketRequest.current = controller;
+    setTicketOpen(true);
+    setTicketLoading(true);
+    setTicketSessions([]);
+    setTicketBoard(null);
+    setTicketError('');
+    try {
+      const params = new URLSearchParams({ eventId });
+      const response = await fetch(`${ticketApi}/sessions?${params}`, { signal: controller.signal });
+      if (!response.ok) throw new Error(await readTicketError(response));
+      const result = await response.json();
+      if (result.code !== 200) throw new Error(result.msg || '获取准考证场次失败');
+      const sessions: TicketSession[] = (result.data ?? []).filter((session: TicketSession) => session.downloadOpen);
+      if (controller.signal.aborted) return;
+      setTicketSessions(sessions);
+      setTicketBoard(sessions.length === 1 ? ticketSelection(sessions[0]) : null);
+    } catch (error) {
+      if (!controller.signal.aborted) setTicketError(error instanceof Error ? error.message : '获取准考证场次失败');
+    } finally {
+      if (!controller.signal.aborted) setTicketLoading(false);
+    }
+  };
+
+  const downloadTickets = async () => {
+    if (!eventId || ticketBoard === null || ticketExporting) return;
+    const controller = new AbortController();
+    ticketRequest.current = controller;
+    setTicketExporting(true);
+    setTicketError('');
+    try {
+      const params = new URLSearchParams({ eventId });
+      if (typeof ticketBoard === 'number') params.set('boardId', String(ticketBoard));
+      const response = await fetch(`${ticketApi}/export?${params}`, { signal: controller.signal });
+      const type = response.headers.get('content-type') || '';
+      if (!response.ok || !/^application\/(zip|octet-stream)(?:;|$)/i.test(type)) {
+        throw new Error(await readTicketError(response));
+      }
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      const exportName = (response.headers.get('content-disposition') || '').match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+      const selectedSession = ticketSessions.find(session => ticketSelection(session) === ticketBoard);
+      let filename = `${selectedSession?.name || eventInfo.name || '赛事'}-准考证.zip`.replace(/[\\/:*?"<>|]/g, '_');
+      if (exportName) {
+        try { filename = decodeURIComponent(exportName.trim()); } catch { /* Use the local filename. */ }
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      setTicketOpen(false);
+    } catch (error) {
+      if (!controller.signal.aborted) setTicketError(error instanceof Error ? error.message : '下载准考证失败');
+    } finally {
+      if (!controller.signal.aborted) setTicketExporting(false);
+    }
+  };
 
   const fetchEvent = async () => {
     const res = await axios.get(`/api/event/detail/${eventId}`);
@@ -85,12 +184,6 @@ const SchoolSignupManager: React.FC = () => {
   const refreshAll = async () => {
     await fetchEvent();
     await fetchSignups();
-  };
-
-  const searchStudents = async (value: string) => {
-    if (!value) return;
-    const res = await axios.get('/api/admin/school-signup/students/search', { params: { keyword: value } });
-    if (res.data.code === 200) setStudentOptions(res.data.data || []);
   };
 
   const fetchTeams = async () => {
@@ -226,8 +319,9 @@ const SchoolSignupManager: React.FC = () => {
           <strong>{eventInfo.name || '报名管理'}</strong>
           <Tag color={eventInfo.isTeam === 1 ? 'purple' : 'blue'}>{eventInfo.isTeam === 1 ? '团队赛' : '个人赛'}</Tag>
         </Space>
-        <Space>
+        <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={refreshAll}>刷新</Button>
+          <Button icon={<DownloadOutlined />} onClick={openTicketDownload}>批量下载准考证</Button>
           <Button type="primary" icon={<SendOutlined />} onClick={openSignup}>批量报名</Button>
         </Space>
       </div>
@@ -277,7 +371,42 @@ const SchoolSignupManager: React.FC = () => {
         scroll={{ x: 1500 }}
       />
 
-      <Modal title="批量报名" open={signupOpen} onCancel={() => setSignupOpen(false)} onOk={submitSignup} confirmLoading={submitting} width={680}>
+      <FormScreen
+        title="批量下载本校准考证"
+        open={ticketOpen}
+        okText="下载 ZIP"
+        confirmLoading={ticketExporting}
+        okButtonProps={{ disabled: ticketLoading || ticketBoard === null || Boolean(ticketError) }}
+        maskClosable={!ticketExporting}
+        onOk={downloadTickets}
+        onCancel={() => {
+          if (ticketExporting) return;
+          ticketRequest.current?.abort();
+          setTicketOpen(false);
+        }}
+      >
+        {ticketError ? (
+          <Alert type="error" showIcon message={ticketError} action={<Button size="small" onClick={openTicketDownload}>刷新场次</Button>} />
+        ) : !ticketLoading && ticketSessions.length === 0 ? (
+          <Alert type="info" showIcon message="当前没有开放准考证下载的场次。" />
+        ) : (
+          <Select<TicketSelection>
+            aria-label="准考证场次"
+            value={ticketBoard ?? undefined}
+            placeholder="请选择准考证场次"
+            style={{ width: '100%', marginTop: 8 }}
+            loading={ticketLoading}
+            disabled={ticketLoading || ticketExporting}
+            onChange={setTicketBoard}
+            options={ticketSessions.map(session => ({
+              value: ticketSelection(session),
+              label: session.endTime ? `${session.name}（${dayjs(session.endTime).format('MM-DD HH:mm')} 结束）` : session.name,
+            }))}
+          />
+        )}
+      </FormScreen>
+
+      <FormScreen title="批量报名" open={signupOpen} onCancel={() => setSignupOpen(false)} onOk={submitSignup} confirmLoading={submitting} width={680}>
         <Form form={form} layout="vertical">
           {eventInfo.isTeam === 1 ? (
             <Form.Item name="teamIds" label="选择队伍" rules={[{ required: true, message: '请选择队伍' }]}>
@@ -285,14 +414,7 @@ const SchoolSignupManager: React.FC = () => {
             </Form.Item>
           ) : (
             <Form.Item name="userIds" label="选择学生" rules={[{ required: true, message: '请选择学生' }]}>
-              <Select
-                mode="multiple"
-                showSearch
-                filterOption={false}
-                onSearch={searchStudents}
-                placeholder="输入姓名或学号搜索本校学生"
-                options={studentOptions.map(user => ({ value: user.userId, label: `${user.realName} (${user.numberId})` }))}
-              />
+              <UserIdsSelect directory="school" placeholder="输入姓名或学号搜索本校学生" />
             </Form.Item>
           )}
           <Form.Item name="teamType" label="参赛组别/类型" rules={[{ required: ['GPLT', 'LANQIAO'].includes(eventInfo.type), message: '请选择参赛组别' }]}>
@@ -305,7 +427,7 @@ const SchoolSignupManager: React.FC = () => {
             <Radio.Group options={[{ value: 1, label: '是' }, { value: 0, label: '否' }]} />
           </Form.Item>
         </Form>
-      </Modal>
+      </FormScreen>
     </Card>
   );
 };

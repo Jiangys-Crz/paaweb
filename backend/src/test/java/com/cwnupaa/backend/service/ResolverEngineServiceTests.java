@@ -27,22 +27,29 @@ class ResolverEngineServiceTests {
         var settings = new ResolverSettingsDTO();
         settings.getAwards().setCustomAwards(List.of(custom));
 
-        var steps = new ResolverEngineService().generate(board, board, List.of(
+        var engine = new ResolverEngineService();
+        var submissions = List.of(
                 submission(10, 2, "A", 60_000L, "Accepted", false),
-                submission(11, 1, "A", 120_000L, "Accepted", false)), true, settings);
-        var groupSteps = steps.stream().filter(step -> Objects.equals(step.get("awardGroupId"), 3L)).toList();
-        assertThat(groupSteps).filteredOn(step -> "listAward".equals(step.get("type")))
-                .extracting(step -> step.get("citation"))
-                .containsExactly("Gold Medal", "First Solve A", "Solved 1 problem", "组别特别奖");
-        assertThat(groupSteps).filteredOn(step -> "listAward".equals(step.get("type")))
-                .allSatisfy(step -> assertThat(step.get("participantIds")).isEqualTo(List.of(1L)));
-        assertThat(groupSteps).filteredOn(step -> "award".equals(step.get("type")))
-                .hasSize(2).allSatisfy(step -> assertThat(step.get("participantId")).isEqualTo(1L));
+                submission(11, 1, "A", 120_000L, "Accepted", false));
+        var steps = engine.generate(board, board, submissions, true, settings);
+        assertThat(steps).filteredOn(step -> "award".equals(step.get("type")) && Objects.equals(step.get("participantId"), 1L))
+                .singleElement().satisfies(step -> assertThat(groupCardAwards(step, 3L))
+                        .extracting(prize -> prize.get("citation"))
+                        .containsExactlyInAnyOrder("Gold Medal", "First Solve A", "Solved 1 problem", "组别特别奖",
+                                "冠军 Champion", settings.getAwards().getBestFemaleLabel()));
+        assertThat(steps).filteredOn(step -> "listAward".equals(step.get("type")) && Objects.equals(step.get("awardGroupId"), 3L))
+                .singleElement().satisfies(step -> assertThat(step).containsEntry("citation", "组别特别奖")
+                        .containsEntry("participantIds", List.of(1L)));
+        settings.getDisplay().setShowMedalLists(true);
+        assertThat(engine.generate(board, board, submissions, true, settings))
+                .filteredOn(step -> "listAward".equals(step.get("type")) && "Gold".equals(step.get("medal")))
+                .singleElement().satisfies(step -> assertThat(step).containsEntry("awardGroupId", 3L)
+                        .containsEntry("participantIds", List.of(1L)));
         assertThat(overallStar.getIsStar()).isTrue();
         assertThat(overallStar.getRank()).isEqualTo(-1);
     }
 
-    @Test void groupAwardsUseFinalGroupRanksAndKeepTheOverallResolutionFirst() {
+    @Test void groupAwardsUseFinalGroupRanksAndShareOneCardAtTheOverallPosition() {
         var start = LocalDateTime.of(2026, 1, 1, 9, 0);
         var board = new BoardVO();
         board.setTitle("Contest"); board.setStartTime(start); board.setEndTime(start.plusHours(5));
@@ -61,18 +68,17 @@ class ResolverEngineServiceTests {
         var custom = new ResolverSettingsDTO.CustomAward();
         custom.setCitation("进步奖"); custom.setParticipantIds(List.of(1L, -2L)); custom.setDisplayMode("photos");
         settings.getAwards().setCustomAwards(List.of(custom));
-        var steps = new ResolverEngineService().generate(board, board,
-                List.of(submission(11, -2, "A", 14_400_001L, "Accepted", true)), true, settings);
-        int firstGroupStep = java.util.stream.IntStream.range(0, steps.size())
-                .filter(i -> steps.get(i).containsKey("awardGroupId")).findFirst().orElseThrow();
-        assertThat(steps.subList(0, firstGroupStep)).extracting(step -> step.get("type")).contains("judge", "award");
-        var groupSteps = steps.stream().filter(step -> Objects.equals(step.get("awardGroupId"), 3L)).toList();
-        assertThat(groupSteps).filteredOn(step -> "listAward".equals(step.get("type")))
-                .extracting(step -> step.get("citation")).containsExactly("Gold Medal", "First Solve A", "Solved 1 problem", "进步奖");
-        assertThat(groupSteps).filteredOn(step -> "listAward".equals(step.get("type")))
-                .allSatisfy(step -> assertThat(step.get("participantIds")).isEqualTo(List.of(-2L)));
-        assertThat(groupSteps).filteredOn(step -> "award".equals(step.get("type")))
-                .hasSize(2).allSatisfy(step -> assertThat(step.get("participantId")).isEqualTo(-2L));
+        var steps = new ResolverEngineService().generate(board, board, List.of(
+                submission(10, 1, "A", 60_000L, "Accepted", false),
+                submission(11, -2, "A", 14_400_001L, "Accepted", true)), true, settings);
+        var cards = steps.stream().filter(step -> "award".equals(step.get("type"))).toList();
+        assertThat(cards).extracting(step -> step.get("participantId")).containsExactly(-2L, 1L);
+        assertThat(steps.subList(0, steps.indexOf(cards.getFirst()))).anySatisfy(step -> assertThat(step)
+                .containsEntry("type", "judge").containsEntry("participantId", -2L));
+        assertThat(groupCardAwards(cards.getFirst(), 3L)).extracting(prize -> prize.get("citation"))
+                .containsExactlyInAnyOrder("Gold Medal", "First Solve A", "Solved 1 problem", "进步奖",
+                        "冠军 Champion", settings.getAwards().getBestFemaleLabel());
+        assertThat(groupCardAwards(cards.getLast(), 3L)).isEmpty();
         assertThat(steps.getLast()).containsEntry("type", "complete");
     }
 
@@ -92,15 +98,20 @@ class ResolverEngineServiceTests {
                         new BoardVO.AwardStanding(4L, -1, null)),
                 new BoardVO.GroupAwardOptions(false, false, true, false, false))));
 
+        var settings = new ResolverSettingsDTO();
+        settings.getAwards().setShowPodium(false);
         var steps = new ResolverEngineService().generate(board, board, List.of(
                 submission(10, 1, "A", 60_001, "Accepted", false),
                 submission(11, 4, "A", 70_001, "Accepted", false),
                 submission(12, 3, "A", 110_001, "Wrong Answer", false),
                 submission(13, -2, "A", 120_001, "Correct", false),
-                submission(14, 3, "A", 120_001, "AC", false)));
-        assertThat(steps).filteredOn(step -> Objects.equals(step.get("awardGroupId"), 3L)).singleElement()
-                .satisfies(step -> assertThat(step).containsEntry("citation", "First Solve A")
-                        .containsEntry("participantIds", List.of(-2L)));
+                submission(14, 3, "A", 120_001, "AC", false)), true, settings);
+        assertThat(steps).filteredOn(step -> "award".equals(step.get("type"))).singleElement()
+                .satisfies(step -> {
+                    assertThat(step).containsEntry("participantId", -2L);
+                    assertThat(groupCardAwards(step, 3L)).singleElement()
+                            .satisfies(prize -> assertThat(prize).containsEntry("citation", "First Solve A"));
+                });
     }
 
     @Test void removedCustomAwardRecipientsCannotBlockTheRemainingCeremony() {
@@ -127,9 +138,17 @@ class ResolverEngineServiceTests {
         var customSteps = steps.stream().filter(step -> "listAward".equals(step.get("type"))).toList();
         assertThat(customSteps).hasSize(2).allSatisfy(step -> assertThat(step)
                 .containsEntry("citation", "进步奖").containsEntry("participantIds", List.of(-2L)));
-        assertThat(customSteps.getFirst()).doesNotContainKey("awardGroupId");
-        assertThat(customSteps.getLast()).containsEntry("awardGroupId", 3L);
+        assertThat(customSteps).anySatisfy(step -> assertThat(step).doesNotContainKey("awardGroupId"))
+                .anySatisfy(step -> assertThat(step).containsEntry("awardGroupId", 3L));
+        assertThat(steps).filteredOn(step -> "award".equals(step.get("type"))).singleElement()
+                .satisfies(step -> assertThat(step).containsEntry("participantId", -2L));
         assertThat(steps.getLast()).containsEntry("type", "complete");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> groupCardAwards(Map<String, Object> step, long groupId) {
+        var awards = (List<Map<String, Object>>) step.get("awards");
+        return awards.stream().filter(award -> Objects.equals(award.get("awardGroupId"), groupId)).toList();
     }
 
     @Test void officialEngineRevealsOnlyFrozenSubmissionsAndUsesConfiguredWinners() {
@@ -188,25 +207,29 @@ class ResolverEngineServiceTests {
                 submission(42, 1, "B", 100 * 60_000L, "Wrong Answer", false),
                 submission(43, 2, "B", 170 * 60_000L, "Accepted", false),
                 submission(44, 1, "B", 190 * 60_000L, "Accepted", true)));
-        assertThat(contest.getPenaltyTime()).isEqualTo(20 * 60_000L * 60_000L);
+        assertThat(contest.getPenaltyTime()).isEqualTo(20 * 60_000L);
         assertThat(contest.getOrderedTeams()).extracting(team -> team.getId()).containsExactly("2", "1");
-        assertThat(contest.getStanding(contest.getTeamById("1")).getTime())
-                .isGreaterThan(contest.getStanding(contest.getTeamById("2")).getTime());
+        assertThat(contest.getStanding(contest.getTeamById("1")).getTime()).isEqualTo(280 * 60_000L);
+        assertThat(contest.getStanding(contest.getTeamById("2")).getTime()).isEqualTo(270 * 60_000L);
     }
 
-    @Test void officialModelUsesScaledTimeToPreserveMillisecondOrdering() {
+    @Test void officialModelRoundsEachProblemBeforeAddingThePenalty() {
         var start = LocalDateTime.of(2026, 1, 1, 9, 0);
         var board = new BoardVO(); board.setTitle("Precision"); board.setStartTime(start); board.setEndTime(start.plusHours(5)); board.setFreezeTime(start.plusHours(4).toString());
-        var a = new BoardVO.ProblemInfo(); a.setId("A"); a.setName("A"); board.setProblems(List.of(a));
-        var slower = new RankItemVO(); slower.setItemId(1L); slower.setName("A slower");
-        var faster = new RankItemVO(); faster.setItemId(2L); faster.setName("B faster"); board.setRows(List.of(slower, faster));
+        var a = new BoardVO.ProblemInfo(); a.setId("A"); a.setName("A");
+        var b = new BoardVO.ProblemInfo(); b.setId("B"); b.setName("B"); board.setProblems(List.of(a, b));
+        var team = new RankItemVO(); team.setItemId(1L); team.setName("Team"); board.setRows(List.of(team));
         var contest = new ResolverEngineService().createContest(board, List.of(
-                submission(51, 1, "A", 60_002L, "Accepted", false),
-                submission(52, 2, "A", 60_001L, "Accepted", false)));
-        assertThat(contest.getOrderedTeams()).extracting(team -> team.getId()).containsExactly("2", "1");
+                submission(51, 1, "A", 15_000L, "Compilation_Error", false),
+                submission(52, 1, "A", 30_000L, "Runtime Error", false),
+                submission(53, 1, "A", 45_000L, "Judging", false),
+                submission(54, 1, "A", 59_999L, "Accepted", false),
+                submission(55, 1, "A", 60_000L, "Wrong Answer", false),
+                submission(56, 1, "B", 179_999L, "Accepted", false)));
+        assertThat(contest.getStanding(contest.getTeamById("1")).getTime()).isEqualTo(22 * 60_000L);
     }
 
-    @Test void scaledPenaltyAndMillisecondsMatchExistingBoardOrder() {
+    @Test void wrongAttemptTimeCanTieALaterCleanSolveInTotalPenalty() {
         var start = LocalDateTime.of(2026, 1, 1, 9, 0);
         var board = new BoardVO(); board.setTitle("Penalty precision"); board.setStartTime(start); board.setEndTime(start.plusHours(5)); board.setFreezeTime(start.plusHours(4).toString());
         var a = new BoardVO.ProblemInfo(); a.setId("A"); a.setName("A"); board.setProblems(List.of(a));
@@ -216,9 +239,8 @@ class ResolverEngineServiceTests {
                 submission(1, 1, "A", 30_000, "Wrong Answer", false),
                 submission(2, 1, "A", 60_002, "Accepted", false),
                 submission(3, 2, "A", 1_260_001, "Accepted", false)));
-        assertThat(contest.getOrderedTeams()).extracting(team -> team.getId()).containsExactly("2", "1");
-        assertThat(contest.getStanding(contest.getTeamById("1")).getTime()
-                - contest.getStanding(contest.getTeamById("2")).getTime()).isEqualTo(60_000L);
+        assertThat(contest.getStanding(contest.getTeamById("1")).getTime()).isEqualTo(21 * 60_000L);
+        assertThat(contest.getStanding(contest.getTeamById("2")).getTime()).isEqualTo(21 * 60_000L);
     }
 
     @Test void starCanOutrankOfficialMedalistWithoutReceivingTheirAward() {
@@ -232,7 +254,7 @@ class ResolverEngineServiceTests {
         var engine = new ResolverEngineService();
         var contest = engine.createContest(board, submissions);
         assertThat(contest.getOrderedTeams()).extracting(team -> team.getId()).containsExactly("1", "2");
-        assertThat(contest.getAwards()).hasSize(2);
+        assertThat(contest.getAwards()).hasSize(1);
         assertThat(contest.getAwards()).allSatisfy(award -> assertThat(award.getTeamIds()).containsExactly("2"));
         var steps = engine.generate(board, board, submissions);
         assertThat(steps).filteredOn(s -> "award".equals(s.get("type")))
@@ -260,11 +282,15 @@ class ResolverEngineServiceTests {
 
     @Test void frozenFlagDisambiguatesSubMillisecondBoundaryWithoutChangingPenalty() {
         var start = LocalDateTime.of(2026, 1, 1, 9, 0);
-        var board = new BoardVO(); board.setTitle("Boundary"); board.setStartTime(start); board.setEndTime(start.plusHours(5)); board.setFreezeTime(start.plusHours(4).toString());
+        var freeze = start.plusHours(4).plusSeconds(59).plusNanos(999_000_000);
+        var board = new BoardVO(); board.setTitle("Boundary"); board.setStartTime(start); board.setEndTime(start.plusHours(5)); board.setFreezeTime(freeze.toString());
         var a = new BoardVO.ProblemInfo(); a.setId("A"); a.setName("A"); board.setProblems(List.of(a));
         var row = new RankItemVO(); row.setItemId(1L); row.setName("Team"); board.setRows(List.of(row));
-        var steps = new ResolverEngineService().generate(board, board, List.of(
-                submission(10, 1, "A", 4 * 60 * 60_000L, "Accepted", true)));
+        var records = List.of(submission(10, 1, "A", 4 * 60 * 60_000L + 59_999L, "Accepted", true));
+        var resolver = new ResolverEngineService();
+        var contest = resolver.createContest(board, records);
+        assertThat(contest.getStanding(contest.getTeamById("1")).getTime()).isEqualTo(4 * 60 * 60_000L);
+        var steps = resolver.generate(board, board, records);
         assertThat(steps).filteredOn(s -> "judge".equals(s.get("type")))
                 .extracting(s -> s.get("submissionId")).containsExactly(10L);
     }
@@ -352,7 +378,11 @@ class ResolverEngineServiceTests {
             submissions.add(submission(i + 1, i + 1, "A", 4 * 60 * 60_000L + (i + 1) * 60_000L, "Accepted", true));
         }
         board.setRows(rows);
-        var steps = new ResolverEngineService().generate(board, board, submissions);
+        var engine = new ResolverEngineService();
+        assertThat(engine.generate(board, board, submissions)).noneMatch(s -> "listAward".equals(s.get("type")));
+        var settings = new ResolverSettingsDTO();
+        settings.getDisplay().setShowMedalLists(true);
+        var steps = engine.generate(board, board, submissions, true, settings);
         assertThat(steps).filteredOn(s -> "award".equals(s.get("type"))).extracting(s -> s.get("medal"))
                 .contains("Gold", "Silver", "Bronze");
         assertThat(steps).filteredOn(s -> "listAward".equals(s.get("type"))).extracting(s -> s.get("medal"))

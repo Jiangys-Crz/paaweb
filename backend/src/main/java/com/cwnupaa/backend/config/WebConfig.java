@@ -44,13 +44,17 @@ public class WebConfig implements WebMvcConfigurer {
                 .addPathPatterns("/**")
                 .excludePathPatterns(
                         "/user/login",
+                        "/user/passkeys/login/options",
+                        "/user/passkeys/login/finish",
                         "/user/register",
                         "/user/send-code",
+                        "/user/human-challenge",
                         "/user/external/send-code",
                         "/user/login-by-code",
                         // 注意：/user/search 不在白名单，需登录（防未认证按邮箱/手机号/学号检索用户）
                         "/user/external/login",
                         "/user/register/config",
+                        "/user/qq-avatar/{userId}",
                         // 注册页每一步的即时唯一性校验必须匿名可访问：
                         // 路径模式 /user/register 只匹配该路径本身、不覆盖子路径，
                         // 漏掉这一条会让注册页的校验请求拿到 401，前端只能提示通用错误，

@@ -1,269 +1,80 @@
-"use client";
+'use client';
 
-import {
-  Avatar,
-  Card,
-  Col,
-  Row,
-  Select,
-  Skeleton,
-  Space,
-  Statistic,
-  Table,
-  Tag,
-  Tooltip,
-  Typography
-} from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import {
-  CrownOutlined,
-  FieldTimeOutlined,
-  FireOutlined,
-  RiseOutlined,
-  TrophyOutlined,
-  UserOutlined
-} from '@ant-design/icons';
-import axios from 'axios';
-import dayjs from 'dayjs';
-import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import { Alert, Avatar, Empty, Pagination, Skeleton, Typography } from 'antd';
+import { UserOutlined } from '@ant-design/icons';
+import { getLeaderboard } from '@/services/rating.service';
+import type { LeaderboardItem } from '@/types/rating';
 import { readStoredUser } from '@/utils/auth';
 import SiteHeader from '../components/SiteHeader';
-import PageLoader from '../components/PageLoader';
+import RatedName from '../components/RatedName';
+import styles from './rating-ranking.module.css';
 
-const { Title, Paragraph, Text } = Typography;
+const pageSize = 50;
 
-interface LeaderboardItem {
-  rank: number;
-  userId: number;
-  nickname: string;
-  realName?: string;
-  avatar?: string | null;
-  bio?: string;
-  role?: string;
-  ratingAll: number;
-  ratingContest: number;
-  ratingCertificate: number;
-  ratingPractice: number;
+function RankingRow({ row, own = false }: { row: LeaderboardItem; own?: boolean }) {
+  return <tr className={own ? styles.own : undefined}>
+    <td className={styles.rank} aria-label={`第 ${row.rank} 名`}>{row.rank}</td>
+    <td className={styles.user}>
+      <Link href={`/profile/${row.userId}`} prefetch={false} className={styles.profile}>
+        <Avatar size={24} src={row.avatar?.replace('/file/preview/', '/file/download/')} icon={<UserOutlined />} />
+        <RatedName name={row.nickname || row.realName || '未命名用户'} realName={row.realName} rating={row.rating}
+          ratedCount={row.ratedCount} role={row.role} showLevel />
+      </Link>
+    </td>
+    <td className={styles.score} data-label="当前 Rating">{row.rating}</td>
+    <td className={styles.score} data-label="最高 Rating">{row.maxRating}</td>
+    <td className={styles.bio}>{row.bio || '—'}</td>
+  </tr>;
 }
 
-interface Term {
-  termId: number;
-  termName: string;
-  startTime: string;
-  endTime: string | null;
-}
-
-const roleMap: Record<string, string> = {
-  supper_admin: '超级管理员',
-  super_admin: '超级管理员',
-  stu_admin: '学生管理员',
-  school_admin: '学校管理员',
-  department: '部门'
-};
-
-const normalizeAvatar = (url?: string | null) => url?.replace('/file/preview/', '/file/download/');
-
-const RankPageClient = () => {
-  const router = useRouter();
+export default function RankPageClient() {
   const [data, setData] = useState<LeaderboardItem[]>([]);
-  const [terms, setTerms] = useState<Term[]>([]);
-  const [activeTermId, setActiveTermId] = useState<number | null>(null);
-  const [selectedTerm, setSelectedTerm] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
-
+  const [failed, setFailed] = useState(false);
+  const [page, setPage] = useState(1);
   const currentUserId = readStoredUser()?.userId;
-  const myRankInfo = useMemo(
-    () => data.find(item => Number(item.userId) === Number(currentUserId)),
-    [currentUserId, data]
-  );
-
+  const own = data.find(row => row.userId === Number(currentUserId));
+  const visible = data.slice((page - 1) * pageSize, page * pageSize);
   useEffect(() => {
-    const fetchTerms = async () => {
-      const res = await axios.get<{ code: number; data: Term[] }>('/api/rating/terms');
-      const termList = [...(res.data.data || [])].sort(
-        (a, b) => dayjs(b.startTime).valueOf() - dayjs(a.startTime).valueOf()
-      );
-      setTerms(termList);
-
-      const now = dayjs();
-      const current = termList.find(term => {
-        const start = dayjs(term.startTime);
-        const end = term.endTime ? dayjs(term.endTime) : null;
-        return !start.isAfter(now) && (!end || end.isAfter(now));
-      });
-      const activeId = current?.termId || (termList[0]?.termId) || null;
-      setActiveTermId(activeId);
-      setSelectedTerm(activeId);
-    };
-
-    fetchTerms().catch(() => setTerms([]));
+    const abort = new AbortController();
+    getLeaderboard(abort.signal).then(({ data: result }) => {
+      if (result.code !== 200) throw new Error();
+      if (!abort.signal.aborted) setData(result.data);
+    }).catch(() => {
+      if (!abort.signal.aborted) setFailed(true);
+    }).finally(() => {
+      if (!abort.signal.aborted) setLoading(false);
+    });
+    return () => abort.abort();
   }, []);
 
-  useEffect(() => {
-    const fetchLeaderboard = async () => {
-      if (selectedTerm === null) return;
-      setLoading(true);
-      try {
-        const res = await axios.get<{ code: number; data: LeaderboardItem[] }>('/api/rating/leaderboard', {
-          params: { termId: selectedTerm }
-        });
-        setData(res.data.data || []);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchLeaderboard().catch(() => setLoading(false));
-  }, [selectedTerm]);
-
-  const renderRole = (role?: string) => {
-    if (!role || !roleMap[role]) return null;
-    return <Tag color={role.includes('admin') ? 'gold' : 'processing'}>{roleMap[role]}</Tag>;
-  };
-
-  const renderRank = (rank: number) => {
-    if (rank === 1) return <CrownOutlined className="rank-icon rank-first" />;
-    if (rank === 2) return <TrophyOutlined className="rank-icon rank-second" />;
-    if (rank === 3) return <TrophyOutlined className="rank-icon rank-third" />;
-    return <span className="rank-number">{rank}</span>;
-  };
-
-  const columns: ColumnsType<LeaderboardItem> = [
-    {
-      title: '排名',
-      dataIndex: 'rank',
-      width: 'clamp(44px, 8vw, 86px)',
-      align: 'center',
-      render: (rank: number) => renderRank(rank)
-    },
-    {
-      title: '用户',
-      width: 'var(--rank-user-width, 27%)',
-      render: (_, record) => (
-        <>
-          <button className="rank-user" type="button" onClick={() => router.push(`/profile/${record.userId}`)}>
-            <Avatar src={normalizeAvatar(record.avatar)} icon={<UserOutlined />} />
-            <span>
-              <strong>
-                {record.nickname || '未命名用户'}
-                {record.rank <= 3 && <FireOutlined />}
-              </strong>
-              <em>{record.realName || '未实名'} {renderRole(record.role)}</em>
-            </span>
-          </button>
-          <span className="rank-compact-details">
-            <span className="rank-score-breakdown">
-              <span>比赛 {record.ratingContest || '-'}</span>
-              <span>认证 {record.ratingCertificate || '-'}</span>
-              <span>刷题 {record.ratingPractice || '-'}</span>
-            </span>
-            {record.bio && <span>{record.bio}</span>}
-          </span>
-        </>
-      )
-    },
-    {
-      title: <Tooltip title="总分 = 比赛分 + 证书分 + 刷题分">总排位分</Tooltip>,
-      dataIndex: 'ratingAll',
-      width: 'var(--rank-score-width, clamp(108px, 11vw, 140px))',
-      align: 'center',
-      sorter: (a, b) => a.ratingAll - b.ratingAll,
-      defaultSortOrder: 'descend',
-      render: (value: number) => <strong className="score-main">{value}</strong>
-    },
-    {
-      title: '比赛',
-      dataIndex: 'ratingContest',
-      responsive: ['md'],
-      align: 'center',
-      render: (value: number) => value || '-'
-    },
-    {
-      title: '认证',
-      dataIndex: 'ratingCertificate',
-      responsive: ['md'],
-      align: 'center',
-      render: (value: number) => value || '-'
-    },
-    {
-      title: '刷题',
-      dataIndex: 'ratingPractice',
-      responsive: ['md'],
-      align: 'center',
-      render: (value: number) => value || '-'
-    },
-    {
-      title: '简介',
-      dataIndex: 'bio',
-      responsive: ['md'],
-      ellipsis: true,
-      render: (value?: string) => value || <Text type="secondary">-</Text>
-    }
-  ];
-
-  return (
-    <>
-      <PageLoader loading={loading} />
-      <SiteHeader />
-      <main className="content-page-shell">
-        <section className="content-hero">
-          <Tag className="bits-pill">RATING BOARD</Tag>
-          <Title className="content-hero-title">全站积分排行榜</Title>
-          <Paragraph>汇聚校内算法竞赛成长记录，见证每一次比赛、认证与刷题积累。</Paragraph>
-        </section>
-
-        <div className="rank-toolbar" style={{ width: 'min(1120px, 100%)', margin: '0 auto 24px', padding: '0 10px' }}>
-          <Space>
-            <FieldTimeOutlined />
-            <Select
-              value={selectedTerm || undefined}
-              onChange={value => setSelectedTerm(value)}
-              placeholder="选择学期"
-              options={terms.map(term => ({
-                value: term.termId,
-                label: `${term.termName}${term.termId === activeTermId ? ' · 进行中' : ''}`
-              }))}
-              style={{ width: 250 }}
-            />
-          </Space>
-        </div>
-
-        {myRankInfo && (
-          <Card className="bits-card my-rank-card" variant="borderless" style={{ width: 'min(1120px, 100%)', margin: '0 auto 24px' }}>
-            <Row gutter={[24, 18]} align="middle">
-              <Col xs={24} md={8}>
-                <button className="rank-user rank-user-large" type="button" onClick={() => router.push(`/profile/${myRankInfo.userId}`)}>
-                  <Avatar src={normalizeAvatar(myRankInfo.avatar)} icon={<UserOutlined />} size={54} />
-                  <span>
-                    <strong>我的排名 #{myRankInfo.rank}</strong>
-                    <em>{myRankInfo.nickname}</em>
-                  </span>
-                </button>
-              </Col>
-              <Col xs={12} md={4}><Statistic title="总积分" value={myRankInfo.ratingAll} prefix={<RiseOutlined />} /></Col>
-              <Col xs={12} md={4}><Statistic title="比赛" value={myRankInfo.ratingContest} /></Col>
-              <Col xs={12} md={4}><Statistic title="认证" value={myRankInfo.ratingCertificate} /></Col>
-              <Col xs={12} md={4}><Statistic title="刷题" value={myRankInfo.ratingPractice} /></Col>
-            </Row>
-          </Card>
-        )}
-
-        <Card className="bits-card rank-table-card" variant="borderless" style={{ width: 'min(1120px, 100%)', margin: '0 auto' }}>
-          <Skeleton loading={loading} active paragraph={{ rows: 8 }}>
-            <Table
-              columns={columns}
-              dataSource={data}
-              rowKey="userId"
-              pagination={{ pageSize: 50, showSizeChanger: false }}
-              tableLayout="fixed"
-              rowClassName={record => Number(record.userId) === Number(currentUserId) ? 'is-my-rank' : ''}
-            />
-          </Skeleton>
-        </Card>
-      </main>
-    </>
-  );
-};
-
-export default RankPageClient;
+  return <>
+    <SiteHeader />
+    <main className="content-page-shell">
+      <section className="content-hero">
+        <Typography.Title className="content-hero-title">Rating 排行榜</Typography.Title>
+      </section>
+      <section className={`bits-card ${styles.panel}`} aria-label="赛事 Rating 排行">
+        <Skeleton loading={loading} active paragraph={{ rows: 8 }}>
+          {failed ? <Alert type="error" showIcon title="排行榜加载失败，请刷新重试" />
+            : !data.length ? <Empty description="暂无计分选手" /> : <>
+              <table className={styles.table}>
+                <thead><tr>
+                  <th scope="col">排名</th><th scope="col">昵称（姓名）</th>
+                  <th scope="col">当前 Rating</th><th scope="col">最高 Rating</th><th scope="col">个人简介</th>
+                </tr></thead>
+                <tbody>
+                  {own && !visible.some(row => row.userId === own.userId) && <RankingRow row={own} own />}
+                  {visible.map(row => <RankingRow key={row.userId} row={row} own={row.userId === own?.userId} />)}
+                </tbody>
+              </table>
+              <Pagination className={styles.pages} current={page} pageSize={pageSize} total={data.length}
+                onChange={setPage} hideOnSinglePage showSizeChanger={false} responsive />
+            </>}
+        </Skeleton>
+      </section>
+    </main>
+  </>;
+}

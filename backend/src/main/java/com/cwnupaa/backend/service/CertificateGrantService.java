@@ -80,9 +80,7 @@ public class CertificateGrantService {
         if (type.getUrlId() == null) return Result.error("请上传证书模板(.pdf)");
         checkFile(type.getUrlId());
         prepareTemplateLevel(type, null);
-        if (type.getRatingEnabled() == null) {
-            type.setRatingEnabled(true);
-        }
+        type.setRatingEnabled(false);
         type.setTemplateSchema(templateRenderService.normalizeAndValidateSchema(type.getTemplateSchema()));
         if (type.getFontSize() == null || type.getFontSize() <= 0) {
             type.setFontSize(28);
@@ -100,9 +98,7 @@ public class CertificateGrantService {
             checkFile(type.getUrlId());
         }
         prepareTemplateLevel(type, old);
-        if (type.getRatingEnabled() == null) {
-            type.setRatingEnabled(!Boolean.FALSE.equals(old.getRatingEnabled()));
-        }
+        type.setRatingEnabled(false);
         if (StringUtils.hasText(type.getTemplateSchema())) {
             type.setTemplateSchema(templateRenderService.normalizeAndValidateSchema(type.getTemplateSchema()));
         } else {

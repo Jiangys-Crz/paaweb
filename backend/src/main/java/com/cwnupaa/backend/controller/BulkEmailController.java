@@ -1,5 +1,6 @@
 package com.cwnupaa.backend.controller;
 
+import com.cwnupaa.backend.utils.UserDirectory;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.cwnupaa.backend.common.Result;
 import com.cwnupaa.backend.dto.BulkEmailSendRequestDTO;
@@ -211,12 +212,7 @@ public class BulkEmailController {
             requireSuperAdmin(request);
             QueryWrapper<Users> wrapper = baseUserEmailWrapper();
             if (StringUtils.hasText(keyword)) {
-                String key = keyword.trim();
-                wrapper.and(w -> w.like("real_name", key)
-                        .or().like("user_name", key)
-                        .or().like("number_id", key)
-                        .or().like("user_account", key)
-                        .or().like("email", key));
+                UserDirectory.match(wrapper, keyword);
             }
             wrapper.orderByDesc("register_time").last("LIMIT 20");
             return Result.success(userMapper.selectList(wrapper).stream()

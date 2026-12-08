@@ -5,15 +5,13 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.postgresql.core.Parser;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.io.ByteArrayResource;
-import java.nio.charset.StandardCharsets;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
@@ -43,7 +41,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @EnabledIfSystemProperty(named = "qqbot.audit", matches = "true")
 class BotPersistenceIntegrationTests {
     private static final LocalDateTime NOW = LocalDateTime.of(2031, 10, 26, 12, 0);
-    private static final String GROUP = "123456789";
+    private static final String GROUP = "A0B1C2D3E4F506789ABCDEF012345678";
+    private static final String OTHER_GROUP = "9ABCDEF012345678A0B1C2D3E4F50678";
+    private static final String APP_ID = "102400001";
+    private static final String APP_SECRET = "isolated-official-app-secret";
     private static final String HYDRO_KEY = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
     private DriverManagerDataSource administrator;
     private DataSource dataSource;
@@ -110,7 +111,7 @@ class BotPersistenceIntegrationTests {
         context.registerBean(JdbcTemplate.class, () -> jdbc);
         context.registerBean(ObjectMapper.class, () -> json);
         context.registerBean(PlatformTransactionManager.class, () -> new DataSourceTransactionManager(dataSource));
-        context.register(Transactions.class, BotConfigService.class, BotTaskService.class, BotDeliveryStore.class);
+        context.register(Transactions.class, BotConfigService.class, BotTaskService.class, BotDeliveryStore.class, BotGovernanceStore.class);
         context.refresh();
         configs = context.getBean(BotConfigService.class);
         tasks = context.getBean(BotTaskService.class);
@@ -125,8 +126,11 @@ class BotPersistenceIntegrationTests {
     private void initializeSchema() throws Exception {
         String sql = Files.readString(schemaFile).replace("public.", schema + ".")
                 .replace("SET search_path = public;", "SET search_path = " + schema + ";");
-        try (Connection connection = dataSource.getConnection()) {
-            ScriptUtils.executeSqlScript(connection, new ByteArrayResource(sql.getBytes(StandardCharsets.UTF_8)));
+        try (Connection connection = dataSource.getConnection(); var statement = connection.createStatement()) {
+            // Dollar-quoted function bodies stay intact. Concurrent indexes require their own statement.
+            for (var query : Parser.parseJdbcSql(sql, true, false, true, false, false)) {
+                statement.execute(query.nativeSql);
+            }
         }
     }
 
@@ -158,45 +162,165 @@ class BotPersistenceIntegrationTests {
     }
 
     @Test
+    void governancePersistsExactAllowedGroupsAndFinalizesEachEventOncePerApplication() {
+        String otherApp = "102400002";
+        String invite = "https://qm.qq.com/q/association";
+        jdbc.update("INSERT INTO qq_bot_config(id,payload) VALUES(1,?)", json.createObjectNode().put("appId", APP_ID).toString());
+        var store = context.getBean(BotGovernanceStore.class);
+        var policy = new BotGovernanceStore.Policy(GROUP, true, " 校内同学 ", true,
+                List.of(" 12345678 ", invite + "#share", invite, "12345678"));
+        store.save(APP_ID, policy);
+        var saved = store.getPolicy(APP_ID, GROUP);
+        assertThat(saved).isEqualTo(new BotGovernanceStore.Policy(GROUP, true, "校内同学", true, List.of("12345678", invite)));
+        assertThat(store.joinPolicies(APP_ID)).containsExactly(saved);
+        assertThat(store.policies(otherApp)).isEmpty();
+        assertThatThrownBy(() -> store.save(otherApp, policy)).isInstanceOf(IllegalArgumentException.class);
+
+        for (var link : List.of(invite, invite + "2")) {
+            var message = new QqBotConnection.GroupMessage(APP_ID, GROUP, "user", "message", "member",
+                    "邀请", true, false, java.time.Instant.EPOCH, link);
+            assertThat(BotModerationClassifier.adCandidate(message, saved.allowedGroups())).isEqualTo(!link.equals(invite));
+        }
+        assertThat(store.claim(APP_ID, GROUP, "user", "join", "event")).isTrue();
+        assertThat(store.claim(APP_ID, GROUP, "user", "join", "event")).isFalse();
+        assertThat(store.claim(otherApp, GROUP, "user", "join", "event")).isTrue();
+        store.finish(APP_ID, GROUP, "join", "event", "approved", "first");
+        store.finish(APP_ID, GROUP, "join", "event", "rejected", "replay");
+        assertThat(store.recent(APP_ID)).singleElement().satisfies(row -> {
+            assertThat(row.outcome()).isEqualTo("approved");
+            assertThat(row.reason()).isEqualTo("first");
+        });
+        assertThat(store.recent(otherApp)).singleElement().extracting(BotGovernanceStore.Audit::outcome).isEqualTo("pending");
+
+        assertThat(store.claimFragment(APP_ID,GROUP,"user","message")).isTrue();
+        assertThat(store.claimFragment(APP_ID,GROUP,"user","message")).isFalse();
+        store.finish(APP_ID,GROUP,"advert","message","kept","single");
+        assertThat(store.claimFragment(APP_ID,GROUP,"user","message")).isTrue();
+        store.finish(APP_ID,GROUP,"advert","message","recalled","combined");
+        assertThat(store.claimFragment(APP_ID,GROUP,"user","message")).isFalse();
+    }
+
+    @Test
+    void advertAuditPreservesTheEventIdentityAcrossRetriesAndLeavesLegacyRowsReadable() {
+        var store = context.getBean(BotGovernanceStore.class);
+        var original = new QqBotConnection.GroupMessage(APP_ID, GROUP, "sender", "msg", "member", "text", false,
+                false, java.time.Instant.EPOCH, "", " QQ昵称\n ", " ");
+        var replay = new QqBotConnection.GroupMessage(APP_ID, GROUP, "sender", "msg", "member", "text", false,
+                false, java.time.Instant.EPOCH, "", "后来昵称", "群名片");
+        assertThat(store.claimAdvert(original, "msg")).isTrue();
+        assertThat(store.claimAdvert(replay, "msg")).isFalse();
+        store.finish(APP_ID, GROUP, "advert", "msg", "manual", "待判定");
+        assertThat(store.claimAdvertFragment(replay)).isTrue();
+        store.finish(APP_ID, GROUP, "advert", "msg", "recalled", "组合消息");
+        assertThat(store.claimAdvertFragment(original)).isFalse();
+        assertThat(store.recent(APP_ID)).singleElement().satisfies(row -> {
+            assertThat(row.username()).isEqualTo("QQ昵称");
+            assertThat(row.memberNickname()).isEqualTo("群名片");
+            assertThat(row.userId()).isEqualTo("sender");
+        });
+        assertThat(store.claim(APP_ID, GROUP, "other-sender", "advert", "legacy")).isTrue();
+        assertThat(store.recent(APP_ID).getFirst()).satisfies(row -> {
+            assertThat(row.username()).isNull();
+            assertThat(row.memberNickname()).isNull();
+        });
+    }
+
+    @Test
     void configurationSurvivesRestartRedactsSecretsAndPreservesBlankUpdates() {
         BotConfig config = new BotConfig();
         config.setEnabled(true);
-        config.setAccessToken("isolated-onebot-test-access-token");
+        config.setAppId(APP_ID);
+        config.setAppSecret(APP_SECRET);
         config.setHydroApiKey(HYDRO_KEY);
         config.setHydroBaseUrl("https://oj.example.com///");
-        config.setPushGroups(new ArrayList<>(List.of(GROUP, GROUP, "987654321")));
+        config.setPushGroups(new ArrayList<>(List.of(GROUP, GROUP, OTHER_GROUP)));
         config.setPushTraining(true);
         configs.save(config, 10L);
 
         BotConfig publicConfig = configs.publicConfig();
-        assertThat(publicConfig.getAccessToken()).isNull();
+        assertThat(publicConfig.getAppSecret()).isNull();
         assertThat(publicConfig.getHydroApiKey()).isNull();
-        assertThat(publicConfig.isAccessTokenConfigured()).isTrue();
+        assertThat(publicConfig.isAppSecretConfigured()).isTrue();
         assertThat(publicConfig.isHydroApiKeyConfigured()).isTrue();
         assertThat(publicConfig.getHydroBaseUrl()).isEqualTo("https://oj.example.com");
-        assertThat(publicConfig.getPushGroups()).containsExactly(GROUP, "987654321");
-        assertThat(configs.get().getAccessToken()).isEqualTo("isolated-onebot-test-access-token");
+        assertThat(publicConfig.getPushGroups()).containsExactly(GROUP, OTHER_GROUP);
+        assertThat(configs.get().getAppSecret()).isEqualTo(APP_SECRET);
         publicConfig.getPushGroups().clear();
-        assertThat(configs.get().getPushGroups()).containsExactly(GROUP, "987654321");
+        assertThat(configs.get().getPushGroups()).containsExactly(GROUP, OTHER_GROUP);
 
         BotConfig update = configs.publicConfig();
-        update.setAccessToken("  ");
+        update.setAppSecret("  ");
         update.setHydroApiKey(null);
         update.setTypingMillisPerChar(150);
         configs.save(update, 11L);
         restartServices();
-        assertThat(configs.get().getAccessToken()).isEqualTo("isolated-onebot-test-access-token");
+        assertThat(configs.get().getAppSecret()).isEqualTo(APP_SECRET);
         assertThat(configs.get().getHydroApiKey()).isEqualTo(HYDRO_KEY);
         assertThat(configs.get().getTypingMillisPerChar()).isEqualTo(150);
         assertThat(jdbc.queryForObject("SELECT operator_id FROM qq_bot_config WHERE id=1", Long.class)).isEqualTo(11L);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM qq_bot_config", Integer.class)).isEqualTo(1);
 
         BotConfig invalid = configs.publicConfig();
-        invalid.setWsUrl("ws://user:password@127.0.0.1:3001");
-        assertThatThrownBy(() -> configs.save(invalid, 12L)).isInstanceOf(IllegalArgumentException.class);
+        invalid.setAppId("102400002");
+        assertThatThrownBy(() -> configs.save(invalid, 12L)).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("AppSecret");
         restartServices();
-        assertThat(configs.get().getWsUrl()).isEqualTo("ws://127.0.0.1:3001");
-        assertThat(configs.publicConfig().getAccessToken()).isNull();
+        assertThat(configs.get().getAppId()).isEqualTo(APP_ID);
+        assertThat(configs.publicConfig().getAppSecret()).isNull();
+    }
+
+    @Test
+    void legacyConfigKeepsGroupRestrictionsAndHydroSettingsWhileDisabled() throws Exception {
+        var payload = json.createObjectNode();
+        payload.put("enabled", true);
+        payload.put("wsUrl", "ws://127.0.0.1:3001");
+        payload.put("accessToken", "legacy-test-token");
+        payload.put("hydroApiKey", HYDRO_KEY);
+        payload.put("pushTraining", true);
+        payload.putArray("queryGroups").add("123456789");
+        payload.putArray("pushGroups").add("987654321");
+        jdbc.update("INSERT INTO qq_bot_config(id,payload) VALUES(1,?)", json.writeValueAsString(payload));
+
+        assertThat(configs.get().isEnabled()).isFalse();
+        assertThat(configs.get().getHydroApiKey()).isEqualTo(HYDRO_KEY);
+        BotConfig updated = configs.publicConfig();
+        assertThat(updated.isAppSecretConfigured()).isFalse();
+        assertThat(updated.isPushTraining()).isTrue();
+        assertThat(updated.getQueryGroups()).containsExactly("123456789");
+        assertThat(updated.getPushGroups()).containsExactly("987654321");
+        updated.setAppId(APP_ID);
+        updated.setAppSecret(APP_SECRET);
+        updated.setEnabled(true);
+        updated.setQueryGroups(List.of("123456789", "987654321"));
+        assertThatThrownBy(() -> configs.save(updated, 12L)).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("OpenID");
+        updated.setQueryGroups(List.of("123456789"));
+        configs.save(updated, 12L);
+        assertThat(configs.get().isEnabled()).isTrue();
+        assertThat(configs.get().getQueryGroups()).containsExactly("123456789");
+        updated.setQueryGroups(List.of(GROUP));
+        updated.setPushGroups(List.of(OTHER_GROUP));
+        configs.save(updated, 12L);
+        assertThat(configs.get().isEnabled()).isTrue();
+        assertThat(configs.get().getHydroApiKey()).isEqualTo(HYDRO_KEY);
+    }
+
+    @Test
+    void legacyTasksRemainEditableAndDoNotBlockOfficialTasks() throws Exception {
+        BotTask legacy = task("DAILY", NOW.minusDays(1));
+        legacy.setGroupId("123456789");
+        for (int i = 0; i < 100; i++) {
+            legacy.setId(UUID.randomUUID().toString());
+            jdbc.update("INSERT INTO qq_bot_task (id,payload,due_at,enabled) VALUES (?,?,?,TRUE)",
+                    legacy.getId(), json.writeValueAsString(legacy), legacy.getDueAt());
+        }
+        BotTask official = tasks.save(null, task("DAILY", NOW));
+
+        assertThat(tasks.list()).hasSize(101);
+        assertThat(tasks.due(NOW)).extracting(BotTask::getId).containsExactly(official.getId());
+        BotTask storedLegacy = tasks.find(legacy.getId());
+        assertThat(storedLegacy.getGroupId()).isEqualTo("123456789");
+        storedLegacy.setGroupId(OTHER_GROUP);
+        tasks.save(legacy.getId(), storedLegacy);
+        assertThat(tasks.due(NOW)).extracting(BotTask::getId).containsExactly(legacy.getId(), official.getId());
     }
 
     @Test
@@ -307,7 +431,7 @@ class BotPersistenceIntegrationTests {
         assertThat(tasks.find(scheduled.getId()).getLastSentAt()).isNull();
         assertThat(tasks.find(scheduled.getId()).getDueAt()).isEqualTo(NOW);
 
-        deliveries.fail(oldLease, reclaimedAt.plusSeconds(2));
+        deliveries.fail(oldLease, reclaimedAt.plusSeconds(2), "发送失败");
         assertThat(status(currentLease)).isEqualTo("sending");
         assertThat(tasks.find(scheduled.getId()).getLastError()).isNull();
         deliveries.cancel(oldLease);
@@ -333,7 +457,7 @@ class BotPersistenceIntegrationTests {
             var delivery = deliveries.claim(clock);
             assertThat(delivery).as("claim attempt " + attempt).isNotNull();
             assertThat(delivery.attempts()).isEqualTo(attempt + 1);
-            deliveries.fail(delivery, clock);
+            deliveries.fail(delivery, clock, "发送失败");
             assertThat(status(delivery)).isEqualTo("pending");
             LocalDateTime nextAttempt = clock.plusSeconds(delays[attempt]);
             assertThat(availableAt(delivery)).isEqualTo(nextAttempt);
@@ -354,6 +478,66 @@ class BotPersistenceIntegrationTests {
         assertThat(finished.getDueAt()).isAfter(clock);
         assertThat(status(successful)).isEqualTo("sent");
         assertThat(jdbc.queryForObject("SELECT last_error FROM qq_bot_delivery WHERE delivery_key=?", String.class, successful.key())).isNull();
+    }
+
+    @Test
+    void partialDeliveryResumesWithSentPartsAfterRetryAndRestart() {
+        BotTask scheduled = tasks.save(null, task("ONCE", NOW));
+        enqueue("parts", scheduled);
+        var delivery = deliveries.claim(NOW);
+        assertThat(delivery).isNotNull();
+        assertThat(delivery.payload().sentParts()).isZero();
+        deliveries.recordProgress(delivery, 1, NOW);
+        deliveries.fail(delivery, NOW, "发送失败");
+
+        restartServices();
+        var retry = deliveries.claim(NOW.plusSeconds(30));
+        assertThat(retry).isNotNull();
+        assertThat(retry.payload().sentParts()).isEqualTo(1);
+        assertThat(retry.payload().text()).isEqualTo(scheduled.getContent());
+        assertThat(retry.payload().images()).containsExactlyElementsOf(scheduled.getImages());
+    }
+
+    @Test
+    void legacyTextCursorRebasesOnceAndKeepsNewProgressAcrossRestart() throws Exception {
+        String confirmed = "已".repeat(1499) + "😀" + "发".repeat(1498);
+        // Old splitting skips an entirely blank part. It also moves a split before a surrogate pair.
+        String remaining = "文".repeat(500) + "📌";
+        var stored = json.createObjectNode().put("text", " ".repeat(1500) + confirmed + remaining)
+                .put("sentParts", 2).put("occurrence", NOW.toString());
+        stored.putArray("images").add("https://www.example.com/logo.png");
+        jdbc.update("INSERT INTO qq_bot_delivery(delivery_key,group_id,category,payload,available_at) VALUES(?,?,?,?,?)",
+                "legacy-cursor", GROUP, "board", json.writeValueAsString(stored), NOW);
+
+        var migrated = deliveries.claim(NOW);
+        assertThat(migrated.payload().textStart()).isEqualTo(1500 + confirmed.length());
+        assertThat(migrated.payload().plannedText()).isEqualTo(remaining);
+        assertThat(migrated.payload().sentParts()).isZero();
+        assertThat(deliveries.recordProgress(migrated, 1, NOW)).isTrue();
+        deliveries.fail(migrated, NOW, "本地测试重试");
+
+        restartServices();
+        var retry = deliveries.claim(NOW.plusSeconds(30));
+        assertThat(retry.payload().text()).isEqualTo(stored.path("text").asText());
+        assertThat(retry.payload().plannedText()).isEqualTo(remaining);
+        assertThat(retry.payload().sentParts()).isEqualTo(1);
+        assertThat(QqMessageText.chunks(retry.payload().plannedText()).get(retry.payload().sentParts())).isEqualTo("📌");
+        assertThat(retry.payload().images()).containsExactly("https://www.example.com/logo.png");
+    }
+
+    @Test
+    void legacyCursorPastTheLastTextPartSkipsAlreadySentImages() throws Exception {
+        var stored = json.createObjectNode().put("text", "文".repeat(1500)).put("sentParts", 2)
+                .put("occurrence", NOW.toString());
+        stored.putArray("images").add("https://www.example.com/first.png").add("https://www.example.com/second.png");
+        jdbc.update("INSERT INTO qq_bot_delivery(delivery_key,group_id,category,payload,available_at) VALUES(?,?,?,?,?)",
+                "legacy-image", GROUP, "board", json.writeValueAsString(stored), NOW);
+
+        var migrated = deliveries.claim(NOW);
+        assertThat(migrated.payload().textStart()).isEqualTo(1500);
+        assertThat(migrated.payload().plannedText()).isEmpty();
+        assertThat(migrated.payload().sentParts()).isEqualTo(1);
+        assertThat(migrated.payload().images().get(migrated.payload().sentParts())).endsWith("second.png");
     }
 
     @Test
@@ -396,7 +580,8 @@ class BotPersistenceIntegrationTests {
     @Test
     void serviceRestartPreservesExistingConfigTasksAndOutbox() throws Exception {
         BotConfig config = new BotConfig();
-        config.setAccessToken("isolated-token");
+        config.setAppId(APP_ID);
+        config.setAppSecret(APP_SECRET);
         config.setHydroApiKey(HYDRO_KEY);
         configs.save(config, 20L);
         BotTask scheduled = tasks.save(null, task("DAILY", NOW));

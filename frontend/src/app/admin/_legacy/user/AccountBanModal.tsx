@@ -1,7 +1,9 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Alert, Button, DatePicker, Form, Input, Modal, Table, message } from 'antd';
+import { Alert, Button, DatePicker, Form, Input, message } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
+import FormScreen from '@/app/components/FormScreen';
 import axios from 'axios';
 import dayjs, { Dayjs } from 'dayjs';
 
@@ -16,7 +18,7 @@ interface BanUser {
 
 export default function AccountBanModal({ onBanned }: { onBanned: () => void }) {
   const [open, setOpen] = useState(false);
-  const [numberId, setNumberId] = useState('');
+  const [keyword, setKeyword] = useState('');
   const [users, setUsers] = useState<BanUser[]>([]);
   const [selected, setSelected] = useState<BanUser>();
   const [searching, setSearching] = useState(false);
@@ -33,13 +35,13 @@ export default function AccountBanModal({ onBanned }: { onBanned: () => void }) 
     setSearching(false);
   };
   const search = async () => {
-    if (!numberId.trim()) { message.warning('请输入学号'); return; }
+    if (!keyword.trim()) { message.warning('请输入姓名或学号'); return; }
     const version = ++searchVersion.current;
     setSearching(true);
     setSelected(undefined);
     setUsers([]);
     try {
-      const { data } = await axios.get('/api/admin/user/ban/search', { params: { numberId: numberId.trim() } });
+      const { data } = await axios.get('/api/admin/user/ban/search', { params: { keyword: keyword.trim() } });
       if (version !== searchVersion.current) return;
       if (data.code !== 200) { message.error(data.msg || '搜索失败'); return; }
       setUsers(data.data || []);
@@ -72,17 +74,17 @@ export default function AccountBanModal({ onBanned }: { onBanned: () => void }) 
 
   return <>
     <Button danger onClick={() => {
-      resetSearch(); setNumberId(''); form.resetFields(); setOpen(true);
+      resetSearch(); setKeyword(''); form.resetFields(); setOpen(true);
     }}>账号封禁</Button>
-    <Modal title="账号封禁" open={open} width={720} okText="确认封禁"
+    <FormScreen title="账号封禁" open={open} width={720} okText="确认封禁"
       okButtonProps={{ danger: true, disabled: !selected }} confirmLoading={submitting}
       cancelButtonProps={{ disabled: submitting }} closable={!submitting} maskClosable={false}
       onOk={submit} onCancel={() => { resetSearch(); setOpen(false); }}>
-      <Input.Search placeholder="输入完整学号搜索用户" value={numberId} enterButton="搜索"
+      <Input.Search placeholder="输入姓名或学号的任意部分" value={keyword} enterButton="搜索"
         loading={searching} disabled={submitting} onSearch={search}
-        onChange={event => { setNumberId(event.target.value); resetSearch(); }} />
+        onChange={event => { setKeyword(event.target.value); resetSearch(); }} />
       <Table<BanUser> style={{ marginTop: 16 }} size="small" rowKey="userId" dataSource={users}
-        loading={searching} pagination={false} locale={{ emptyText: searched ? '未找到该学号的用户' : '请先输入学号搜索' }}
+        loading={searching} pagination={false} locale={{ emptyText: searched ? '没有找到匹配的用户' : '请先输入姓名或学号搜索' }}
         rowSelection={{ type: 'radio', selectedRowKeys: selected ? [selected.userId] : [],
           onChange: (_, rows) => setSelected(rows[0]),
           getCheckboxProps: user => ({ disabled: submitting || user.accountStatus === 'banned' || !user.email }),
@@ -106,6 +108,6 @@ export default function AccountBanModal({ onBanned }: { onBanned: () => void }) 
         </Form.Item>
       </Form>
       <Alert type="info" showIcon message="到期后系统将在30秒内自动解除本次封禁，恢复封禁前的账号状态。" />
-    </Modal>
+    </FormScreen>
   </>;
 }

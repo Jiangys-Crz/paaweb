@@ -16,7 +16,24 @@ public class AdminQqBotController {
     private final BotConfigService config;
     private final BotRuntime runtime;
     private final BotTaskService tasks;
-    public AdminQqBotController(BotConfigService config,BotRuntime runtime,BotTaskService tasks){this.config=config;this.runtime=runtime;this.tasks=tasks;}
+    private final BotIdentityDirectory identities;
+    public AdminQqBotController(BotConfigService config, BotRuntime runtime, BotTaskService tasks, BotIdentityDirectory identities) {
+        this.config = config;
+        this.runtime = runtime;
+        this.tasks = tasks;
+        this.identities = identities;
+    }
+
+    public record IdentityAlias(String appId, String alias) {}
+    @PutMapping("/identities/{kind}/{openId}")
+    public Result<String> setAlias(@PathVariable String kind, @PathVariable String openId,
+                                   @RequestBody IdentityAlias body, HttpServletRequest request) {
+        requireSuper(request);
+        if (!Objects.equals(config.get().getAppId(), body.appId()))
+            throw new IllegalArgumentException("机器人 AppID 已变更，请刷新后重试");
+        identities.setAlias(body.appId(), kind, openId, body.alias());
+        return Result.success("备注已保存");
+    }
     @GetMapping("/config") public Result<BotConfig> config(HttpServletRequest r){requireSuper(r);return Result.success(config.publicConfig());}
     @PutMapping("/config") public Result<String> save(@RequestBody BotConfig c,HttpServletRequest r){var user=requireSuper(r);config.save(c,user.getUserId());runtime.reconnect();return Result.success("QQ机器人配置已保存");}
     @GetMapping("/status") public Result<Map<String,Object>> status(HttpServletRequest r){requireSuper(r);return Result.success(runtime.status());}

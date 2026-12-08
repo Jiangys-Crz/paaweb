@@ -4,6 +4,18 @@ export type ResolverMovement = Readonly<{ acceleration: number; maxSpeed: number
 export const RESOLVER_ROW_MOVEMENT: ResolverMovement = { acceleration: 4, maxSpeed: 7 };
 export const RESOLVER_SCROLL_MOVEMENT: ResolverMovement = { acceleration: 4, maxSpeed: 6 };
 export const RESOLVER_FOCUS_MOVEMENT: ResolverMovement = { acceleration: 3, maxSpeed: 8 };
+export const OPENING_SCROLL_SPEED = 1.3;
+
+export function openingScrollPause(steps: { type: string; screen?: string; row?: number }[], rowCount: number): number | null {
+  const scoreboard = steps.findIndex(step => step.type === 'screen' && step.screen === 'SCOREBOARD');
+  if (scoreboard < 0 || rowCount <= 0) return null;
+  const scroll = steps.findIndex((step, index) => index > scoreboard && step.type === 'scroll');
+  return scroll >= 0 && steps[scroll].row === rowCount - 1 && steps[scroll + 1]?.type === 'pause' ? scroll + 2 : null;
+}
+
+export function isAtScrollBottom(viewport: { clientHeight: number; scrollHeight: number; scrollTop: number } | null): boolean {
+  return !!viewport && viewport.clientHeight > 0 && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 1;
+}
 
 /** ResolutionUtil.DelayType ordinal order; the native values are seconds. */
 export const RESOLVER_DELAY_MS = {

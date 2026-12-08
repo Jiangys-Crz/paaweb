@@ -20,6 +20,8 @@ public class CrawlerLocalRunner {
 
     @Autowired
     private RestTemplate restTemplate;
+    @Autowired
+    private LuoguAccountResolver luoguAccounts;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -276,20 +278,6 @@ public class CrawlerLocalRunner {
     }
 
     // Luogu OJ Crawler
-    private String getLuoguUid(String keyword, Map<String, String> headers) {
-        if (keyword.matches("\\d+")) return keyword;
-        Map<String, Object> data = readObject(getPage("https://www.luogu.com.cn/api/user/search?keyword="
-                + encode(keyword), headers, 2100));
-        List<Map<String, Object>> users = list(data.get("users"), "洛谷用户搜索");
-        // Search results can be fuzzy: never silently choose the first different account.
-        List<Map<String, Object>> exact = users.stream()
-                .filter(user -> keyword.equals(user.get("name"))).toList();
-        require(exact.size() == 1, "未找到唯一匹配的洛谷用户，请绑定数字 UID");
-        String uid = requiredText(exact.get(0).get("uid"));
-        require(uid.matches("\\d+"), "洛谷返回了无效的用户 UID");
-        return uid;
-    }
-
     public List<Map<String, Object>> crawlLuogu(String handle, long lastTime, String clientId) {
         require(clientId != null && !clientId.isBlank(), "洛谷同步需要有效 Cookie");
         Map<String, String> headers = new HashMap<>();
@@ -297,7 +285,7 @@ public class CrawlerLocalRunner {
         headers.put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
         headers.put("Referer", "https://www.luogu.com.cn/");
         headers.put("x-requested-with", "XMLHttpRequest");
-        String uid = getLuoguUid(handle, headers);
+        String uid = luoguAccounts.resolve(handle);
         headers.put("Cookie", buildLuoguCookie(clientId, uid));
         Map<String, Map<String, Object>> solved = new LinkedHashMap<>();
         Set<String> seen = new HashSet<>();

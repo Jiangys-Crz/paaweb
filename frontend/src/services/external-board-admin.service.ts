@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { ExternalBoardType } from '@/types/leaderboard';
 
 type Result<T> = { code: number; msg?: string; data: T };
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -41,6 +42,7 @@ export interface ExternalAwardGroupConfig {
   gold: number;
   silver: number;
   bronze: number;
+  proportionalMedals?: boolean;
   awards: {
     showMedals: boolean;
     showPodium: boolean;
@@ -103,6 +105,17 @@ export function getExternalBoardAdminError(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+type BoardRatingRecalculation = {
+  boardId: number;
+  processed: boolean;
+  message: string;
+  userEntries: number;
+  downstreamBoards: number;
+};
+
+export const recalculateBoardRating = (boardId: number) =>
+  axios.post<Result<BoardRatingRecalculation>>(`/api/leaderboard/admin/boards/${boardId}/recalculate-rating`).then(unwrap);
+
 export const getExternalRosterSummary = (boardId: number, signal?: AbortSignal) =>
   axios.get<Result<ExternalRosterSummary>>(`${boardPath(boardId)}/roster`, { signal }).then(unwrap);
 
@@ -112,8 +125,8 @@ export const listExternalRosterParticipants = (boardId: number, signal?: AbortSi
 export const deleteExternalRosterParticipant = (boardId: number, participantId: number) =>
   axios.delete<Result<unknown>>(`${boardPath(boardId)}/roster/participants/${participantId}`).then(unwrap);
 
-export const downloadExternalRosterTemplate = (boardId: number, type: ExternalRosterType) =>
-  downloadTemplate(`${boardPath(boardId)}/roster/template`, `外榜${type === 'team' ? '团队' : '个人'}名单导入模板.xlsx`, { type });
+export const downloadExternalRosterTemplate = (boardId: number, type: ExternalRosterType, eventType: ExternalBoardType) =>
+  downloadTemplate(`${boardPath(boardId)}/roster/template`, `${eventType}外榜${type === 'team' ? '团队' : '个人'}名单导入模板.xlsx`, { type });
 
 export const importExternalRoster = (boardId: number, type: ExternalRosterType, file: File) =>
   axios.post<Result<ExternalRosterImportResult>>(`${boardPath(boardId)}/roster/import`, fileBody(file), { params: { type } }).then(unwrap);

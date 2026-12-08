@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Image, Input, Popconfirm, Select, Space, Table, Tabs, Tag, Upload, message } from 'antd';
+import { Alert, Button, Card, Image, Input, Popconfirm, Select, Space, Tabs, Tag, Upload, message } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { DeleteOutlined, UploadOutlined } from '@ant-design/icons';
 import axios from 'axios';
 

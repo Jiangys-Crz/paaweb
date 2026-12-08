@@ -33,7 +33,7 @@ class IdentityReviewConfigTests {
 
     @Test
     void onlyBuiltInAdministratorCanReadRedactedSettings() {
-        var controller = new SystemConfigController(service, null, null, json);
+        var controller = new SystemConfigController(service, null, null);
         var request = new MockHttpServletRequest();
         var user = new UserProfileVO();
         user.setUserAccount("delegate");

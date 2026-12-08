@@ -1,21 +1,14 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Form, Input, Button, Upload, message, Card, Select, Modal, Avatar, Spin, Switch, Row, Col } from 'antd';
+import React, { useState, useEffect, useRef } from 'react';
+import { Form, Input, Button, Upload, message, Card, Select, Spin, Switch, Row, Col } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
 import { MdEditor, type ExposeParam } from '@/app/components/content/SecureMarkdownEditor';
 import { ArrowLeftOutlined, UserAddOutlined, PlusOutlined } from '@ant-design/icons';
+import { UserLookup } from '@/app/components/UserLookup';
 import axios from 'axios';
-import { userCardHtml, userSearchLabel } from '@/types/user';
+import { userCardHtml, type UserSearchResult } from '@/types/user';
 import { useNavigate, useParams } from '@/app/admin/_legacy/router';
-
-// 防抖函数
-const debounce = (func: Function, wait: number) => {
-    let timeout: any;
-    return function (...args: any[]) {
-        clearTimeout(timeout);
-        timeout = setTimeout(() => { func(...args); }, wait);
-    };
-};
 
 const ContestCategoryPublish: React.FC = () => {
     const [form] = Form.useForm();
@@ -27,8 +20,6 @@ const ContestCategoryPublish: React.FC = () => {
     const [logoFileId, setLogoFileId] = useState<number>();
     const editorRef = useRef<ExposeParam>(null);
     const [isUserModalOpen, setIsUserModalOpen] = useState(false);
-    const [fetchingUser, setFetchingUser] = useState(false);
-    const [userOptions, setUserOptions] = useState<any[]>([]);
     const userStr = localStorage.getItem('user_info');
     const currentUser = userStr ? JSON.parse(userStr) : null;
 
@@ -51,25 +42,10 @@ const ContestCategoryPublish: React.FC = () => {
         }
     }, [id, form]);
 
-    const handleUserSearch = useCallback(debounce(async (value: string) => {
-        if (!value) return;
-        setFetchingUser(true);
-        try {
-            const res = await axios.get(`/api/user/search?keyword=${value}`);
-            if (res.data.code === 200) setUserOptions(res.data.data);
-        } finally {
-            setFetchingUser(false);
-        }
-    }, 500), []);
-
-    const onSelectUser = (userId: string) => {
-        const targetUser = userOptions.find(u => String(u.userId) === userId);
-        if (targetUser) {
-            const tag = userCardHtml(targetUser);
-            editorRef.current?.insert(() => ({ targetValue: tag, select: false, deviationStart: 0, deviationEnd: 0 }));
-            setIsUserModalOpen(false);
-            setUserOptions([]);
-        }
+    const onSelectUser = (targetUser: UserSearchResult) => {
+        const tag = userCardHtml(targetUser);
+        editorRef.current?.insert(() => ({ targetValue: tag, select: false, deviationStart: 0, deviationEnd: 0 }));
+        setIsUserModalOpen(false);
     };
 
     const handlePublish = async (values: any) => {
@@ -182,26 +158,9 @@ const ContestCategoryPublish: React.FC = () => {
                 </Form>
             </Card>
 
-            <Modal title="插入用户" open={isUserModalOpen} onCancel={() => setIsUserModalOpen(false)} footer={null} destroyOnClose>
-                <Select
-                    showSearch
-                    placeholder="输入昵称动态检索..."
-                    filterOption={false}
-                    onSearch={handleUserSearch}
-                    onChange={onSelectUser}
-                    notFoundContent={fetchingUser ? <Spin size="small" /> : null}
-                    style={{ width: '100%' }}
-                >
-                    {userOptions.map(u => (
-                        <Select.Option key={u.userId} value={String(u.userId)}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <Avatar size="small" src={u.avatarUrl} />
-                                <span>{userSearchLabel(u)}</span>
-                            </div>
-                        </Select.Option>
-                    ))}
-                </Select>
-            </Modal>
+            <FormScreen title="插入用户" open={isUserModalOpen} onCancel={() => setIsUserModalOpen(false)} footer={null} destroyOnClose>
+                <UserLookup onPick={onSelectUser} />
+            </FormScreen>
         </div>
     );
 };

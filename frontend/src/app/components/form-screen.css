@@ -1,0 +1,96 @@
+body:has(> .form-screen:not([hidden])) { overflow: hidden; }
+.form-screen {
+  --screen-paper: var(--ant-color-bg-container, #fff);
+  --screen-border: var(--ant-color-border-secondary, #f0f0f0);
+  --screen-link: var(--ant-color-link, #0958d9);
+  position: fixed; inset: 0; z-index: 980; height: 100%; height: 100dvh;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; isolation: isolate;
+  margin: 0; color: var(--ant-color-text, #1f1f1f); background: var(--screen-paper);
+  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.form-screen[hidden], .form-screen[inert] { display: none; }
+.form-screen-header, .form-screen-footer {
+  background: var(--screen-paper); padding-inline: max(18px, env(safe-area-inset-left)) max(18px, env(safe-area-inset-right));
+}
+.form-screen-header { padding-top: env(safe-area-inset-top); border-bottom: 1px solid var(--screen-border); }
+.form-screen-bar, .form-screen-actions { max-width: 1180px; margin: 0 auto; display: flex; align-items: center; gap: 16px; }
+.form-screen-bar { min-height: 64px; padding-block: 8px; }
+.form-screen-bar h1 { min-width: 0; margin: 0; font-size: clamp(17px, 2vw, 22px); line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
+.form-screen-bar h1:focus { outline: none; }
+.form-screen-back {
+  display: inline-flex; align-items: center; gap: 4px; flex: none; min-height: 40px; padding: 0 10px;
+  border: 0; border-radius: 6px; font: inherit; font-size: 14px; color: var(--screen-link); background: transparent; cursor: pointer;
+}
+.form-screen-back:hover { background: var(--ant-color-primary-bg, #e6f4ff); }
+.form-screen-back:disabled { cursor: default; opacity: .45; }
+.form-screen-scroll { padding: clamp(12px, 2.3vw, 32px); overflow: auto; overscroll-behavior: contain; }
+.form-screen-content { width: 100%; max-width: 1000px; background: var(--screen-paper); border: 1px solid var(--screen-border); border-radius: 8px; margin-inline: auto; padding: clamp(20px, 4vw, 52px) clamp(16px, 4vw, 44px) max(32px, env(safe-area-inset-bottom)); box-sizing: border-box; overflow-wrap: anywhere; }
+.form-screen-content :is(.ant-form-item-control, .ant-form-item-control-input, .ant-col, .ant-table-wrapper) { min-width: 0; }
+.form-screen-content .ant-table-content { overflow-x: auto; }
+.form-screen-footer { border-top: 1px solid var(--screen-border); padding-block: 10px max(10px, env(safe-area-inset-bottom)); }
+.form-screen-actions { justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.form-screen-actions .ant-btn { min-height: 40px; }
+@media (max-width: 767px) {
+  .form-screen-bar { min-height: 52px; gap: 8px; }
+  .form-screen-back, .form-screen-actions .ant-btn { min-height: 44px; }
+  .form-screen-content { padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .form-screen:not([inert], [hidden]) .form-screen-content { animation: form-screen-enter .26s cubic-bezier(.22,.78,.3,1); }
+  @keyframes form-screen-enter { from { opacity: .65; translate: 0 5px; } }
+}
+
+.form-screen-photo-crop.ant-modal-wrap {
+  align-items: stretch;
+  overscroll-behavior: contain;
+}
+
+.form-screen-photo-crop.ant-modal-wrap .ant-modal {
+  top: 0;
+  width: 100% !important;
+  max-width: none !important;
+  min-height: 100dvh;
+  margin: 0 !important;
+  padding-bottom: 0;
+}
+
+.form-screen-photo-crop .ant-modal-container {
+  display: flex;
+  height: 100dvh;
+  min-height: 100dvh;
+  max-height: none;
+  flex-direction: column;
+  border: 0;
+  background: var(--ant-color-bg-container, #fff);
+  border-radius: 0 !important;
+  padding: 16px max(16px, calc((100vw - 960px) / 2)) max(16px, env(safe-area-inset-bottom));
+}
+
+.form-screen-photo-crop .ant-modal-body {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+}
+
+.form-screen-photo-crop .img-crop-container {
+  height: min(62dvh, 540px);
+}
+
+@media (max-width: 767px) {
+  .form-screen { grid-template-columns: minmax(0, 1fr); }
+  .form-screen-scroll { min-width: 0; padding: 0; }
+  .form-screen-content {
+    min-height: 100%;
+    border: 0;
+    border-radius: 0;
+    padding-block-start: 16px;
+  }
+  .form-screen-content :is(.ant-input:not(textarea), .ant-input-affix-wrapper, .ant-select, .ant-picker) {
+    min-height: 44px;
+    max-width: 100%;
+    font-size: 16px;
+  }
+  .form-screen-content .ant-input-affix-wrapper .ant-input { min-height: 0; }
+  .form-screen-actions > .ant-btn { flex: 1 1 auto; }
+}

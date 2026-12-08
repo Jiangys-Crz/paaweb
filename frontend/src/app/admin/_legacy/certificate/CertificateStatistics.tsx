@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { Card, Row, Col, Statistic, Table, Form, Select, Input, Button, Space, Breadcrumb, message, Tag } from 'antd';
+import { Card, Row, Col, Statistic, Form, Select, Input, Button, Space, Breadcrumb, message, Tag } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { SearchOutlined, ReloadOutlined, ExportOutlined, TrophyOutlined, TeamOutlined, AppstoreOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import axios from 'axios';

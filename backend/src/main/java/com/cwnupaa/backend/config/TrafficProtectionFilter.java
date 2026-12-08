@@ -33,6 +33,8 @@ import java.util.regex.Pattern;
 public class TrafficProtectionFilter extends OncePerRequestFilter {
     private static final Pattern SAFE_IP = Pattern.compile("^[0-9A-Fa-f:.]{2,45}$");
     private static final int MAX_TRACKED_CLIENTS = 50_000;
+    private static final String ADMISSION_TICKET_PATH = "/event/admission-ticket";
+    private static final long ADMISSION_TICKET_RETRY_SECONDS = 3;
     private static final String TEMPLATE_PREVIEW_IMAGE_PATH = "/certificate/grant/template/preview-image";
 
     private final Cache<String, TokenBucket> buckets = Caffeine.newBuilder()
@@ -75,7 +77,8 @@ public class TrafficProtectionFilter extends OncePerRequestFilter {
                     ignored -> new TokenBucket(rule.capacity(), rule.refillTokens(), rule.refillPeriod()));
             if (!bucket.tryConsume()) {
                 reject(request, response, HttpStatus.TOO_MANY_REQUESTS.value(), rule.retryAfterSeconds(),
-                        "访问过于频繁，请稍后重试");
+                        ADMISSION_TICKET_PATH.equals(request.getRequestURI())
+                                ? "参赛证明下载过于频繁，请稍后重试" : "访问过于频繁，请稍后重试");
                 return;
             }
         }
@@ -101,6 +104,9 @@ public class TrafficProtectionFilter extends OncePerRequestFilter {
         if (isLogin(path)) return new LimitRule("login", 200, 60, Duration.ofMinutes(1));
         if (isVerificationCode(path)) return new LimitRule("verification-code", 200, 60, Duration.ofMinutes(1));
         if (isUpload(request)) return new LimitRule("upload", 60, 60, Duration.ofMinutes(1));
+        if (ADMISSION_TICKET_PATH.equals(path)) {
+            return new LimitRule("admission-ticket", 3, 1, Duration.ofSeconds(ADMISSION_TICKET_RETRY_SECONDS));
+        }
         if (TEMPLATE_PREVIEW_IMAGE_PATH.equals(path)) return new LimitRule("template-preview-image", 120, 120, Duration.ofMinutes(1));
         if (isPdfWork(path)) return new LimitRule("pdf", 60, 60, Duration.ofMinutes(1));
         if (path.endsWith("/search")) return new LimitRule("search", 120, 120, Duration.ofMinutes(1));
@@ -121,13 +127,16 @@ public class TrafficProtectionFilter extends OncePerRequestFilter {
 
     private boolean isLogin(String path) {
         return "/user/login".equals(path)
+                || "/user/passkeys/login/options".equals(path)
+                || "/user/passkeys/login/finish".equals(path)
                 || "/user/login-by-code".equals(path)
                 || "/user/external/login".equals(path)
                 || path.matches("/board/[0-9]+/balloons/login");
     }
 
     private boolean isVerificationCode(String path) {
-        return "/user/send-code".equals(path) || "/user/external/send-code".equals(path);
+        return "/user/send-code".equals(path) || "/user/external/send-code".equals(path)
+                || "/user/human-challenge".equals(path);
     }
 
     private boolean isUpload(HttpServletRequest request) {
@@ -144,8 +153,7 @@ public class TrafficProtectionFilter extends OncePerRequestFilter {
                 || path.startsWith("/certificate/grant/preview")
                 || path.startsWith("/certificate/grant/guest/download")
                 || path.startsWith("/certificate/grant/guest/preview")
-                || path.startsWith("/external/certificate/file/")
-                || path.equals("/event/admission-ticket");
+                || path.startsWith("/external/certificate/file/");
     }
 
     /**

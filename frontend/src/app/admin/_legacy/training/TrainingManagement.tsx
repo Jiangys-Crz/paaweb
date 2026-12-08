@@ -1,7 +1,9 @@
 "use client";
 
+import TrainingTeachers, { type TrainingTeacher } from '@/app/components/TrainingTeachers';
 import React, { useEffect, useState } from 'react';
-import { Table, Card, Button, Tag, Space, message, Popconfirm } from 'antd';
+import { Card, Button, Tag, Space, message, Popconfirm } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined, UsergroupAddOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import { useNavigate } from '@/app/admin/_legacy/router';
@@ -12,6 +14,7 @@ interface TrainingItem {
     trainId: number;
     name: string;
     termName: string;
+    teachers?: TrainingTeacher[];
     teacherName: string;
     signupStart: string;
     signupEnd: string;
@@ -115,7 +118,7 @@ const TrainingManagement: React.FC = () => {
         { title: 'ID', dataIndex: 'trainId', width: 60, fixed: 'left' },
         { title: '培训名称', dataIndex: 'name', key: 'name', width: 200, ellipsis: true },
         { title: '学期', dataIndex: 'termName', width: 120 },
-        { title: '讲师', dataIndex: 'teacherName', width: 100 },
+        { title: '讲师', dataIndex: 'teacherName', width: 100, render: (name: string, item: TrainingItem) => <TrainingTeachers teachers={item.teachers} fallback={name} /> },
         { 
             title: '报名时间', 
             key: 'time',

@@ -1,7 +1,9 @@
 "use client";
 
+import RatedName from '@/app/components/RatedName';
 import React, { useEffect, useState } from 'react';
-import { Card, Row, Col, Statistic, Table, Form, Input, Select, Button, Space, Tag, message } from 'antd';
+import { Card, Row, Col, Statistic, Form, Input, Select, Button, Space, Tag, message } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { ReloadOutlined, UserOutlined, TrophyOutlined, RiseOutlined, CalendarOutlined, DownloadOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import { getOverallStats, getUserPracticeStats, type OverallStats, type UserPracticeStats } from '@/services/data-panel.service';
@@ -180,7 +182,7 @@ const DataPanel: React.FC = () => {
   };
 
   const columns = [
-    { title: '姓名', dataIndex: 'realName', key: 'realName' },
+    { title: '姓名', dataIndex: 'realName', key: 'realName', render: (name: string, user: UserPracticeStats) => <RatedName userId={user.userId} name={name} /> },
     { title: '学号', dataIndex: 'numberId', key: 'numberId' },
     { title: '学院', dataIndex: 'collegeName', key: 'collegeName' },
     { title: '专业', dataIndex: 'majorName', key: 'majorName' },
@@ -284,52 +286,52 @@ const DataPanel: React.FC = () => {
         {/* Summary Stats */}
         <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
           <Col xs={24} sm={12} md={4}>
-            <Card bordered={false} style={{ background: '#e6f7ff', borderRadius: 8 }}>
+            <Card bordered={false} style={{ borderRadius: 8 }}>
               <Statistic 
                 title="用户数量" 
                 value={overallStats?.userCount || 0} 
                 prefix={<UserOutlined />}
-                valueStyle={{ color: '#1890ff' }}
+                valueStyle={{ color: 'var(--neu-accent, #5848b8)' }}
               />
             </Card>
           </Col>
           <Col xs={24} sm={12} md={5}>
-            <Card bordered={false} style={{ background: '#f6ffed', borderRadius: 8 }}>
+            <Card bordered={false} style={{ borderRadius: 8 }}>
               <Statistic 
                 title="总刷题量" 
                 value={overallStats?.totalSolved || 0} 
                 prefix={<TrophyOutlined />}
-                valueStyle={{ color: '#52c41a' }}
+                valueStyle={{ color: 'var(--neu-accent, #5848b8)' }}
               />
             </Card>
           </Col>
           <Col xs={24} sm={12} md={5}>
-            <Card bordered={false} style={{ background: '#fff7e6', borderRadius: 8 }}>
+            <Card bordered={false} style={{ borderRadius: 8 }}>
               <Statistic 
                 title="平均刷题量" 
                 value={overallStats?.averageSolved || 0} 
                 prefix={<RiseOutlined />}
-                valueStyle={{ color: '#fa8c16' }}
+                valueStyle={{ color: 'var(--neu-accent, #5848b8)' }}
               />
             </Card>
           </Col>
           <Col xs={24} sm={12} md={5}>
-             <Card bordered={false} style={{ background: '#fff0f6', borderRadius: 8 }}>
+             <Card bordered={false} style={{ borderRadius: 8 }}>
               <Statistic 
                 title="近30天总刷题量" 
                 value={overallStats?.last30DaysSolved || 0} 
                 prefix={<CalendarOutlined />}
-                valueStyle={{ color: '#eb2f96' }}
+                valueStyle={{ color: 'var(--neu-accent, #5848b8)' }}
               />
             </Card>
           </Col>
           <Col xs={24} sm={12} md={5}>
-             <Card bordered={false} style={{ background: '#f0f5ff', borderRadius: 8 }}>
+             <Card bordered={false} style={{ borderRadius: 8 }}>
               <Statistic 
                 title="近7天总刷题量" 
                 value={overallStats?.last7DaysSolved || 0} 
                 prefix={<CalendarOutlined />}
-                valueStyle={{ color: '#722ed1' }}
+                valueStyle={{ color: 'var(--neu-accent, #5848b8)' }}
               />
             </Card>
           </Col>

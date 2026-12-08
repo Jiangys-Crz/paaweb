@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from 'react';
-import { Card, Table, Button, Modal, Form, Input, DatePicker, message, Tag, Result } from 'antd';
+import { Card, Button, Form, Input, DatePicker, message, Tag, Result } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { PlusOutlined, EditOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
@@ -138,7 +140,7 @@ const TermManagement: React.FC = () => {
                 pagination={{ pageSize: 10 }}
             />
 
-            <Modal 
+            <FormScreen
                 title={editingTerm ? "编辑学期" : "添加学期"} 
                 open={isModalOpen} 
                 onOk={handleSave} 
@@ -166,7 +168,7 @@ const TermManagement: React.FC = () => {
                         <DatePicker style={{ width: '100%' }} />
                     </Form.Item>
                 </Form>
-            </Modal>
+            </FormScreen>
         </Card>
     );
 };

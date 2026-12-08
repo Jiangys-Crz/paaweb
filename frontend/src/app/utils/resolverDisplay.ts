@@ -26,3 +26,39 @@ export function resolverProblemLabel(problemId: string, status?: { status: strin
   const minutes = `${Math.max(0, Math.floor(status.time || 0))}'`;
   return { attempted: true, label: `${attempts} ${minutes}`, attempts, minutes };
 }
+export type ResolverMedalConfig = { gold: number; silver: number; bronze: number; proportionalMedals?: boolean };
+type ResolverStanding = Pick<RankItem, 'submitted'> & { resolved: number; cost: number };
+
+export function resolverPenaltyMinutes(solved: readonly { time?: number; timeMillis?: number; tryCount?: number }[]) {
+  return solved.reduce((total, problem) => {
+    const solveMinute = Math.floor(problem.time ?? (problem.timeMillis ?? 0) / 60_000);
+    const wrongAttempts = Math.max(0, (problem.tryCount ?? 1) - 1);
+    return total + solveMinute + wrongAttempts * 20;
+  }, 0);
+}
+
+export function compareResolverStandings(a: ResolverStanding, b: ResolverStanding) {
+  return Number(!!b.submitted) - Number(!!a.submitted) || b.resolved - a.resolved || a.cost - b.cost;
+}
+
+export function allocateResolverMedals(rows: readonly (ResolverStanding & {
+  itemId: number; rank?: number; isStar?: boolean;
+})[], config: ResolverMedalConfig) {
+  const names = ['Gold', 'Silver', 'Bronze'] as const;
+  const quotas = [config.gold, config.silver, config.bronze].map(count => Math.max(0, Math.trunc(count || 0)));
+  const medals = new Map<number, typeof names[number]>();
+  let tier = 0;
+  let previous: (typeof rows)[number] | undefined;
+  for (const row of rows) {
+    if (row.isStar || row.rank === -1 || (config.proportionalMedals && !row.submitted)) continue;
+    if (!previous || previous.resolved !== row.resolved || previous.cost !== row.cost) {
+      while (tier < quotas.length && quotas[tier] <= 0) tier++;
+      if (tier === quotas.length) break;
+    }
+    if (quotas[tier] === 0 && !row.submitted) continue;
+    medals.set(row.itemId, names[tier]);
+    if (quotas[tier] > 0) quotas[tier]--;
+    previous = row;
+  }
+  return medals;
+}

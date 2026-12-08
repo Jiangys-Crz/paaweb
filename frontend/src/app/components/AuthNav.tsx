@@ -1,5 +1,6 @@
 "use client";
 
+import RatedName from '@/app/components/RatedName';
 import { Avatar, Button, Dropdown, Space, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
 import { LoginOutlined, LogoutOutlined, SearchOutlined, UserAddOutlined, UserOutlined } from '@ant-design/icons';
@@ -49,7 +50,7 @@ const AuthNav = () => {
         <Button className="bits-ghost-button" icon={<LoginOutlined />} onClick={() => router.push('/login')}>
           登录
         </Button>
-        <Button className="bits-primary-button" icon={<UserAddOutlined />} onClick={() => router.push('/register')}>
+        <Button type="primary" className="bits-primary-button" icon={<UserAddOutlined />} onClick={() => router.push('/register')}>
           注册
         </Button>
       </Space>
@@ -92,7 +93,7 @@ const AuthNav = () => {
       <Dropdown menu={{ items }} trigger={['click']} placement="bottomRight">
         <button className="auth-user-trigger" type="button">
           <Avatar src={user.avatarUrl} icon={<UserOutlined />} size={34} />
-          <span title={name}>{name}</span>
+          <span title={name}><RatedName userId={user.userId} name={name} /></span>
         </button>
       </Dropdown>
     </Space>

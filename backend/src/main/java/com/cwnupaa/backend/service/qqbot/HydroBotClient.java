@@ -39,14 +39,39 @@ public class HydroBotClient {
         this.requestTimeout = requestTimeout;
     }
 
-    public List<HydroContest> contests() {
+    private List<HydroContest> calendar;
+    private Instant validUntil = Instant.MIN;
+    private Instant retryAt = Instant.MIN;
+    private String calendarError;
+
+    /** Share the public System-domain calendar between the website and the QQ query and push jobs. */
+    public synchronized List<HydroContest> contests() {
+        Instant now = Instant.now();
+        if (!now.isBefore(retryAt)) {
+            try {
+                calendar = List.copyOf(fetchContests());
+                validUntil = now.plusSeconds(300);
+                retryAt = now.plusSeconds(30);
+                calendarError = null;
+            } catch (HydroUnavailableException unavailable) {
+                retryAt = now.plusSeconds(8);
+                calendarError = unavailable.getMessage();
+            }
+        }
+        if (calendar != null && now.isBefore(validUntil)) return calendar;
+        throw new HydroUnavailableException(calendarError);
+    }
+
+    private List<HydroContest> fetchContests() {
         JsonNode root = get("/rating-system/bot/contests", null);
         List<HydroContest> result = new ArrayList<>();
+        if (!root.path("contests").isArray()) throw new HydroUnavailableException("协会 OJ 赛历暂时不可用，请稍后重试。");
+        java.util.Set<String> ids = new java.util.HashSet<>();
         for (JsonNode item : root.path("contests")) {
             LocalDateTime start = date(item.get("beginAt"));
             LocalDateTime end = date(item.get("endAt"));
             String id = text(item, "id", "");
-            if (!id.matches("[a-zA-Z0-9_-]{1,100}") || start == null || end == null || end.isBefore(start)) continue;
+            if (!id.matches("[a-zA-Z0-9_-]{1,100}") || start == null || end == null || end.isBefore(start) || !ids.add(id)) continue;
             // Build the public URL from the known domain rather than trusting a remote URL field.
             result.add(new HydroContest(id, text(item, "title", "未命名比赛"), start, end,
                     date(item.get("registrationStart")), date(item.get("registrationEnd")),
@@ -94,7 +119,7 @@ public class HydroBotClient {
                 pending.cancel(true);
                 throw e;
             }
-            if (response.statusCode() == 404 && email != null) throw new HydroUnavailableException("该账号尚未在配置的 OJ 创建账号，请先在 OJ 登录一次，再重试 /rating 用户名。");
+            if (response.statusCode() == 404 && email != null) throw new HydroUnavailableException("该账号尚未在配置的 OJ 创建账号，请先在 OJ 登录一次，再重试 /OJRating 用户名。");
             if (response.statusCode() != 200) throw new HydroUnavailableException("协会 OJ 查询暂时不可用，请稍后重试。");
             JsonNode result = json.readTree(response.body());
             if (result == null || !result.isObject()) throw new IllegalStateException("Invalid Hydro response");

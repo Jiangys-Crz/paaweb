@@ -12,7 +12,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.time.Duration;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -44,15 +43,14 @@ class BotScheduledImageServiceTests {
         verifyNoInteractions(http);
     }
 
-    @Test void convertsDecodedImageToPngBase64InsteadOfReturningRemoteUrl() throws Exception {
+    @Test void normalizesDecodedImageToPngBytes() throws Exception {
         var raw = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "jpeg", raw);
         HttpClient http = mockResponse(200, raw.toByteArray(), Map.of());
         var result = new BotScheduledImageService(http, Duration.ofSeconds(1))
                 .prepare(List.of("https://example.com/api/file/image/1?token=public"));
         assertEquals(1, result.size());
-        assertTrue(result.getFirst().startsWith("base64://"));
-        byte[] png = Base64.getDecoder().decode(result.getFirst().substring("base64://".length()));
+        byte[] png = result.getFirst();
         assertArrayEquals(new byte[] { (byte) 137, 80, 78, 71, 13, 10, 26, 10 }, java.util.Arrays.copyOf(png, 8));
         assertEquals(8, ImageIO.read(new java.io.ByteArrayInputStream(png)).getWidth());
         verify(http, times(1)).sendAsync(any(HttpRequest.class), ArgumentMatchers.<HttpResponse.BodyHandler<byte[]>>any());

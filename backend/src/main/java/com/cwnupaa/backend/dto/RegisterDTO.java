@@ -18,6 +18,13 @@ import jakarta.validation.constraints.Size;
  * 回一句“数据保存失败”；这里提前拦截并指明具体字段。</p>
  */
 public class RegisterDTO {
+    private String qqNumber;
+    private String avatarSource;
+    public String getQqNumber() { return qqNumber; }
+    public void setQqNumber(String value) { qqNumber=value; }
+    public String getAvatarSource() { return avatarSource; }
+    public void setAvatarSource(String value) { avatarSource=value; }
+
     @NotBlank(message = "账号不能为空")
     @Pattern(regexp = UserAccountRules.REGEXP, message = UserAccountRules.MESSAGE)
     @Size(max = 20, message = "账号最多20个字符")

@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { DownloadOutlined, UploadOutlined } from '@ant-design/icons';
-import { Alert, Button, Input, Popconfirm, Space, Spin, Table, Tag, Typography, Upload } from 'antd';
+import { Alert, Button, Input, Popconfirm, Space, Spin, Tag, Typography, Upload } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
+import type { ExternalBoardType } from '@/types/leaderboard';
 import {
   deleteExternalRosterParticipant,
   downloadExternalRosterTemplate,
@@ -15,13 +17,13 @@ import {
 } from '@/services/external-board-admin.service';
 
 const participantTypeLabels: Record<string, string> = { official: '正式队', girl: '女队', star: '打星队' };
-const participantTypeHelp: Record<string, string> = {
+const participantTypeHelp: Record<ExternalBoardType, string> = {
   XCPC: '参赛组别填写正式队、女队或打星队。',
   GPLT: '参赛组别填写星芒初绽、长风破浪或凌霄问鼎。',
   LANQIAO: '参赛组别填写 C/C++程序设计、Python程序设计或 Java软件开发。',
 };
 
-export default function ExternalBoardRosterPanel({ boardId, eventType }: { boardId: number; eventType: string }) {
+export default function ExternalBoardRosterPanel({ boardId, eventType }: { boardId: number; eventType: ExternalBoardType }) {
   const [summary, setSummary] = useState<ExternalRosterSummary>();
   const [participants, setParticipants] = useState<ExternalRosterParticipant[]>([]);
   const [keyword, setKeyword] = useState('');
@@ -70,7 +72,7 @@ export default function ExternalBoardRosterPanel({ boardId, eventType }: { board
     setNotice(undefined);
     setDownloading(true);
     try {
-      await downloadExternalRosterTemplate(boardId, type);
+      await downloadExternalRosterTemplate(boardId, type, eventType);
     } catch (error) {
       setNotice({ type: 'error', text: getExternalBoardAdminError(error, '下载模板失败，请重试') });
     } finally {
@@ -128,7 +130,7 @@ export default function ExternalBoardRosterPanel({ boardId, eventType }: { board
     </Typography.Text>
     <Space wrap>
       <Button icon={<DownloadOutlined />} loading={downloading} disabled={busy} onClick={() => { void download(); }}>
-        下载{typeLabel}模板
+        下载{eventType}{typeLabel}模板
       </Button>
       <Upload accept=".xlsx" maxCount={1} showUploadList={false} disabled={busy || downloading} beforeUpload={file => {
         void upload(file);

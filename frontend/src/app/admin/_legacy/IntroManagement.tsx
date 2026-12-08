@@ -1,16 +1,21 @@
 "use client";
 
+import RatedName from '@/app/components/RatedName';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { AutoComplete, Card, Button, message, Modal, Select, Spin, Avatar, Input, Upload, List, Typography, Tooltip, Switch, Form, Table, Tag, Popconfirm, InputNumber, Space } from 'antd';
+import { AutoComplete, Card, Button, message, Modal, Select, Avatar, Input, Upload, Typography, Switch, Form, Tag, Popconfirm, InputNumber, Space } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import type { UploadProps } from 'antd'; 
 
 import { MdEditor, type ExposeParam } from '@/app/components/content/SecureMarkdownEditor';
-import { SaveOutlined, UserAddOutlined, PlusOutlined, DeleteOutlined, UploadOutlined, PictureOutlined, EditOutlined, ArrowUpOutlined, ArrowDownOutlined, DownloadOutlined } from '@ant-design/icons';
+import { SaveOutlined, UserAddOutlined, PlusOutlined, DeleteOutlined, UploadOutlined, EditOutlined, ArrowUpOutlined, ArrowDownOutlined, DownloadOutlined } from '@ant-design/icons';
+import { UserLookup } from '@/app/components/UserLookup';
 import axios from 'axios';
-import { userCardHtml, userSearchLabel } from '@/types/user';
+import { userCardHtml, type UserSearchResult } from '@/types/user';
 import ImportPreview, { ImportPreviewData } from './components/ImportPreview';
 import { downloadExcelTemplate, readExcelRows, rowsToTsv } from '@/utils/excelImport';
 import { describeRequestError } from '@/utils/errorMessage';
+import IntroImageGallery, { type ImageItem } from './components/IntroImageGallery';
 
 const MEMBER_IMPORT_HEADERS = ['部门', '职位', '姓名', '学校', '学号'];
 const MEMBER_SORT_HEADER = '排序号';
@@ -40,30 +45,6 @@ interface MemberRecord {
 
 const { Text } = Typography;
 
-const debounce = <F extends (...args: any[]) => void>(func: F, wait: number) => {
-    let timeout: ReturnType<typeof setTimeout> | null = null;
-    return (...args: Parameters<F>) => {
-        if (timeout) clearTimeout(timeout);
-        timeout = setTimeout(() => func(...args), wait);
-    };
-};
-
-interface ImageItem {
-    uid: string;
-    imageUrl: string;
-    linkUrl?: string;
-    title?: string;
-    theme?: 'light' | 'dark';
-    academicYear?: string;
-    sortOrder?: number;
-}
-
-interface EditorImageUploadResponse {
-    code: number;
-    data?: number | string;
-    msg?: string;
-}
-
 type IntroCategory = 'showcase_bg' | 'honors' | 'association' | 'rules' | 'association_member' | 'system_config';
 
 const categoryTitles: Record<IntroCategory, string> = {
@@ -78,14 +59,13 @@ const categoryTitles: Record<IntroCategory, string> = {
 const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initialCategory = 'showcase_bg' }) => {
     const category = initialCategory;
     const [content, setContent] = useState('');
-    const [imageItems, setImageItems] = useState<ImageItem[]>([]); 
+    const [imageItems, setImageItems] = useState<ImageItem[]>([]);
+    const [imageLoadState, setImageLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
     const [systemConfig, setSystemConfig] = useState({ allow_register: true }); 
     const [loading, setLoading] = useState(false);
     
     const editorRef = useRef<ExposeParam>(null);
     const [isUserModalOpen, setIsUserModalOpen] = useState(false);
-    const [fetching, setFetching] = useState(false);
-    const [userOptions, setUserOptions] = useState<any[]>([]);
     const user = typeof window === 'undefined' ? {} : JSON.parse(localStorage.getItem('user_info') || '{}');
     const isListMode = ['honors', 'showcase_bg'].includes(category);
     const isConfigMode = category === 'system_config'; 
@@ -157,50 +137,36 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
     useEffect(() => {
         setContent('');
         setImageItems([]);
+        setImageLoadState('loading');
         setSystemConfig({ allow_register: true });
         
         if (isMemberMode) {
             fetchMemberTermsAndList();
-        } else {
-            axios.get(`/api/intro/${category}`).then(res => {
-                if (res.data.code === 200 && res.data.data) {
-                    const rawContent = res.data.data.content || '';
-                    
-                    if (isListMode) {
-                        try {
-                            const parsed = JSON.parse(rawContent);
-                            if (Array.isArray(parsed)) setImageItems(parsed);
-                        } catch (e) { setImageItems([]); }
-                        } else if (isConfigMode) {
-                        try {
-                            const parsed = JSON.parse(rawContent);
-                            if (parsed && typeof parsed === 'object') setSystemConfig(parsed);
-                        } catch (e) { setSystemConfig({ allow_register: true }); }
-                    } else {
-                        setContent(rawContent);
-                    }
-                } else if (isConfigMode) {
-                    setSystemConfig({ allow_register: true });
-                }
-            });
+            return;
         }
-    }, [category, isListMode, isConfigMode, isMemberMode, fetchMemberTermsAndList]);
-
-    const debounceSearch = useCallback(
-        debounce(async (value: string) => {
-            if (!value) return;
-            setFetching(true);
-            try {
-                const res = await axios.get(`/api/user/search?keyword=${value}`);
-                if (res.data.code === 200) {
-                    setUserOptions(res.data.data);
-                }
-            } finally {
-                setFetching(false);
+        const abort = new AbortController();
+        axios.get(`/api/intro/${category}`, { signal: abort.signal }).then(res => {
+            if (abort.signal.aborted) return;
+            if (res.data.code !== 200) throw new Error();
+            const rawContent = res.data.data?.content || '';
+            if (isListMode) {
+                const parsed = rawContent ? JSON.parse(rawContent) : [];
+                if (!Array.isArray(parsed) || parsed.some(item => !item || typeof item !== 'object')) throw new Error();
+                setImageItems(parsed);
+                setImageLoadState('ready');
+            } else if (isConfigMode) {
+                const parsed = rawContent && JSON.parse(rawContent);
+                if (parsed && typeof parsed === 'object') setSystemConfig(parsed);
+            } else {
+                setContent(rawContent);
             }
-        }, 500),
-        []
-    );
+        }).catch(() => {
+            if (abort.signal.aborted) return;
+            if (isListMode) setImageLoadState('error');
+            message.error('加载内容失败，请刷新重试');
+        });
+        return () => abort.abort();
+    }, [category, isListMode, isConfigMode, isMemberMode, fetchMemberTermsAndList]);
 
     const handleSave = async () => {
         setLoading(true);
@@ -226,96 +192,10 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
         }
     };
 
-    const addImageItem = () => {
-        setImageItems([...imageItems, { uid: Date.now().toString(), imageUrl: '', linkUrl: '', title: '', academicYear: undefined, sortOrder: 0 }]);
-    };
-
-    const removeImageItem = (index: number) => {
-        const newItems = [...imageItems];
-        newItems.splice(index, 1);
-        setImageItems(newItems);
-    };
-
-    const updateImageItem = (index: number, field: keyof ImageItem, value: string) => {
-        const newItems = [...imageItems];
-        newItems[index] = { ...newItems[index], [field]: value };
-        setImageItems(newItems);
-    };
-
-    const uploadEditorImages = async (files: File[], callback: (urls: string[]) => void) => {
-        const results = await Promise.allSettled(files.map(async (file) => {
-            if (!/\.(png|jpe?g|gif)$/i.test(file.name)) {
-                throw new Error('仅支持 PNG、JPG、JPEG、GIF 图片');
-            }
-            if (file.size > 5 * 1024 * 1024) {
-                throw new Error('图片大小不能超过 5MiB');
-            }
-            const body = new FormData();
-            body.append('file', file);
-            const response = await axios.post<EditorImageUploadResponse>('/api/file/upload', body, {
-                withCredentials: true,
-            });
-            if (response.data.code !== 200) {
-                throw new Error(response.data.msg || '图片上传失败');
-            }
-            const fileId = response.data.data;
-            if ((typeof fileId === 'number' && !Number.isSafeInteger(fileId))
-                || !/^[1-9]\d*$/.test(String(fileId ?? ''))) {
-                throw new Error('服务器未返回有效的图片编号，请重试');
-            }
-            return `/api/file/image/${fileId}`;
-        }));
-
-        const urls: string[] = [];
-        const failures: string[] = [];
-        results.forEach((result, index) => {
-            if (result.status === 'fulfilled') urls.push(result.value);
-            else failures.push(`${files[index].name}：${describeRequestError(result.reason,
-                result.reason instanceof Error ? result.reason.message : '图片上传失败')}`);
-        });
-        // Always release the editor's upload state and insert each successful image,
-        // even when another file in the same batch failed.
-        callback(urls);
-        if (failures.length) message.error(failures.join('；'));
-    };
-
-    const getUploadProps = (index: number): UploadProps => ({
-        name: 'file',
-        action: '/api/file/upload',
-        data: { uploaderId: user?.userId },
-        showUploadList: false,
-        beforeUpload: (file) => {
-            const isLt50M = file.size / 1024 / 1024 < 50;
-            if (!isLt50M) {
-                message.error('图片大小不能超过 5MB!');
-                return Upload.LIST_IGNORE;
-            }
-            return true;
-        },
-        onChange: (info) => {
-            if (info.file.status === 'done') {
-                if (info.file.response && info.file.response.code === 200) {
-                    const fileId = info.file.response.data;
-                    const imgUrl = `/api/file/image/${fileId}`;
-                    updateImageItem(index, 'imageUrl', imgUrl);
-                    message.success('图片上传成功');
-                } else {
-                    message.error('服务器返回错误');
-                }
-            } else if (info.file.status === 'error') {
-                message.error('上传失败');
-            }
-        }
-    });
-
-    const onSelectUser = (userId: string) => {
-        const userSelected = userOptions.find(u => String(u.userId) === userId);
-        if (userSelected) {
-            const tag = userCardHtml(userSelected);
-            editorRef.current?.insert(() => ({ targetValue: tag, select: false, deviationStart: 0, deviationEnd: 0 }));
-            setIsUserModalOpen(false);
-            setUserOptions([]);
-        }
+    const onSelectUser = (userSelected: UserSearchResult) => {
+        const tag = userCardHtml(userSelected);
+        editorRef.current?.insert(() => ({ targetValue: tag, select: false, deviationStart: 0, deviationEnd: 0 }));
+        setIsUserModalOpen(false);
     };
 
     // Association Member Action Handlers
@@ -379,7 +259,7 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
             term: record.term,
             department: record.department,
             position: record.position,
-            userId: record.userId ? String(record.userId) : undefined,
+            userId: record.userId ?? undefined,
             realName: record.realName || '',
             introduction: record.introduction || '',
             sortOrder: record.sortOrder ?? 0
@@ -551,13 +431,13 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
             title={categoryTitles[category]}
             extra={
                 !isMemberMode && (
-                    <Button type="primary" icon={<SaveOutlined />} onClick={handleSave} loading={loading}>
+                    <Button type="primary" icon={<SaveOutlined />} onClick={handleSave} loading={loading} disabled={isListMode && imageLoadState !== 'ready'}>
                         发布修改
                     </Button>
                 )
             }
         >
-            <div style={{ marginBottom: 20, display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ marginBottom: isListMode ? 0 : 20, display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 10 }}>
                 {!isListMode && !isConfigMode && !isMemberMode && (
                     <Button icon={<UserAddOutlined />} onClick={() => setIsUserModalOpen(true)}>添加用户名片</Button>
                 )}
@@ -622,7 +502,7 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
                                 key: 'realName',
                                 render: (text, record) => (
                                     <Space>
-                                        <span>{text}</span>
+                                        <span>{record.userId ? <RatedName name={text} userId={record.userId} /> : text}</span>
                                         {record.userId && <Tag color="blue">站内用户</Tag>}
                                     </Space>
                                 )
@@ -706,7 +586,7 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
                     />
 
                     {/* Member Add/Edit Modal */}
-                    <Modal
+                    <FormScreen
                         title={editingMember ? '修改干部成员' : '添加干部成员'}
                         open={isMemberModalOpen}
                         onOk={handleSaveMember}
@@ -765,23 +645,7 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
                             </Form.Item>
 
                             <Form.Item label="绑定站内已注册用户（可选）" name="userId">
-                                <Select
-                                    showSearch
-                                    placeholder="输入昵称动态检索并绑定站内账号..."
-                                    filterOption={false}
-                                    onSearch={debounceSearch}
-                                    allowClear
-                                    notFoundContent={fetching ? <Spin size="small" /> : null}
-                                >
-                                    {userOptions.map(u => (
-                                        <Select.Option key={u.userId} value={String(u.userId)}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                                <Avatar size="small" src={u.avatarUrl} />
-                                                <span>{userSearchLabel(u)}</span>
-                                            </div>
-                                        </Select.Option>
-                                    ))}
-                                </Select>
+                                <UserLookup selectedLabel={editingMember?.realName} />
                             </Form.Item>
 
                             <div style={{ background: '#f5f5f5', padding: 16, borderRadius: 6, marginBottom: 16 }}>
@@ -815,9 +679,9 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
                                 </Form.Item>
                             </div>
                         </Form>
-                    </Modal>
+                    </FormScreen>
 
-                    <Modal
+                    <FormScreen
                         title="批量导入协会干部"
                         open={isBatchImportModalOpen}
                         onOk={handleBatchImportMembers}
@@ -852,7 +716,7 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
                             {batchImportRows.length > 0 && <div style={{ color: '#666' }}>已读取 {batchImportRows.length} 条数据</div>}
                             {batchImportPreview && <ImportPreview data={batchImportPreview} />}
                         </Form>
-                    </Modal>
+                    </FormScreen>
                 </div>
             ) : isConfigMode ? (
                 <div style={{ maxWidth: 600, margin: '40px auto' }}>
@@ -871,137 +735,21 @@ const IntroManagement: React.FC<{ initialCategory?: IntroCategory }> = ({ initia
                     </Form>
                 </div>
             ) : isListMode ? (
-                <div style={{ maxWidth: 800, margin: '0 auto' }}>
-                    <div style={{ marginBottom: 16, color: '#666' }}>
-                        <Text type="secondary">
-                            {category === 'showcase_bg'
-                                ? '提示：请上传首屏背景比赛/外出合照图片。多张图片将在首屏自动淡入淡出轮播展示。'
-                                : '提示：请上传获奖证书或奖杯照片。图片将以网格形式展示，标题将显示在图片下方。'
-                            }
-                        </Text>
-                    </div>
-                    
-                    <List
-                        dataSource={imageItems}
-                        rowKey="uid"
-                        renderItem={(item, index) => (
-                            <List.Item>
-                                <Card style={{ width: '100%', background: '#f9f9f9' }} bodyStyle={{ padding: 16 }}>
-                                    <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start' }}>
-                                        <div style={{ width: 240, flexShrink: 0 }}>
-                                            <div style={{ height: 120, background: '#eee', borderRadius: 4, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 8, border: '1px solid #d9d9d9' }}>
-                                                {item.imageUrl ? (
-                                                    <img src={item.imageUrl} alt="preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                                ) : (
-                                                    <PictureOutlined style={{ fontSize: 32, color: '#ccc' }} />
-                                                )}
-                                            </div>
-                                            <Upload {...getUploadProps(index)}>
-                                                <Button icon={<UploadOutlined />} block>上传图片</Button>
-                                            </Upload>
-                                        </div>
-
-                                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                                            <Input 
-                                                prefix={<PictureOutlined style={{color:'#bfbfbf'}}/>}
-                                                placeholder="图片地址 (上传后自动生成)" 
-                                                value={item.imageUrl} 
-                                                onChange={e => updateImageItem(index, 'imageUrl', e.target.value)} 
-                                            />
-                                            <Input 
-                                                placeholder={category === 'showcase_bg' ? "标题/备注 (仅用于后台区分)" : "荣誉名称 (将显示在图片下方)"}
-                                                value={item.title} 
-                                                onChange={e => updateImageItem(index, 'title', e.target.value)} 
-                                            />
-                                            {category === 'honors' && (
-                                                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                                                    <Select
-                                                        allowClear
-                                                        placeholder="绑定学年 (可选，如 2025-2026)"
-                                                        value={item.academicYear ?? undefined}
-                                                        onChange={(val: string | undefined) => {
-                                                            const newItems = [...imageItems];
-                                                            newItems[index] = { ...newItems[index], academicYear: val };
-                                                            setImageItems(newItems);
-                                                        }}
-                                                        style={{ flex: 1, minWidth: 200 }}
-                                                        options={[
-                                                            { value: '2025-2026', label: '2025-2026学年' },
-                                                            { value: '2024-2025', label: '2024-2025学年' },
-                                                            { value: '2023-2024', label: '2023-2024学年' },
-                                                            { value: '2022-2023', label: '2022-2023学年' },
-                                                            { value: '2021-2022', label: '2021-2022学年' },
-                                                        ]}
-                                                    />
-                                                    <InputNumber
-                                                        min={0}
-                                                        placeholder="排序权重"
-                                                        value={item.sortOrder ?? 0}
-                                                        onChange={(val) => {
-                                                            const newItems = [...imageItems];
-                                                            newItems[index] = { ...newItems[index], sortOrder: val ?? 0 };
-                                                            setImageItems(newItems);
-                                                        }}
-                                                        style={{ width: 110 }}
-                                                        addonBefore="排序"
-                                                    />
-                                                </div>
-                                            )}
-                                            {category === 'showcase_bg' && (
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                                    <span style={{ fontSize: 13, color: '#595959', flexShrink: 0 }}>前台文字与图标颜色：</span>
-                                                    <Select
-                                                        value={item.theme || 'dark'}
-                                                        onChange={val => updateImageItem(index, 'theme', val)}
-                                                        style={{ width: '100%' }}
-                                                        options={[
-                                                            { label: '白色文字/图标（适合深色/彩色背景）', value: 'dark' },
-                                                            { label: '黑色文字/图标（适合纯白/浅色背景）', value: 'light' }
-                                                        ]}
-                                                    />
-                                                </div>
-                                            )}
-                                        </div>
-
-                                        <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', height: '100%' }}>
-                                            <Tooltip title="删除该项">
-                                                <Button danger type="text" icon={<DeleteOutlined />} onClick={() => removeImageItem(index)} />
-                                            </Tooltip>
-                                        </div>
-                                    </div>
-                                </Card>
-                            </List.Item>
-                        )}
-                    />
-                    
-                    <Button type="dashed" block style={{ height: 50, marginTop: 16 }} onClick={addImageItem} icon={<PlusOutlined />}>
-                        {category === 'showcase_bg' ? '添加轮播项' : '添加荣誉项'}
-                    </Button>
-                </div>
+                <IntroImageGallery
+                    key={category}
+                    honors={category === 'honors'}
+                    items={imageItems}
+                    loadState={imageLoadState}
+                    onChange={setImageItems}
+                    uploaderId={user.userId}
+                />
             ) : (
-                <MdEditor ref={editorRef} modelValue={content} onChange={setContent} onUploadImg={uploadEditorImages} style={{ height: 'calc(100vh - 320px)' }} />
+                <MdEditor ref={editorRef} modelValue={content} onChange={setContent} style={{ height: 'calc(100vh - 320px)' }} />
             )}
 
-            <Modal title="动态搜索用户" open={isUserModalOpen} onCancel={() => setIsUserModalOpen(false)} footer={null} destroyOnClose>
-                <Select
-                    showSearch
-                    placeholder="输入昵称动态检索..."
-                    filterOption={false}
-                    onSearch={debounceSearch}
-                    onChange={onSelectUser}
-                    notFoundContent={fetching ? <Spin size="small" /> : null}
-                    style={{ width: '100%' }}
-                >
-                    {userOptions.map(u => (
-                        <Select.Option key={u.userId} value={String(u.userId)}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <Avatar size="small" src={u.avatarUrl} />
-                                <span>{userSearchLabel(u)}</span>
-                            </div>
-                        </Select.Option>
-                    ))}
-                </Select>
-            </Modal>
+            <FormScreen title="动态搜索用户" open={isUserModalOpen} onCancel={() => setIsUserModalOpen(false)} footer={null} destroyOnClose>
+                <UserLookup onPick={onSelectUser} />
+            </FormScreen>
         </Card>
     );
 };

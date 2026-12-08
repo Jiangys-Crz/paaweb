@@ -35,6 +35,13 @@
 .external-standing-metrics .external-standing-rank.unofficial { border:1px dashed #97a4b7; background:transparent; color:#6b788d; }
 .external-standing-solved { color:#142136; font-size:16px; }
 .external-standing-score { color:#142136; font-size:20px; }
+.external-standing-gplt-team { grid-template-columns:var(--standing-metric-width) minmax(0,1fr) 104px; }
+.external-standing-team-total { grid-column:3; align-self:center; text-align:center; }
+.external-standing-team-total .external-standing-score { font-weight:700; }
+.rank-container .external-standing-team-members {
+  min-width:0; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin !important;
+  white-space:nowrap; color:#596780; font-size:12px; line-height:1.4;
+}
 .external-standing-problem.score { justify-content:center; }
 .external-standing-penalty { color:#4b5568; font-size:17px; }
 .external-standing-content { min-width:0; display:flex; flex-direction:column; justify-content:space-between; gap:4px; }
@@ -44,6 +51,14 @@
 .external-standing-info .board-participant-heading { gap:4px; font-size:14px; font-weight:500; line-height:1.35; }
 .external-standing-info .board-participant-marker { font-size:14px; }
 .external-standing-category { font-size:12px; color:#52647f; white-space:nowrap; }
+.gplt-group-label {
+  display:inline-flex; align-items:center; flex:none; width:max-content; padding:1px 6px;
+  border-radius:4px; background:var(--gplt-group-background,#eef1f5); color:var(--gplt-group-ink,#475569);
+  font-size:12px; line-height:1.5; font-weight:600; white-space:nowrap;
+}
+.gplt-group-label[data-gplt-group="星芒初绽"] { --gplt-group-background:#e0f2fe; --gplt-group-ink:#075985; }
+.gplt-group-label[data-gplt-group="长风破浪"] { --gplt-group-background:#d1fae5; --gplt-group-ink:#065f46; }
+.gplt-group-label[data-gplt-group="凌霄问鼎"] { --gplt-group-background:#ede9fe; --gplt-group-ink:#5b21b6; }
 .external-standing-problem { position:relative; display:flex; align-items:center; justify-content:space-between; gap:3px; height:28px; min-width:0; padding:0 5px; border:0; border-radius:4px; color:#6a7688; background:#e9edf3; font-family:Menlo,Consolas,monospace; font-size:14px; font-weight:700; white-space:nowrap; cursor:pointer; }
 .external-standing-problem.empty { justify-content:center; }
 .external-standing-problem:focus-visible { outline:2px solid #3b82f6; outline-offset:2px; }
@@ -84,6 +99,9 @@
   .external-standing-row:hover { background: white; }
   .external-standing-row:not(:has(.external-standing-problems)) { grid-template-areas: "medal team metrics" "rank team metrics"; }
   .external-standing-row:not(:has(.external-standing-problems, .external-standing-medal)) { grid-template-areas: "rank team metrics"; }
+  .external-standing-row.external-standing-gplt-team:has(.external-standing-medal) { grid-template-areas: "medal team metrics" "rank team metrics" "members members members"; }
+  .external-standing-row.external-standing-gplt-team:not(:has(.external-standing-medal)) { grid-template-areas: "rank team metrics" "members members members"; }
+  .external-standing-team-members { grid-area:members; padding-inline:4px; }
   .external-standing-row.is-pinned { background: #fff9d9; box-shadow: none; }
   .external-standing-rank {
     grid-area: rank; text-align: center; align-self: start; line-height: 24px;
@@ -122,16 +140,18 @@
     padding: 1px 4px; border-radius: 4px; background: #eee6fa; color: #654683; font-size: 10px;
   }
   .external-standing-group-tag.unofficial { background: #fff0cd; color: #7c5c17; }
+  .external-standing-team-line .gplt-group-label { padding-inline:4px; font-size:10px; }
   .external-standing-metrics { grid-area: metrics; display: flex; justify-content: flex-end; gap: 0; }
   .external-standing-metrics > span { flex: 1; height: auto; font-size: 13px; color: inherit; }
   .external-standing-metrics .external-standing-penalty { font-weight: 400; }
   .external-standing-row > .external-standing-problems {
-    grid-area: problems; display: flex; flex-wrap: wrap; gap: 2px 1px; align-items: flex-start;
+    grid-area: problems; display: flex; flex-wrap: nowrap; gap: 1px; align-items: flex-start;
+    overflow-x: auto; padding-block: 3px 2px;
   }
   .external-standing-problem {
-    justify-content: center; min-width: 24px; max-width: 100%; height: auto; min-height: 24px;
-    padding: 1px 3px; border: 1px solid #ece8e1; border-radius: 6px; color: #727780; background: #f5f5f5;
-    font: 700 11px/1.35 Arial, "Microsoft YaHei", sans-serif; overflow-wrap: anywhere; white-space: normal;
+    justify-content: center; flex: 0 1 24px; min-width: max-content; height: auto; min-height: 24px;
+    padding: 1px 2px; border: 1px solid #ece8e1; border-radius: 6px; color: #727780; background: #f5f5f5;
+    font: 700 11px/1.35 Arial, "Microsoft YaHei", sans-serif; white-space: nowrap;
   }
   .external-standing-problem:is(.ac, .first-ac) {
     background: var(--problem-color, #237849); color: var(--problem-ink, #fff);

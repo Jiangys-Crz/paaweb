@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from 'react';
-import { Table, Button, Card, Tag, Space, message, Modal, Input, Image } from 'antd';
+import { Button, Card, Tag, Space, message, Modal, Input, Image } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { PlusOutlined, EditOutlined, DeleteOutlined, SearchOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import { useNavigate } from '@/app/admin/_legacy/router';

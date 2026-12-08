@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Input, Popconfirm, Select, Space, Table } from 'antd';
+import { Alert, Button, Card, Checkbox, Input, Popconfirm, Select, Space } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import {
   editExternalAwardMembers,
   getExternalBoardAdminError,

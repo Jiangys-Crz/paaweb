@@ -1,0 +1,254 @@
+/* Ant Design handles the controls and their feedback states. This sheet lays out each authentication step. */
+:is(.auth-neu, .auth-neu-modal-root, .auth-neu-select-popup) {
+  --auth-surface: var(--ant-color-bg-container, #fff);
+  --auth-ground: var(--ant-color-fill-quaternary, #fafafa);
+  --auth-ink: var(--ant-color-text, #1f1f1f);
+  --auth-muted: var(--ant-color-text-secondary, #595959);
+  --auth-accent: var(--ant-color-primary, #1677ff);
+  --auth-line: var(--ant-color-border-secondary, #f0f0f0);
+  --auth-duration: 200ms;
+  --auth-ease: cubic-bezier(.2, 0, 0, 1);
+}
+.auth-page-shell.auth-neu {
+  color: var(--auth-ink);
+  background: transparent;
+}
+.auth-neu :is(.auth-hero-grid, .register-layout) {
+  width: min(1080px, 100%);
+  gap: clamp(32px, 6vw, 80px);
+}
+.auth-neu .register-layout {
+  grid-template-columns: minmax(0, 290px) minmax(0, 1fr);
+  align-items: start;
+}
+.auth-neu .register-copy { padding-top: 32px; }
+.auth-neu .auth-copy-panel .auth-page-title {
+  margin: 0 0 16px;
+  color: var(--auth-ink);
+  font-size: clamp(32px, 3.5vw, 48px);
+  font-weight: 600;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.auth-neu .auth-copy-panel p { color: var(--auth-muted); }
+.auth-neu :is(.auth-card, .register-card) {
+  min-width: 0;
+  background: var(--auth-surface);
+}
+.auth-neu :is(.auth-card, .register-card) .ant-card-body { padding: clamp(20px, 3.4vw, 32px); }
+.auth-neu .register-card .ant-card-head { padding-inline: clamp(20px, 3.4vw, 32px); }
+.auth-neu .auth-card-heading { margin: 0 0 24px; text-align: start; }
+.auth-neu .auth-card-heading :is(h2, h3) { text-wrap: balance; }
+.auth-neu .auth-card-heading :is(p, span.ant-typography) { color: var(--auth-muted); }
+.auth-neu .auth-neu-code-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+.auth-neu .auth-neu-code-row .ant-btn { padding-inline: 12px; }
+.auth-neu .register-subcard {
+  padding: 16px;
+  border: 1px solid var(--auth-line);
+  border-radius: 8px;
+  background: var(--auth-ground);
+}
+.auth-neu :is(.register-steps, .auth-neu-activation-steps) { margin: 0 0 24px; }
+.auth-neu .ant-tabs-nav { margin-bottom: 24px; }
+/* The three choices share the available width, including in embedded QQ browsers. */
+.auth-neu--login .login-methods {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1fr;
+  gap: 4px;
+  width: 100%;
+  padding: 4px;
+  margin-bottom: 24px;
+  border-radius: 8px;
+  background: #f1f4f7;
+}
+.auth-neu--login .login-methods .ant-radio-button-wrapper {
+  display: grid;
+  place-content: center;
+  min-width: 0;
+  height: auto;
+  min-height: 40px;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  color: #42566a;
+  background: transparent;
+  line-height: 1.4;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.auth-neu--login .login-methods .ant-radio-button-wrapper::before { display: none; }
+.auth-neu--login .login-methods .ant-radio-button-wrapper-checked {
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(23 43 62 / 14%);
+  color: #0958d9;
+  font-weight: 600;
+}
+.auth-neu--login .login-methods label:has(input:focus-visible) { outline: 2px solid #1677ff; outline-offset: -2px; }
+@media (max-width: 560px) {
+  .auth-neu--login .login-methods .ant-radio-button-wrapper { min-height: 44px; }
+}
+.auth-neu .auth-switch-line { margin-top: 16px; }
+.auth-neu .auth-activate-line { margin-top: 0; }
+.auth-neu-dialog { max-width: calc(100vw - 32px); }
+.auth-neu-dialog .auth-neu-dialog-title { padding-right: 32px; }
+.auth-neu-dialog .auth-neu-dialog-close { min-width: 32px; min-height: 32px; }
+.auth-neu-dialog .auth-neu-challenge {
+  display: grid;
+  gap: 12px;
+  color: var(--auth-ink);
+}
+
+.auth-neu-dialog .auth-neu-challenge p {
+  margin: 0;
+  color: var(--auth-muted);
+}
+
+.auth-neu-dialog .auth-neu-challenge-media {
+  display: grid;
+  min-height: 102px;
+  align-items: center;
+  justify-items: center;
+  min-width: 0;
+  padding: 8px;
+  background: var(--auth-ground);
+  border: 1px solid var(--auth-line);
+  box-shadow: none;
+  border-radius: 6px;
+}
+
+.auth-neu-dialog .auth-neu-challenge-media img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.auth-neu-dialog .auth-neu-icon-puzzle {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+  background: transparent;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+
+.auth-neu-dialog .auth-neu-icon-puzzle img {
+  width: 100%;
+}
+
+.auth-neu-dialog .auth-neu-icon-puzzle:focus-visible {
+  outline: 2px solid var(--auth-accent);
+  outline-offset: 3px;
+}
+
+.auth-neu-dialog .auth-neu-icon-cursor {
+  position: absolute;
+  width: 25%;
+  height: 50%;
+  border: 2px solid var(--auth-accent);
+  border-radius: 10px;
+  background: rgb(22 119 255 / 8%);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.auth-neu-dialog .auth-neu-icon-puzzle:focus-visible .auth-neu-icon-cursor {
+  visibility: visible;
+}
+
+.auth-neu-dialog .auth-neu-icon-keyboard {
+  font-size: 12px;
+}
+
+.auth-neu-dialog #human-verification-hint {
+  color: var(--auth-ink);
+  font-weight: 600;
+}
+
+.auth-neu-dialog .auth-neu-challenge-media audio {
+  width: 100%;
+  min-width: 0;
+}
+
+.auth-neu-dialog .auth-neu-challenge-loading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--auth-muted);
+}
+
+.auth-neu-dialog .auth-neu-challenge-loading .ant-spin {
+  color: var(--auth-accent);
+}
+
+.auth-neu-dialog .auth-neu-challenge-tools {
+  display: grid;
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
+  gap: 9px;
+}
+
+.auth-neu-dialog .auth-neu-challenge-tools .ant-btn {
+  min-width: 0;
+  padding-inline: 7px;
+}
+
+.auth-neu-dialog .auth-neu-challenge-answer label {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.auth-neu-dialog .auth-neu-challenge-answer .ant-input {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .23em;
+}
+
+.auth-neu :is(.auth-copy-panel, .auth-card, .register-card, .auth-neu-form-transition, .step-panel.is-active),
+.auth-neu-dialog .auth-neu-challenge-media :is(img, audio, .auth-neu-challenge-loading) {
+  animation: auth-neu-enter var(--auth-duration) var(--auth-ease) both;
+}
+
+@keyframes auth-neu-enter {
+  from { opacity: 0; translate: 0 6px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+
+@media (max-width: 900px) {
+  .auth-neu :is(.auth-hero-grid, .register-layout) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    max-width: 520px;
+  }
+  .auth-neu .auth-copy-panel { text-align: start; }
+}
+@media (max-width: 560px) {
+  .auth-page-shell.auth-neu { padding-inline: 16px; }
+  .auth-neu .auth-copy-panel { padding-inline: 4px; }
+  .auth-neu .auth-copy-panel .auth-page-title { margin-bottom: 8px; font-size: 28px; }
+  .auth-neu .auth-copy-panel p { margin: 0; }
+  .auth-neu :is(.auth-card, .register-card) .ant-card-body { padding: 20px; }
+  .auth-neu :is(.ant-btn, .ant-radio-wrapper, .ant-input-affix-wrapper, .ant-input:not(.ant-input-affix-wrapper .ant-input), .ant-select-single),
+  .auth-neu-dialog :is(.ant-btn, .ant-input),
+  .auth-neu-select-popup .ant-select-item-option { min-height: 44px; }
+  .auth-neu :is(.ant-input, .ant-select), .auth-neu-dialog .ant-input { font-size: 16px; }
+  .auth-neu .ant-radio-wrapper, .auth-neu-select-popup .ant-select-item-option { align-items: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-neu :is(.auth-copy-panel, .auth-card, .register-card, .auth-neu-form-transition, .step-panel.is-active),
+  .auth-neu-dialog .auth-neu-challenge-media :is(img, audio, .auth-neu-challenge-loading) {
+    animation: none;
+  }
+}

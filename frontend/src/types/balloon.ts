@@ -5,6 +5,7 @@ export type BalloonTask = {
   submissionId: number;
   problemId: string;
   participant: string;
+  recipientName: string | null;
   organization?: string | null;
   organizationKey?: string | null;
   seatNumber: string | null;

@@ -12,6 +12,10 @@ import java.util.concurrent.Flow;
 public final class SafeHttpBody {
     private SafeHttpBody() {}
 
+    static final class ResponseTooLargeException extends IllegalStateException {
+        ResponseTooLargeException() { super("HTTP response exceeds body limit"); }
+    }
+
     public static HttpResponse.BodyHandler<byte[]> limited(int maximumBytes) {
         if (maximumBytes <= 0) throw new IllegalArgumentException("Body limit must be positive");
         return ignored -> new Subscriber(maximumBytes);
@@ -33,8 +37,8 @@ public final class SafeHttpBody {
             for (ByteBuffer buffer : buffers) {
                 int remaining = buffer.remaining();
                 if (remaining > maximumBytes - bytes.size()) {
+                    result.completeExceptionally(new ResponseTooLargeException());
                     subscription.cancel();
-                    result.completeExceptionally(new IllegalStateException("HTTP response exceeds body limit"));
                     return;
                 }
                 byte[] part = new byte[remaining]; buffer.get(part); bytes.writeBytes(part);

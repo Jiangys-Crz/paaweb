@@ -1,11 +1,14 @@
 "use client";
 
+import TrainingTeachers, { type TrainingTeacher } from '@/app/components/TrainingTeachers';
 import { Card, Col, Empty, List, Progress, Row, Skeleton, Space, Tag, Typography } from 'antd';
 import { AudioOutlined, BookOutlined, CalendarOutlined, ClockCircleOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import MobileActivityCard from '@/app/components/MobileActivityCard';
+import { getTrainingStatus, orderTrainings } from '../activitySchedule';
 import ActivityLayout from '../contest/ContestNav';
 
 const { Title, Text } = Typography;
@@ -18,30 +21,22 @@ interface TrainingItem {
   trainStart: string;
   trainEnd: string;
   termName: string;
+  teachers?: TrainingTeacher[];
   teacherName: string;
   publisherName: string;
   signupCount: number;
   maxCount: number;
 }
 
-const getTrainingStatus = (item: TrainingItem) => {
-  const now = dayjs();
-  if (now.isBefore(item.signupStart)) return { text: '报名未开始', color: 'orange', order: 2 };
-  if (now.isBefore(item.signupEnd)) return { text: '报名进行中', color: 'green', order: 1 };
-  if (now.isBefore(item.trainStart)) return { text: '报名已结束', color: 'blue', order: 3 };
-  if (now.isBefore(item.trainEnd)) return { text: '培训进行中', color: 'red', order: 4 };
-  return { text: '已结束', color: 'default', order: 5 };
-};
-
 export default function ActivityTrainingPage() {
   const router = useRouter();
+  const [filter, setFilter] = useState(0);
   const [list, setList] = useState<TrainingItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     axios.get('/api/training/list').then(res => {
-      const data = [...(res.data.data || [])].sort((a, b) => getTrainingStatus(a).order - getTrainingStatus(b).order);
-      setList(data);
+      setList(orderTrainings<TrainingItem>(res.data.data || []));
     }).finally(() => setLoading(false));
   }, []);
 
@@ -51,16 +46,24 @@ export default function ActivityTrainingPage() {
         <div className="activity-toolbar">
           <Title level={3}>培训</Title>
         </div>
+        <div className="public-segment public-training-filter" role="group" aria-label="培训状态">
+          {['全部培训', '正在报名', '即将报名', '已结束'].map((label, index) => {
+            const value = [0, 1, 2, 5][index];
+            return <button key={label} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>;
+          })}
+        </div>
         <Skeleton loading={loading} active paragraph={{ rows: 8 }}>
           {list.length ? (
             <List
-              dataSource={list}
+              locale={{ emptyText: '暂无符合条件的培训' }}
+              dataSource={filter ? list.filter(item => getTrainingStatus(item).order === filter) : list}
               renderItem={item => {
                 const status = getTrainingStatus(item);
                 const percent = item.maxCount > 0 ? Math.min(100, Math.round((item.signupCount / item.maxCount) * 100)) : 0;
                 return (
-                  <List.Item style={{ width: '100%', padding: '12px 0' }}>
-                    <div style={{ width: '100%' }}>
+                  <List.Item className="activity-list-entry">
+                    <MobileActivityCard href={`/training/${item.trainId}`} name={item.name} start={item.trainStart} deadline={item.signupEnd} status={status.text} open={status.order === 1} detail={<TrainingTeachers teachers={item.teachers} fallback={item.teacherName || item.termName} />} count={item.signupCount} limit={item.maxCount} />
+                    <div className="public-desktop-activity" style={{ width: '100%' }}>
                       <Card
                         className="bits-card training-card uniform-activity-card"
                         variant="borderless"
@@ -77,7 +80,7 @@ export default function ActivityTrainingPage() {
                             </div>
                             <Space wrap className="activity-meta-row" style={{ marginBottom: 8, gap: '8px 16px' }}>
                               <span><CalendarOutlined /> 学期：{item.termName}</span>
-                              <span><UserOutlined /> 讲师：{item.teacherName}</span>
+                              <span><UserOutlined /> 讲师：<TrainingTeachers teachers={item.teachers} fallback={item.teacherName} /></span>
                               <span><AudioOutlined /> 发布：{item.publisherName}</span>
                             </Space>
                             <Space className="activity-time-row" direction="vertical" style={{ display: 'flex', marginTop: 0 }}>

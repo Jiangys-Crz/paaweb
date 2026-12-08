@@ -7,8 +7,6 @@ import {
   Card,
   Empty,
   Skeleton,
-  Space,
-  Statistic,
   Tabs,
   Tag,
   Typography,
@@ -20,23 +18,37 @@ import {
   BarChartOutlined,
   CalendarOutlined,
   CameraOutlined,
-  CrownFilled,
   EditOutlined,
   ExclamationCircleFilled,
   GlobalOutlined,
+  QqOutlined,
   TeamOutlined,
   TrophyOutlined,
   UserOutlined
 } from '@ant-design/icons';
 import axios from 'axios';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import SiteHeader from '../../components/SiteHeader';
-import EditProfileModal from './EditProfileModal';
 import ProfileDataAnalysis from './ProfileDataAnalysis';
 import TeamManager from './TeamManager';
+import ProfileHonorWall, { type ProfileHonor } from './ProfileHonorWall';
+import RatedName from '@/app/components/RatedName';
+import { roleBadge } from '@/utils/ratingAppearance';
+import { getRatingHistory } from '@/services/rating.service';
+import type { RatingHistoryItem } from '@/types/rating';
+import styles from './profile-accounts.module.css';
 
 const { Title, Paragraph, Text } = Typography;
+
+const platforms = [
+  { field: 'newcoderId', name: '牛客', color: styles.nowcoder },
+  { field: 'luoguId', name: '洛谷', color: styles.luogu },
+  { field: 'codeforcesId', name: 'CodeForces', color: styles.codeforces },
+  { field: 'atcoderId', name: 'AtCoder', color: styles.atcoder },
+  { field: 'cwnuojId', name: '学校 OJ', color: styles.schoolOj },
+] as const;
 
 interface UserProfile {
   userId: string | number;
@@ -62,8 +74,10 @@ interface UserProfile {
   cwnuojId?: string;
   rank?: number;
   rating?: number;
+  ratedCount?: number;
   email?: string;
   phone?: string;
+  qqNumber?: string;
   numberId?: string;
   avatarFileId?: string | number;
   universityId?: number;
@@ -74,15 +88,6 @@ interface UserProfile {
   isEnrolledStu?: number;
 }
 
-interface HonorItem {
-  id: string | number;
-  name: string;
-  levelName?: string;
-  levelType?: string;
-  rankType?: string;
-  awardDate?: string;
-}
-
 interface DashboardData {
   totalSolved?: number;
   last7DaysSolved?: number;
@@ -91,22 +96,8 @@ interface DashboardData {
   platformStats?: { name: string; count: number; color?: string }[];
 }
 
-interface RatingHistoryItem {
-  contestName: string;
-  termName?: string;
-  rank: number;
-  oldRating: number;
-  newRating: number;
-  date: string;
-  ratingAll?: number;
-  ratingContest?: number;
-  ratingCertificate?: number;
-  ratingPractice?: number;
-}
-
 interface ProfilePageClientProps {
   userId: string;
-  openIdPhotoEditor?: boolean;
 }
 
 const roleMap: Record<string, string> = {
@@ -128,73 +119,46 @@ const eduMap: Record<string, string> = {
   'off-campus': '校外'
 };
 
-const levelColor = (level?: string) => {
-  if (!level) return '#1677ff';
-  if (level.includes('国') || level.includes('National')) return '#f5222d';
-  if (level.includes('省') || level.includes('Provincial')) return '#fa8c16';
-  if (level.includes('校') || level.includes('市')) return '#13c2c2';
-  if (level.includes('院')) return '#52c41a';
-  return '#1677ff';
-};
-
-const rankColor = (rank?: string) => {
-  if (!rank) return '#1677ff';
-  if (rank.includes('金') || rank.includes('一等')) return '#fadb14';
-  if (rank.includes('银') || rank.includes('二等')) return '#9aa7b2';
-  if (rank.includes('铜') || rank.includes('三等')) return '#b8741a';
-  return '#1677ff';
-};
-
-const ProfilePageClient = ({ userId, openIdPhotoEditor }: ProfilePageClientProps) => {
+const ProfilePageClient = ({ userId }: ProfilePageClientProps) => {
+  const [section, setSection] = useState('analysis');
   const router = useRouter();
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [honors, setHonors] = useState<HonorItem[]>([]);
+  const [honors, setHonors] = useState<ProfileHonor[]>([]);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [history, setHistory] = useState<RatingHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [editOpen, setEditOpen] = useState(false);
 
   // Only the authenticated owner's response contains accountStatus.
   const isOwnProfile = Number(user?.userId) === Number(userId) && user?.accountStatus !== undefined;
 
-  const closeEditor = () => {
-    setEditOpen(false);
-    if (openIdPhotoEditor) router.replace(`/profile/${userId}`, { scroll: false });
-  };
-
-  const boundAccounts = useMemo(() => {
-    if (!user) return [];
-    return [
-      user.newcoderId && '牛客',
-      user.luoguId && '洛谷',
-      user.codeforcesId && 'CodeForces',
-      user.atcoderId && 'AtCoder',
-      user.cwnuojId && '学校 OJ'
-    ].filter(Boolean) as string[];
-  }, [user]);
+  const boundAccounts = platforms.filter(platform => user?.[platform.field]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
     const fetchProfile = async () => {
       setLoading(true);
       try {
         const [profileRes, honorRes, dashboardRes, historyRes] = await Promise.allSettled([
-          axios.get<{ code: number; data?: UserProfile }>(`/api/user/profile/${userId}`),
-          axios.get<{ code: number; data?: HonorItem[] }>('/api/certificate/honor-wall', { params: { userId } }),
-          axios.get<{ code: number; data?: DashboardData }>('/api/tracker/dashboard', { params: { userId } }),
-          axios.get<{ code: number; data?: RatingHistoryItem[] }>('/api/rating/history', { params: { userId } })
+          axios.get<{ code: number; data?: UserProfile }>(`/api/user/profile/${userId}`, { signal }),
+          axios.get<{ code: number; data?: ProfileHonor[] }>('/api/certificate/honor-wall', { params: { userId }, signal }),
+          axios.get<{ code: number; data?: DashboardData }>('/api/tracker/dashboard', { params: { userId }, signal }),
+          getRatingHistory(userId, signal)
         ]);
 
-        if (profileRes.status === 'fulfilled') setUser(profileRes.value.data.data || null);
-        if (honorRes.status === 'fulfilled') setHonors(honorRes.value.data.data || []);
-        if (dashboardRes.status === 'fulfilled') setDashboard(dashboardRes.value.data.data || null);
-        if (historyRes.status === 'fulfilled') setHistory(historyRes.value.data.data || []);
+        if (signal.aborted) return;
+        setUser(profileRes.status === 'fulfilled' ? profileRes.value.data.data || null : null);
+        setHonors(honorRes.status === 'fulfilled' ? honorRes.value.data.data || [] : []);
+        setDashboard(dashboardRes.status === 'fulfilled' ? dashboardRes.value.data.data || null : null);
+        setHistory(historyRes.status === 'fulfilled' ? historyRes.value.data.data || [] : []);
       } finally {
-        setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     };
 
-    fetchProfile().catch(() => setLoading(false));
+    void fetchProfile();
+    return () => controller.abort();
   }, [userId, refreshKey]);
 
   const handleBgUpload: UploadProps['beforeUpload'] = file => {
@@ -245,7 +209,7 @@ const ProfilePageClient = ({ userId, openIdPhotoEditor }: ProfilePageClientProps
                       <ExclamationCircleFilled className="profile-completion-icon" />
                       <div className="profile-completion-title">身份信息待完善</div>
                       <div className="profile-completion-description">请在编辑资料的基本资料页面上传证件照，上传后方可报名比赛。</div>
-                      <Button size="small" className="bits-primary-button" onClick={() => setEditOpen(true)}>
+                      <Button type="primary" size="small" className="bits-primary-button" onClick={() => router.push(`/profile/${userId}/edit?section=id-photo`)}>
                         去完善
                       </Button>
                     </div>
@@ -253,48 +217,67 @@ const ProfilePageClient = ({ userId, openIdPhotoEditor }: ProfilePageClientProps
                 />
               )}
 
-              <section className="profile-cover" style={{ backgroundImage: `url(${user.backgroundUrl || '/paa-background.svg'})` }}>
-                {isOwnProfile && (
-                  <Upload showUploadList={false} beforeUpload={handleBgUpload}>
-                    <Button className="bits-ghost-button cover-upload" icon={<CameraOutlined />}>更换封面</Button>
-                  </Upload>
-                )}
-              </section>
+              <section className={styles.profileCard} aria-label="个人资料">
+                <div className={`${styles.cover} ${user.backgroundUrl ? '' : styles.plainCover}`}
+                  style={user.backgroundUrl ? { backgroundImage: `url(${user.backgroundUrl})` } : undefined}>
+                  {isOwnProfile && (
+                    <Upload showUploadList={false} beforeUpload={handleBgUpload}>
+                      <Button className={styles.coverButton} icon={<CameraOutlined />}>更换封面</Button>
+                    </Upload>
+                  )}
+                </div>
 
-              <section className="profile-content bits-card">
-                <div className="profile-identity">
-                  <Avatar size={116} src={user.avatarUrl} icon={<UserOutlined />} />
-                  <div className="profile-title-block">
-                    <Space align="center" wrap style={{ marginBottom: 8 }}>
-                      <Title level={2} style={{ margin: 0 }}>{user.userName || (isOwnProfile && user.realName) || '未命名用户'}</Title>
-                      {isOwnProfile && user.gender === 1 && <Tag color="blue">男</Tag>}
-                      {isOwnProfile && user.gender === 2 && <Tag color="pink">女</Tag>}
-                      {isOwnProfile && user.role && <Tag color="processing">{roleMap[user.role] || user.role}</Tag>}
-                    </Space>
-                    <Paragraph style={{ marginBottom: 12 }}>
-                      {isOwnProfile && <Text strong style={{ marginRight: 12 }}>{user.realName || '未实名'}</Text>}
+                <div className={styles.identityLayout}>
+                  <Avatar className={styles.avatar} src={user.avatarUrl} icon={<UserOutlined />} />
+                  <div className={styles.heading}>
+                    <Title level={2}>
+                      <RatedName name={user.userName || (isOwnProfile && user.realName) || '未命名用户'} userId={user.userId}
+                        rating={user.rating} ratedCount={user.ratedCount} role={user.role} showLevel />
+                    </Title>
+                    {isOwnProfile && user.gender === 1 && <Tag color="blue">男</Tag>}
+                    {isOwnProfile && user.gender === 2 && <Tag color="pink">女</Tag>}
+                    {isOwnProfile && user.role && !roleBadge(user.role) && <Tag color="processing">{roleMap[user.role] || user.role}</Tag>}
+                  </div>
+                  <div className={styles.details}>
+                    <Paragraph className={styles.bio}>
+                      {isOwnProfile && <Text strong>{user.realName || '未实名'}</Text>}
                       <Text type="secondary">{user.introduce || '这个人很低调，暂时还没有留下简介。'}</Text>
                     </Paragraph>
                     {isOwnProfile && (
                       <>
-                        <Space className="profile-meta" split={<span className="meta-dot" />} wrap>
-                          <Text>{eduMap[user.eduBg || ''] || user.eduBg || '未填写学历'}</Text>
-                          <Text>{user.universityName || '未知学校'}</Text>
-                          {user.schoolName && <Text>{user.schoolName}</Text>}
-                          {user.majorName && <Text>{user.majorName}</Text>}
-                        </Space>
-                        <div className="platform-row">
-                          <GlobalOutlined />
-                          {boundAccounts.length ? boundAccounts.map(item => <Tag key={item}>{item}</Tag>) : <Text type="secondary">暂未绑定平台</Text>}
+                        <ul className={styles.affiliation} aria-label="学籍信息">
+                          <li>{eduMap[user.eduBg || ''] || user.eduBg || '未填写学历'}</li>
+                          <li>{user.universityName || '未知学校'}</li>
+                          {user.schoolName && <li>{user.schoolName}</li>}
+                          {user.majorName && <li>{user.majorName}</li>}
+                        </ul>
+                        <div className={styles.accounts}>
+                          {user.qqNumber && (
+                            <span className={styles.qq}>
+                              <QqOutlined aria-hidden="true" className={styles.qqIcon} />
+                              <span>QQ 号</span>
+                              <bdi dir="ltr" className={styles.number}>{user.qqNumber}</bdi>
+                            </span>
+                          )}
+                          <div role="group" aria-label="绑定的刷题平台" className={styles.platformGroup}>
+                            <GlobalOutlined aria-hidden="true" className={styles.platformIcon} />
+                            <div className={styles.platforms}>
+                              {boundAccounts.length ? boundAccounts.map(platform => (
+                                <span key={platform.field} className={`${styles.platform} ${platform.color}`}>{platform.name}</span>
+                              )) : <Text type="secondary">暂未绑定平台</Text>}
+                            </div>
+                          </div>
                         </div>
                       </>
                     )}
                   </div>
-                  <div className="profile-stats">
-                    <Statistic title="全站排名" value={user.rank || '-'} prefix="#" />
-                    <Statistic title="Rating 分" value={user.rating || 0} suffix="分" />
+                  <div className={styles.summary}>
+                    <dl className={styles.metrics}>
+                      <div><dt>全站排名</dt><dd>{user.rank ? `#${user.rank}` : '—'}</dd></div>
+                      <div><dt>Rating 分</dt><dd>{user.rating ?? 0}</dd></div>
+                    </dl>
                     {isOwnProfile && (
-                      <Button className="bits-primary-button" icon={<EditOutlined />} onClick={() => setEditOpen(true)}>
+                      <Button className={styles.edit} icon={<EditOutlined />} onClick={() => router.push(`/profile/${userId}/edit`)}>
                         编辑资料
                       </Button>
                     )}
@@ -302,9 +285,14 @@ const ProfilePageClient = ({ userId, openIdPhotoEditor }: ProfilePageClientProps
                 </div>
               </section>
 
-              <section className="profile-tabs bits-card">
+              {isOwnProfile && <nav className="profile-mobile-services" aria-label="个人服务">
+                <Link href="/contest/signup"><CalendarOutlined aria-hidden="true" />比赛报名</Link>
+                <Link href="/certificate"><TrophyOutlined aria-hidden="true" />我的证书</Link>
+                <button type="button" onClick={() => { setSection('team'); document.getElementById('profile-sections')?.scrollIntoView({ block: 'start' }); }}><TeamOutlined aria-hidden="true" />我的队伍</button>
+              </nav>}
+              <section id="profile-sections" className="profile-tabs bits-card">
                 <Tabs
-                  defaultActiveKey="analysis"
+                  activeKey={section} onChange={setSection}
                   items={[
                     {
                       key: 'analysis',
@@ -314,26 +302,7 @@ const ProfilePageClient = ({ userId, openIdPhotoEditor }: ProfilePageClientProps
                     {
                       key: 'honors',
                       label: <span><TrophyOutlined /> 荣誉墙</span>,
-                      children: honors.length ? (
-                        <div className="honor-grid">
-                          {honors.map(item => (
-                            <Card className="honor-card" variant="borderless" key={item.id}>
-                              <div className="honor-icon" style={{ color: levelColor(item.levelType), background: `${levelColor(item.levelType)}18` }}>
-                                <TrophyOutlined />
-                              </div>
-                              <div>
-                                <Tag color={levelColor(item.levelType)}>{item.levelType || '荣誉'}</Tag>
-                                <h3>{item.name}</h3>
-                                <p>{item.levelName || '未填写赛事级别'}</p>
-                                <Space split={<span className="meta-dot" />} wrap>
-                                  <Text strong style={{ color: rankColor(item.rankType) }}><CrownFilled /> {item.rankType || '获奖'}</Text>
-                                  <Text><CalendarOutlined /> {item.awardDate || '日期未知'}</Text>
-                                </Space>
-                              </div>
-                            </Card>
-                          ))}
-                        </div>
-                      ) : <Empty description="暂无荣誉记录" />
+                      children: <ProfileHonorWall honors={honors} />
                     },
                     {
                       key: 'team',
@@ -345,24 +314,12 @@ const ProfilePageClient = ({ userId, openIdPhotoEditor }: ProfilePageClientProps
                   ]}
                 />
               </section>
-              {isOwnProfile && (
-                <EditProfileModal
-                  open={editOpen || !!openIdPhotoEditor}
-                  focusIdPhoto={openIdPhotoEditor}
-                  onCancel={closeEditor}
-                  onSuccess={() => {
-                    closeEditor();
-                    setRefreshKey(key => key + 1);
-                  }}
-                  userData={user}
-                />
-              )}
             </>
           ) : (
             <Card className="bits-card detail-card" variant="borderless">
               <div className="bits-empty">
                 用户不存在或暂时无法访问
-                <Button className="bits-primary-button" onClick={() => router.push('/')}>返回首页</Button>
+                <Button type="primary" className="bits-primary-button" onClick={() => router.push('/')}>返回首页</Button>
               </div>
             </Card>
           )}

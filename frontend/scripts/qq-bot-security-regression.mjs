@@ -35,7 +35,7 @@ assert.match(permissionCheck, /path\.startsWith\('\/admin\/qq-bot\/'\)\) return 
 
 const manager = fs.readFileSync(path.join(root, 'src/app/admin/_legacy/QqBotManager.tsx'), 'utf8');
 assert.match(manager, /if \(!authorized\) return <Result status="403"/);
-assert.match(manager, /accessToken: '', hydroApiKey: ''/);
-assert.match(manager, /accessToken: values\.accessToken\?\.trim\(\) \|\| null/);
+assert.match(manager, /appSecret: '', hydroApiKey: ''/);
+assert.match(manager, /appSecret: values\.appSecret\?\.trim\(\) \|\| null/);
 assert.match(manager, /hydroApiKey: values\.hydroApiKey\?\.trim\(\) \|\| null/);
 console.log('QQ bot security regression passed: super-admin-only menu and route, account status, permission bypass denial, credential form handling.');

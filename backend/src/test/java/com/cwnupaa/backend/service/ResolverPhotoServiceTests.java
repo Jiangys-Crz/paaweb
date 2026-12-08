@@ -272,6 +272,26 @@ class ResolverPhotoServiceTests {
         verify(jdbc, times(2)).update(anyString(), eq(1L), eq(-51L), anyString());
     }
 
+    @Test void standalonePhotosUseOnlyTheBoardRoster() throws Exception {
+        ExternalBoard standalone = new ExternalBoard();
+        standalone.setBoardId(1L);
+        standalone.setName("独立榜");
+        standalone.setType("XCPC");
+        standalone.setIsTeam(1);
+        when(boards.selectById(1L)).thenReturn(standalone);
+        when(boards.lockById(1L)).thenReturn(standalone);
+        when(jdbc.queryForObject(contains("FROM external_board_participant"), eq(Boolean.class), eq(1L), eq(51L))).thenReturn(true);
+        stubImportedAccount("guest-team", 51L);
+
+        var capture = new MockMultipartFile("file", "capture.png", "image/png", image());
+        assertThatThrownBy(() -> service.saveCapture(1L, 11L, capture)).isInstanceOfSatisfying(ResponseStatusException.class,
+                e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+        assertThat(service.saveCapture(1L, -51L, capture)).contains("/1/");
+        assertThat(service.upload(1L, zip(Map.of("guest-team.png", image())), false)).containsEntry("imported", 1);
+        verify(jdbc, times(2)).update(anyString(), eq(1L), eq(-51L), anyString());
+        verifyNoInteractions(events, teams, people, details);
+    }
+
     @Test void zipRejectsAnAccountSharedByRegisteredAndImportedParticipants() throws Exception {
         stubImportedAccount("Team01", 51L);
         assertBadRequest(() -> service.upload(1L, zip(Map.of("Team01.png", image())), false));

@@ -9,12 +9,19 @@ class BotValidationTests {
     @Test void invalidConnectionsCredentialsAndGroupsAreRejected(){
         BotConfig c=new BotConfig();c.setEnabled(true);
         assertThatThrownBy(()->BotConfigService.validate(c)).isInstanceOf(IllegalArgumentException.class);
-        c.setAccessToken("real-token");c.setWsUrl("ws://admin:password@localhost:3001?token=x");
+        c.setAppId("102400001");
         assertThatThrownBy(()->BotConfigService.validate(c)).isInstanceOf(IllegalArgumentException.class);
-        c.setWsUrl("ws://localhost:3001");c.setAccessToken("token\r\nInjected: value");
+        c.setAppSecret("secret\r\nInvalid");
         assertThatThrownBy(()->BotConfigService.validate(c)).isInstanceOf(IllegalArgumentException.class);
-        c.setAccessToken("token");c.setPushGroups(List.of("12345","[CQ:at,qq=all]"));
+        c.setAppSecret("secret");c.setHydroBaseUrl("https://user:password@oj.example.com/?key=x");
         assertThatThrownBy(()->BotConfigService.validate(c)).isInstanceOf(IllegalArgumentException.class);
+        c.setHydroBaseUrl("https://oj.example.com");c.setPushGroups(List.of("12345"));
+        assertThatThrownBy(()->BotConfigService.validate(c)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> BotValidation.group("g/12345678901234567890")).isInstanceOf(IllegalArgumentException.class);
+        String group = "a190b3c55d1e63f10a99b827410bafd7";
+        c.setPushGroups(List.of(group, group));
+        BotConfigService.validate(c);
+        assertThat(c.getPushGroups()).containsExactly(group);
     }
     @Test void onlyPublicWebsiteImageLinksAreAccepted(){
         BotValidation.publicImage("https://www.example.com/api/file/image/42?public=1");
@@ -30,7 +37,9 @@ class BotValidationTests {
     }
     @Test void taskInputCannotSupplyProtocolActionsOrLocalImages(){
         BotTask t=new BotTask();t.setTitle("test");t.setGroupId("12345");t.setContent("[CQ:at,qq=all]");t.setDueAt(LocalDateTime.of(2026,10,26,12,30));
-        BotTaskService.validate(t); // Plain text stays plain text; it is never parsed as CQ.
+        assertThatThrownBy(() -> BotTaskService.validate(t)).isInstanceOf(IllegalArgumentException.class);
+        t.setGroupId("a190b3c55d1e63f10a99b827410bafd7");
+        BotTaskService.validate(t);
         t.setImages(List.of("file:///etc/passwd"));assertThatThrownBy(()->BotTaskService.validate(t)).isInstanceOf(IllegalArgumentException.class);
         t.setImages(List.of());t.setRecurrence("eval");assertThatThrownBy(()->BotTaskService.validate(t)).isInstanceOf(IllegalArgumentException.class);
     }

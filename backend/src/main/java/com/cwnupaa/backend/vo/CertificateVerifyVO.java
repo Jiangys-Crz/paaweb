@@ -20,11 +20,14 @@ public class CertificateVerifyVO extends CertificateVerify {
     private java.util.List<MemberVO> members;
 
     public static class MemberVO {
+        private Long userId;
         private String name;
         private String studentId;
         private Integer isCaptain;
         private Integer sortOrder;
         
+        public Long getUserId() { return userId; }
+        public void setUserId(Long userId) { this.userId = userId; }
         public String getName() { return name; }
         public void setName(String name) { this.name = name; }
         public String getStudentId() { return studentId; }

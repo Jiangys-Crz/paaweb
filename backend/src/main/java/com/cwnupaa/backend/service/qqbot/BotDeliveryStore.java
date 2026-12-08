@@ -11,7 +11,38 @@ import java.util.*;
 
 @Service
 public class BotDeliveryStore {
-    public record Payload(String text,List<String> images,LocalDateTime occurrence,String revision) {}
+    private static final int LEGACY_TEXT_CHUNK_LENGTH = 1500;
+
+    public record Payload(String text, List<String> images, LocalDateTime occurrence, String revision, int sentParts,
+                          Integer textStart) {
+        public Payload(String text, List<String> images, LocalDateTime occurrence, String revision) {
+            this(text, images, occurrence, revision, 0);
+        }
+
+        public Payload(String text, List<String> images, LocalDateTime occurrence, String revision, int sentParts) {
+            this(text, images, occurrence, revision, sentParts, 0);
+        }
+
+        public Payload {
+            images = images == null ? List.of() : List.copyOf(images);
+            if (textStart == null) {
+                // Older persisted cursors count nonblank 1500 UTF-16-unit messages, then images.
+                // Rebase to the remaining text so byte-based chunks never repeat a confirmed prefix.
+                int start = 0;
+                while (sentParts > 0 && text != null && start < text.length()) {
+                    int end = Math.min(start + LEGACY_TEXT_CHUNK_LENGTH, text.length());
+                    if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+                    if (!text.substring(start, end).isBlank()) sentParts--;
+                    start = end;
+                }
+                textStart = start;
+            }
+        }
+
+        String plannedText() {
+            return text == null ? null : text.substring(textStart);
+        }
+    }
     public record Delivery(String key,String groupId,String taskId,String category,Payload payload,int attempts) {}
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
@@ -40,11 +71,21 @@ public class BotDeliveryStore {
         if(changed==1 && d.taskId()!=null) tasks.delivered(d.taskId(),d.payload().revision(),d.payload().occurrence(),now,null);
     }
     @Transactional
-    public void fail(Delivery d,LocalDateTime now) {
-        String error="发送失败，请检查机器人连接、群成员身份和@全体权限";
+    public void fail(Delivery d,LocalDateTime now,String error) {
         int changed=jdbc.update("UPDATE qq_bot_delivery SET status='pending',available_at=?,lease_until=NULL,last_error=? WHERE delivery_key=? AND status='sending' AND attempts=?",
                 now.plusSeconds(Math.min(3600,30L*(1L<<Math.min(d.attempts()-1,7)))),error,d.key(),d.attempts());
         if(changed==1 && d.taskId()!=null) tasks.delivered(d.taskId(),d.payload().revision(),d.payload().occurrence(),now,error);
+    }
+    public boolean recordProgress(Delivery delivery, int sentParts, LocalDateTime now) {
+        Payload original = delivery.payload();
+        Payload progress = new Payload(original.text(), original.images(), original.occurrence(), original.revision(), sentParts,
+                original.textStart());
+        try {
+            return jdbc.update("UPDATE qq_bot_delivery SET payload=?,lease_until=? WHERE delivery_key=? AND status='sending' AND attempts=?",
+                    json.writeValueAsString(progress), now.plusMinutes(3), delivery.key(), delivery.attempts()) == 1;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IllegalStateException("推送进度保存失败", error);
+        }
     }
     public void cancel(Delivery d) {jdbc.update("UPDATE qq_bot_delivery SET status='cancelled',lease_until=NULL WHERE delivery_key=? AND status='sending' AND attempts=?",d.key(),d.attempts());}
     public void cleanup(LocalDateTime now) {

@@ -1,6 +1,7 @@
 "use client";
 /* eslint-disable react-hooks/set-state-in-effect */
 
+import RatedName from '@/app/components/RatedName';
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Card, List, Typography, Spin, Empty, Tag, Space, Tabs, Avatar, Input, Button } from 'antd';
@@ -17,6 +18,8 @@ import {
 import axios from 'axios';
 import { userDisplayName, type UserSearchResult } from '@/types/user';
 import SiteHeader from '../components/SiteHeader';
+import { boardTimeMs } from '@/app/utils/boardClock';
+import { useBoardClock } from '@/app/utils/useBoardClock';
 
 const { Title, Text } = Typography;
 
@@ -63,9 +66,9 @@ interface GlobalSearchResult {
   users: SearchUserItem[];
 }
 
-const searchGlobal = async (keyword: string): Promise<GlobalSearchResult> => {
+const searchGlobal = async (keyword: string, signal: AbortSignal): Promise<GlobalSearchResult> => {
   const response = await axios.get('/api/common/search', {
-    params: { keyword }
+    params: { keyword }, signal
   });
   return response.data.data;
 };
@@ -78,26 +81,21 @@ const SearchPageContent = () => {
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<GlobalSearchResult | null>(null);
   const [inputKeyword, setInputKeyword] = useState(keyword);
-
-  const fetchData = async (val: string) => {
-    setLoading(true);
-    try {
-      const res = await searchGlobal(val);
-      setData(res);
-    } catch (error) {
-      console.error(error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const boardNow = useBoardClock(Boolean(data?.contestBoards?.length));
 
   useEffect(() => {
     document.title = "全站搜索";
+    const controller = new AbortController();
+    setInputKeyword(keyword);
+    setData(null);
+    setLoading(Boolean(keyword));
     if (keyword) {
-      fetchData(keyword);
-    } else {
-      setData(null);
+      searchGlobal(keyword, controller.signal)
+        .then(result => { if (!controller.signal.aborted) setData(result); })
+        .catch(error => { if (!controller.signal.aborted) console.error(error); })
+        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }
+    return () => controller.abort();
   }, [keyword]);
 
   const handleSearchSubmit = () => {
@@ -113,15 +111,15 @@ const SearchPageContent = () => {
     return `/notice/${item.infoId}`;
   };
 
-  const highlightKeyword = (text: string) => {
+  const highlightKeyword = (text: string, preserveColor = false) => {
     if (!keyword || !text) return text;
     try {
-      const parts = text.split(new RegExp(`(${keyword})`, 'gi'));
+      const parts = text.split(new RegExp(`(${keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi'));
       return (
         <span>
           {parts.map((part, i) =>
             part.toLowerCase() === keyword.toLowerCase() ? (
-              <span key={i} style={{ color: '#1890ff', fontWeight: 'bold' }}>{part}</span>
+              <span key={i} style={preserveColor ? { textDecoration: 'underline', textUnderlineOffset: '2px' } : { color: '#1890ff', fontWeight: 'bold' }}>{part}</span>
             ) : (
               part
             )
@@ -145,9 +143,8 @@ const SearchPageContent = () => {
   );
 
   const getStatusTag = (item: SearchEventItem, type: 'signup' | 'board') => {
-    const now = new Date().getTime();
-
     if (type === 'signup') {
+      const now = new Date().getTime();
       const start = item.signupStart ? new Date(item.signupStart).getTime() : 0;
       const end = item.signupEnd ? new Date(item.signupEnd).getTime() : 0;
 
@@ -159,14 +156,12 @@ const SearchPageContent = () => {
         return <Tag color="green">报名进行中</Tag>;
       }
     } else {
-      const startTime = item.actualStartTime || item.eventStart;
-      const start = startTime ? new Date(startTime).getTime() : 0;
-      const endTime = item.actualEndTime || item.eventEnd;
-      const end = endTime ? new Date(endTime).getTime() : 0;
-
-      if (now < start) {
+      const start = boardTimeMs(item.actualStartTime || item.eventStart);
+      const end = boardTimeMs(item.actualEndTime || item.eventEnd);
+      if (boardNow === null || !Number.isFinite(start) || !Number.isFinite(end)) return null;
+      if (boardNow < start) {
         return <Tag color="orange">比赛未开始</Tag>;
-      } else if (now > end) {
+      } else if (boardNow > end) {
         return <Tag color="blue">比赛已结束</Tag>;
       } else {
         return <Tag color="processing" icon={<Spin size="small" />}> 比赛进行中</Tag>;
@@ -238,14 +233,14 @@ const SearchPageContent = () => {
         }
         title={
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontWeight: 'bold', fontSize: '16px' }}>{highlightKeyword(userDisplayName(item))}</span>
+            <span style={{ fontWeight: 'bold', fontSize: '16px' }}><RatedName userId={item.userId} name={highlightKeyword(item.realName || userDisplayName(item), true)} /></span>
             <Text type="secondary" style={{ fontSize: '13px' }}>#{item.userId}</Text>
           </div>
         }
         description={
           <div style={{ marginTop: 4 }}>
             <div style={{ color: '#333', fontWeight: 500, marginBottom: 2 }}>
-              {item.realName ? highlightKeyword(item.realName) : '查看个人主页'}
+              {item.realName && item.userName && item.userName !== item.realName ? <RatedName userId={item.userId} name={highlightKeyword(item.userName, true)} role={null} /> : '查看个人主页'}
             </div>
           </div>
         }

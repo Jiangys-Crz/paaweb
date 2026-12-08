@@ -52,7 +52,7 @@ export function useBoardDesktopLayout(contentKey: string, enabled: boolean) {
           const insets = content.offsetWidth - title.clientWidth;
           width = Math.max(width, range.getBoundingClientRect().width / currentScale + insets);
         }
-        content.querySelectorAll<HTMLElement>('.rank-page-filters, .board-submission-filters, .rank-page-timeline-bottom').forEach(row => {
+        content.querySelectorAll<HTMLElement>('.rank-page-timeline-bottom').forEach(row => {
           // A stretched row's scrollWidth includes its current allocated width.
           // Adding a fixed margin to that width feeds each fit back into the next.
           // Instead measure actual controls, ignoring flexible empty spacers.

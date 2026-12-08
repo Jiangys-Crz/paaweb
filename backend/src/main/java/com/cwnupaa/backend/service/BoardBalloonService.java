@@ -34,15 +34,16 @@ public class BoardBalloonService {
     public static final Duration SESSION_AGE = Duration.ofHours(12);
     private static final Pattern USERNAME = Pattern.compile("[a-z0-9_.@-]{1,64}");
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
-    private static final Pattern ORGANIZATION = Pattern.compile("(?:school|university):[1-9][0-9]{0,18}");
+    private static final Pattern ORGANIZATION = Pattern.compile("(?:(?:school|university):[1-9][0-9]{0,18}|imported:[0-9a-f]{32})");
     private static final String FIRST_AC = """
             WITH accepted AS (
                 SELECT s.submit_record_id AS submission_id, ep.relation_id AS problem_relation_id,
-                       CASE WHEN e.is_team = 1 THEN s.signup_team_id ELSE s.user_id END AS participant_id,
+                       CASE WHEN imported.participant_id IS NOT NULL THEN -imported.participant_id
+                            WHEN e.is_team = 1 THEN s.signup_team_id ELSE s.user_id END AS participant_id,
                        s.submit_time
                 FROM submit_record s
                 JOIN external_board b ON b.board_id = s.board_id
-                JOIN event e ON e.event_id = b.event_id
+                LEFT JOIN event e ON e.event_id = b.event_id
                 JOIN event_problem ep ON ep.board_id = s.board_id AND ep.active
                     AND (ep.relation_id = s.problem_relation_id
                         OR (s.problem_relation_id IS NULL AND ep.display_id = s.problem_id))
@@ -50,8 +51,10 @@ public class BoardBalloonService {
                     AND t.signup_id = s.signup_team_id AND t.status = 'approved'
                 LEFT JOIN signup_personal p ON COALESCE(e.is_team, 0) <> 1 AND p.event_id = e.event_id
                     AND p.user_id = s.user_id AND p.status = 'approved'
+                LEFT JOIN external_board_participant imported ON b.event_id IS NULL AND imported.board_id = b.board_id
+                    AND imported.participant_id = s.external_participant_id
                 WHERE b.board_id = :board AND LOWER(s.result) IN ('accepted', 'ac', 'correct')
-                    AND COALESCE(t.signup_id, p.signup_id) IS NOT NULL
+                    AND COALESCE(t.signup_id, p.signup_id, imported.participant_id) IS NOT NULL
                     AND s.submit_time BETWEEN COALESCE(b.actual_start_time, e.event_start, s.submit_time)
                                           AND COALESCE(b.actual_end_time, e.event_end, s.submit_time)
             ), first_ac AS (
@@ -60,24 +63,46 @@ public class BoardBalloonService {
             )
             """;
     private static final String TASK_DETAILS = """
-            SELECT task.submission_id, task.participant_id, ep.display_id AS problem_id, task.runner_id, task.completed_at,
+            SELECT task.submission_id, COALESCE(-imported.participant_id, task.participant_id) AS participant_id,
+                   ep.display_id AS problem_id, task.runner_id, task.completed_at,
                    COALESCE(r.display_name, '') AS runner_name,
-                   COALESCE(t.team_name, u.real_name, '#' || CAST(task.participant_id AS VARCHAR)) AS participant,
-                   CASE WHEN e.is_team = 1 THEN COALESCE(m.seat_number, t.seat_number)
-                        ELSE p.seat_number END AS seat_number,
+                   COALESCE(imported.name, t.team_name, u.real_name, '#' || CAST(task.participant_id AS VARCHAR)) AS participant,
+                   COALESCE(imported_members.names, m.name, teammates.names, NULLIF(BTRIM(u.real_name), '')) AS recipient_name,
+                   COALESCE(m.board_seat, ticket.seat_number, m.legacy_seat,
+                            NULLIF(BTRIM(t.seat_number), ''), NULLIF(BTRIM(p.seat_number), '')) AS seat_number,
                    COALESCE(c.color, ep.source_color) AS color
             FROM tasks task
             JOIN submit_record s ON s.submit_record_id = task.submission_id AND s.board_id = :board
             JOIN event_problem ep ON ep.board_id = :board AND ep.relation_id = task.problem_relation_id AND ep.active
-            JOIN event e ON e.event_id = s.event_id
+            LEFT JOIN event e ON e.event_id = s.event_id
+            LEFT JOIN external_board_participant imported ON s.event_id IS NULL AND imported.board_id = s.board_id
+                AND imported.participant_id = s.external_participant_id
+            LEFT JOIN LATERAL (
+                SELECT STRING_AGG(NULLIF(BTRIM(im.name), ''), '、' ORDER BY im.position, im.member_id) AS names
+                FROM external_board_participant_member im WHERE im.participant_id = imported.participant_id
+                    AND (s.external_member_id IS NULL OR im.member_id = s.external_member_id)
+            ) imported_members ON TRUE
             LEFT JOIN signup_team t ON e.is_team = 1 AND t.event_id = e.event_id AND t.signup_id = task.participant_id
             LEFT JOIN LATERAL (
-                SELECT BTRIM(d.seat_number) AS seat_number FROM signup_team_detail d
-                WHERE d.signup_team_id = t.signup_id AND d.user_id = s.user_id AND NULLIF(BTRIM(d.seat_number), '') IS NOT NULL
-                ORDER BY d.member_order NULLS LAST, d.detail_id LIMIT 1
+                SELECT NULLIF(BTRIM(member.real_name), '') AS name, mt.seat_number AS board_seat,
+                       NULLIF(BTRIM(d.seat_number), '') AS legacy_seat
+                FROM signup_team_detail d
+                LEFT JOIN users member ON member.user_id = d.user_id
+                LEFT JOIN external_board_admission_credential mt ON mt.board_id = :board
+                    AND mt.team_signup_id = t.signup_id AND mt.team_detail_id = d.detail_id
+                WHERE d.signup_team_id = t.signup_id AND d.user_id = s.user_id
+                ORDER BY (mt.seat_number IS NULL), (NULLIF(BTRIM(d.seat_number), '') IS NULL),
+                         d.member_order NULLS LAST, d.detail_id LIMIT 1
             ) m ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT STRING_AGG(NULLIF(BTRIM(member.real_name), ''), '、' ORDER BY d.member_order NULLS LAST, d.detail_id) AS names
+                FROM signup_team_detail d JOIN users member ON member.user_id = d.user_id
+                WHERE s.user_id IS NULL AND d.signup_team_id = t.signup_id
+            ) teammates ON TRUE
             LEFT JOIN signup_personal p ON COALESCE(e.is_team, 0) <> 1 AND p.event_id = e.event_id AND p.user_id = task.participant_id
             LEFT JOIN users u ON u.user_id = p.user_id
+            LEFT JOIN external_board_admission_credential ticket ON ticket.board_id = :board
+                AND (ticket.personal_signup_id = p.signup_id OR (ticket.team_signup_id = t.signup_id AND ticket.team_detail_id IS NULL))
             LEFT JOIN external_board_balloon_color c ON c.board_id = :board AND c.problem_relation_id = ep.relation_id
             LEFT JOIN external_board_balloon_runner r ON r.board_id = :board AND r.runner_id = task.runner_id
             ORDER BY task.completed_at DESC NULLS LAST, s.submit_time, task.submission_id
@@ -112,6 +137,12 @@ public class BoardBalloonService {
                 JOIN major m ON m.major_id = member.major_id
                 JOIN school s ON s.school_id = m.school_id
                 LEFT JOIN university u ON u.university_id = s.university_id
+                UNION ALL
+                SELECT -imported.participant_id, 'imported:' || MD5(imported.organization),
+                       imported.organization, imported.organization
+                FROM external_board_participant imported
+                JOIN external_board b ON b.board_id = imported.board_id AND b.event_id IS NULL
+                WHERE b.board_id = :board AND NULLIF(BTRIM(imported.organization), '') IS NOT NULL
             )
             """;
 
@@ -139,7 +170,7 @@ public class BoardBalloonService {
     public record ColorSetting(String problemId, String color) {}
     public record OrganizationOption(String value, String label) {}
     private record ParticipantOrganization(String name, OrganizationOption option) {}
-    public record Task(long submissionId, String problemId, String participant, String seatNumber, String color,
+    public record Task(long submissionId, String problemId, String participant, String recipientName, String seatNumber, String color,
                        Long runnerId, String runnerName, String status,
                        @JsonInclude(JsonInclude.Include.NON_NULL) String organization,
                        @JsonInclude(JsonInclude.Include.NON_NULL) String organizationKey) {}
@@ -441,7 +472,7 @@ public class BoardBalloonService {
         Long runner = row.getObject("runner_id", Long.class);
         String status = runner == null ? "PENDING" : row.getTimestamp("completed_at") == null ? "ASSIGNED" : "COMPLETED";
         return new Task(row.getLong("submission_id"), row.getString("problem_id"), row.getString("participant"),
-                row.getString("seat_number"), row.getString("color"), runner, row.getString("runner_name"), status,
+                row.getString("recipient_name"), row.getString("seat_number"), row.getString("color"), runner, row.getString("runner_name"), status,
                 organization == null ? null : organization.name(), organization == null ? null : organization.option().value());
     }
 
@@ -451,7 +482,7 @@ public class BoardBalloonService {
 
     private static String organizationKey(String value) {
         if (value == null || value.isBlank()) return null;
-        if (!ORGANIZATION.matcher(value).matches()) throw bad("请选择有效的学校或学院");
+        if (!ORGANIZATION.matcher(value).matches()) throw bad("请选择有效的参赛单位");
         return value;
     }
 

@@ -1,6 +1,7 @@
 'use client';
 import React, { useMemo, useState } from 'react';
-import { Alert, Button, Card, Input, Space, Table, Tag } from 'antd';
+import { Alert, Button, Card, Input, Space, Tag } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import type { ColumnsType } from 'antd/es/table';
 import { mergeVisibleAwardSelection } from './awardTeamSelection';
 import { boundedTableStyles } from '@/utils/tableLayout';

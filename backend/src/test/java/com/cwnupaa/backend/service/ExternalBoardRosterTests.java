@@ -40,6 +40,7 @@ class ExternalBoardRosterTests {
     private SingleConnectionDataSource source;
     private JdbcTemplate jdbc;
     private Event event;
+    private ExternalBoard standalone;
     private SchoolMapper schools;
     private UniversityMapper universities;
     private ExternalBoardRosterService roster;
@@ -63,6 +64,13 @@ class ExternalBoardRosterTests {
         when(boards.selectById(11L)).thenReturn(secondBoard);
         when(boards.lockById(10L)).thenReturn(board);
         when(boards.lockById(11L)).thenReturn(secondBoard);
+        standalone = new ExternalBoard();
+        standalone.setBoardId(12L);
+        standalone.setName("独立榜");
+        standalone.setType("GPLT");
+        standalone.setIsTeam(1);
+        when(boards.selectById(12L)).thenReturn(standalone);
+        when(boards.lockById(12L)).thenReturn(standalone);
         var events = mock(EventMapper.class);
         when(events.selectById(1L)).thenReturn(event);
         schools = mock(SchoolMapper.class);
@@ -72,6 +80,7 @@ class ExternalBoardRosterTests {
         school.setLogoFileId(123L);
         when(schools.selectList(any())).thenReturn(List.of(school));
         roster = new ExternalBoardRosterService(jdbc, boards, events, schools, universities);
+        org.springframework.test.util.ReflectionTestUtils.setField(roster, "boardTickets", mock(BoardAdmissionTicketService.class));
         var proxy = new ProxyFactory(roster);
         proxy.setProxyTargetClass(true);
         proxy.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(source), new AnnotationTransactionAttributeSource()));
@@ -123,6 +132,41 @@ class ExternalBoardRosterTests {
     }
 
     @Test
+    void independentRosterTemplatesOfferTheCorrectGroupsWithoutARegistrationRecord() throws IOException {
+        expectTemplateGroups(12L, "team", "GPLT团队名单", 5, "星芒初绽", "长风破浪", "凌霄问鼎");
+        standalone.setType("LANQIAO");
+        standalone.setIsTeam(0);
+        expectTemplateGroups(12L, "individual", "LANQIAO个人名单", 4, "C/C++程序设计", "Python程序设计", "Java软件开发");
+        expectTemplateGroups(10L, "team", "XCPC团队名单", 5, "正式队伍", "女生队伍", "打星队伍");
+    }
+
+    @Test
+    void standaloneRosterImportsAndDeletesWithoutMatchingARegistrationEvent() throws IOException {
+        var template = roster.template(12L, "team");
+        var file = fill(template, new String[]{"独立队", "学校", "registered-member", "2026001", "测试甲", "长风破浪"});
+        assertThat(roster.importRoster(12L, "team", file)).isEqualTo(new ExternalBoardRosterService.ImportResult(1, 1, 1, 0));
+        assertThat(roster.stats(12L)).isEqualTo(new ExternalBoardRosterService.Stats("team", 1, 1));
+        assertThat(roster.rankRows(12L, true, true, false).values()).singleElement()
+                .extracting(RankItemVO::getGroup).isEqualTo("长风破浪");
+        assertThat(roster.accounts(10L)).isEmpty();
+        roster.delete(12L, roster.list(12L).getFirst().participantId());
+        assertThat(roster.stats(12L).participantCount()).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM signup_team", Integer.class)).isEqualTo(1);
+    }
+
+    private void expectTemplateGroups(long boardId, String type, String sheetName, int groupColumn, String... expected) throws IOException {
+        try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(roster.template(boardId, type)))) {
+            var sheet = workbook.getSheetAt(0);
+            assertThat(sheet.getSheetName()).isEqualTo(sheetName);
+            assertThat(sheet.getRow(0).getCell(groupColumn).getStringCellValue()).isEqualTo("参赛组别");
+            assertThat(sheet.getDataValidations().stream()
+                    .filter(rule -> rule.getRegions().getCellRangeAddresses()[0].getFirstColumn() == groupColumn))
+                    .singleElement().satisfies(rule -> assertThat(rule.getValidationConstraint().getExplicitListValues())
+                            .containsExactly(expected));
+        }
+    }
+
+    @Test
     void teamMembersShareBoardEntryAndAccountAndUseOnlyTheirOwnOrganizationLogo() throws IOException {
         var file = fill("team", new String[]{"团队一", "有标识学院", "0001", "00001", "测试甲"},
                 new String[]{"团队一", "有标识学院", "0001", "00002", "测试乙"},
@@ -144,6 +188,53 @@ class ExternalBoardRosterTests {
         assertThat(unknown.getOrganizationLogo()).isNull();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM signup_team", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM signup_team_detail", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void onlyVerifiedTeamContestAccountsArePublic() {
+        jdbc.execute("ALTER TABLE users ADD COLUMN user_name VARCHAR");
+        jdbc.execute("ALTER TABLE users ADD COLUMN phone VARCHAR");
+        jdbc.execute("ALTER TABLE users ADD COLUMN email VARCHAR");
+        jdbc.execute("CREATE TABLE external_board_admission_credential (board_id BIGINT, personal_signup_id BIGINT, team_signup_id BIGINT, team_detail_id BIGINT, contest_account VARCHAR)");
+        jdbc.update("INSERT INTO signup_team VALUES (2,1,'old-shared'), (3,1,'legacy-team'), (4,1,NULL)");
+        jdbc.update("INSERT INTO external_board_admission_credential VALUES (10,NULL,2,NULL,'board-team'),(10,NULL,4,45,'personal-only')");
+        jdbc.update("INSERT INTO external_board_participant (participant_id, board_id) VALUES (100,10),(101,10),(102,10),(103,10),(104,10),(105,10),(106,10),(107,10),(108,11)");
+        jdbc.update("""
+                    INSERT INTO external_board_participant_member(participant_id,position,contest_account,number_id) VALUES
+                    (100,1,'TEAM01','S-1'), (100,2,'TEAM01','S-2'),
+                    (101,1,'me','S-3'), (101,2,'you','S-4'), (102,1,'solo','S-5'),
+                    (103,1,'2026001','X'), (103,2,'2026001','Y'),
+                    (104,1,'ccpc01','ccpcoj:1:1'), (104,2,'ccpc01:member:2','ccpcoj:1:2'),
+                    (105,1,'nova00','novajudge:3:5:1'), (106,1,'broken','ccpcoj:3:1'), (106,2,'broken:member:3','ccpcoj:3:2'),
+                    (107,1,'S-4','V'), (107,2,'S-4','W'), (108,1,'other','novajudge:3:8:1')
+                    """);
+        assertThat(roster.publicTeamAccounts(10L, 1L)).isEqualTo(Map.of(
+                -100L,"TEAM01",-104L,"ccpc01",-105L,"nova00",2L,"board-team",3L,"legacy-team"));
+    }
+
+    @Test
+    void personalContestAccountsUseCompetitionCredentialsAndVerifiedOverrides() {
+        jdbc.execute("ALTER TABLE users ADD COLUMN user_name VARCHAR");
+        jdbc.execute("ALTER TABLE users ADD COLUMN phone VARCHAR");
+        jdbc.execute("ALTER TABLE users ADD COLUMN email VARCHAR");
+        jdbc.execute("ALTER TABLE signup_personal ADD COLUMN signup_id BIGINT");
+        jdbc.execute("ALTER TABLE signup_personal ADD COLUMN status VARCHAR");
+        jdbc.execute("ALTER TABLE signup_team ADD COLUMN status VARCHAR");
+        jdbc.execute("ALTER TABLE signup_team_detail ADD COLUMN detail_id BIGINT");
+        jdbc.execute("CREATE TABLE external_board_admission_credential (board_id BIGINT, personal_signup_id BIGINT, team_signup_id BIGINT, team_detail_id BIGINT, contest_account VARCHAR)");
+        jdbc.execute("CREATE TABLE external_board_public_contest_account (board_id BIGINT, scope VARCHAR, item_id BIGINT, account VARCHAR)");
+        jdbc.update("INSERT INTO signup_personal VALUES (1,201,'old-account',21,'approved'),(1,202,'2026001',22,'approved'),(1,203,'unused',23,'cancelled')");
+        jdbc.update("INSERT INTO external_board_admission_credential VALUES (10,21,NULL,NULL,'0001a')");
+        jdbc.update("INSERT INTO external_board_participant (participant_id, board_id) VALUES (87,10),(88,10),(89,10),(90,10)");
+        jdbc.update("""
+                INSERT INTO external_board_participant_member(member_id,participant_id,position,contest_account,number_id) VALUES
+                (901,87,1,'007-1','S1'),(902,87,2,'007-2','S2'),(903,88,1,'domjudge:early:4:87','X88'),
+                (904,89,1,'nowcoder:112117:roster:4','X89'),(905,90,1,'0012','S5')
+                """);
+        jdbc.update("INSERT INTO external_board_public_contest_account VALUES (10,'personal',-88,'0987'),(11,'personal',-89,'other'),(10,'team',-89,'team-only')");
+        assertThat(roster.publicContestAccounts(10L,1L,false,false)).isEqualTo(Map.of(201L,"0001a",-88L,"0987",-90L,"0012"));
+        assertThat(roster.publicContestAccounts(10L,1L,true,true)).containsEntry(-901L,"007-1").containsEntry(-902L,"007-2")
+                .doesNotContainKeys(-903L,-904L);
     }
 
     @Test

@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Table, Card, Button, Space, message, Popconfirm, Tag, Input, Select, Row, Col, type TableProps } from 'antd';
+import { Card, Button, Space, message, Popconfirm, Tag, Input, Select, Row, Col, type TableProps } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
 import { PlusOutlined, EditOutlined, DeleteOutlined, SearchOutlined } from '@ant-design/icons';
 import { useNavigate } from '@/app/admin/_legacy/router';
 import axios from 'axios';
@@ -125,8 +126,8 @@ const NoticeManagement: React.FC = () => {
             <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/admin/notice/publish')}>发布新公告</Button>
         }>
             <div style={{ marginBottom: 20 }}>
-                <Row gutter={16}>
-                    <Col>
+                <Row className="cwnu-admin-list-filters" gutter={16}>
+                    <Col className="cwnu-admin-filter-category">
                         <Select 
                             value={type} 
                             onChange={val => { setType(val); }} 
@@ -138,7 +139,7 @@ const NoticeManagement: React.FC = () => {
                             <Option value="news">新闻</Option>
                         </Select>
                     </Col>
-                    <Col>
+                    <Col className="cwnu-admin-filter-query">
                         <Input 
                             placeholder="输入标题搜索" 
                             value={keyword} 
@@ -148,7 +149,7 @@ const NoticeManagement: React.FC = () => {
                             allowClear
                         />
                     </Col>
-                    <Col>
+                    <Col className="cwnu-admin-filter-submit">
                         <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch}>搜索</Button>
                     </Col>
                 </Row>

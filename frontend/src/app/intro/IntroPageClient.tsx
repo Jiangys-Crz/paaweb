@@ -2,6 +2,7 @@
 
 /* eslint-disable react-hooks/set-state-in-effect */
 
+import RatedName from '@/app/components/RatedName';
 import {
   Avatar,
   Card,
@@ -256,14 +257,13 @@ const IntroPageClient = ({ category }: IntroPageClientProps) => {
                         </div>
                       </div>
 
-                      <Row gutter={[20, 20]} justify="center">
+                      <Row className="public-card-gallery member-gallery" gutter={[{ xs: 10, sm: 16, md: 20 }, { xs: 12, sm: 16, md: 20 }]} justify="center">
                         {(groupedMembers.find(g => g.department === selectedDept)?.list || []).map(member => {
                           return (
-                            <Col xs={24} sm={12} md={8} lg={6} key={member.memberId}>
+                            <Col xs={12} sm={12} md={8} lg={6} key={member.memberId}>
                               <Card
                                 hoverable
                                 styles={{ body: { padding: '24px 20px', textAlign: 'center' } }}
-                                style={{ borderRadius: 12, border: 'none', background: 'rgba(255,255,255,0.7)', backdropFilter: 'blur(8px)', boxShadow: '0 4px 24px rgba(0,0,0,0.02)' }}
                                 onClick={() => { if (member.userId) router.push(`/profile/${member.userId}`); }}
                               >
                                 <Avatar
@@ -278,7 +278,7 @@ const IntroPageClient = ({ category }: IntroPageClientProps) => {
                                       style={{ color: '#262626', textDecoration: 'none' }}
                                       onClick={(e) => { e.stopPropagation(); router.push(`/profile/${member.userId}`); }}
                                     >
-                                      {member.realName}
+                                      <RatedName userId={member.userId} name={member.realName} />
                                     </a>
                                   ) : (
                                     member.realName || '未命名成员'
@@ -313,7 +313,7 @@ const IntroPageClient = ({ category }: IntroPageClientProps) => {
                 </div>
               ) : (
                 <div className="center-readable">
-                  <MarkdownContent content={content} />
+                  <MarkdownContent readingControls content={content} />
                 </div>
               )}
             </Skeleton>

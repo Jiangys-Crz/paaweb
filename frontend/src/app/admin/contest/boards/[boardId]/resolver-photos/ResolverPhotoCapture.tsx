@@ -1,9 +1,11 @@
 'use client';
 
 import { CameraOutlined, RotateLeftOutlined, RotateRightOutlined, SearchOutlined } from '@ant-design/icons';
-import { Alert, Button, Empty, Input, Modal, Segmented, Spin } from 'antd';
+import { Alert, Button, Empty, Input, Segmented, Spin } from 'antd';
+import FormScreen from '@/app/components/FormScreen';
 import Image from 'next/image';
 import Link from 'next/link';
+import { externalBoardsPath } from '@/app/admin/_legacy/contest/externalBoardRoutes';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import styles from './capture.module.css';
 
@@ -154,7 +156,7 @@ function CaptureDialog({ participant, team, endpoint, file, onCapture, onClose, 
 
   const name = displayName(participant, team);
   return (
-    <Modal open centered width={540} title={name} onCancel={onClose} closable={!saving} keyboard={!saving} mask={{ closable: false }}
+    <FormScreen open centered width={540} title={name} onCancel={onClose} closable={!saving} keyboard={!saving} mask={{ closable: false }}
       footer={[
         <Button key="cancel" onClick={onClose} disabled={saving}>取消</Button>,
         <Button key="capture" icon={<CameraOutlined />} onClick={onCapture} disabled={saving} type={photo ? 'default' : 'primary'}>
@@ -174,7 +176,7 @@ function CaptureDialog({ participant, team, endpoint, file, onCapture, onClose, 
       </> : file && failedFile !== file && <div className={styles.placeholder} role="status"><Spin /> 正在读取照片</div>}
       {file && failedFile === file && <Alert type="error" showIcon title="无法读取这张照片，请重拍或使用 JPEG 格式。" />}
       {error && <Alert className={styles.cameraError} type="error" showIcon title={error} />}
-    </Modal>
+    </FormScreen>
   );
 }
 
@@ -249,7 +251,7 @@ export default function ResolverPhotoCapture({ boardId }: { boardId: string }) {
       }} />
       <div className={styles.content}>
         <header className={styles.header}>
-          <Link href="/admin/contest">返回赛事列表</Link>
+          <Link href={externalBoardsPath}>返回外榜管理</Link>
           <h1>拍摄滚榜照</h1>
           {roster && <p>{roster.eventName}{roster.boardName !== roster.eventName && ` · ${roster.boardName}`}</p>}
         </header>

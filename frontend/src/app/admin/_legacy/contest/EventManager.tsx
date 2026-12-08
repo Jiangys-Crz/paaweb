@@ -1,13 +1,13 @@
 "use client";
 
 import React, { useEffect, useState } from 'react';
-import { Table, Card, Button, Tag, Space, Input, message, Popconfirm, Tooltip } from 'antd';
-import { PlusOutlined, SearchOutlined, EditOutlined, TeamOutlined, DeleteOutlined, ReloadOutlined, SettingOutlined } from '@ant-design/icons';
+import { Card, Button, Tag, Space, Input, message, Popconfirm, Tooltip } from 'antd';
+import { AdminTable as Table } from '@/app/admin/AdminTable';
+import { PlusOutlined, SearchOutlined, EditOutlined, TeamOutlined, DeleteOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useNavigate } from '@/app/admin/_legacy/router';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { contestTypeText } from '@/utils/contestDisplay';
-import { externalBoardsPath, withContestKeyword } from './externalBoardRoutes';
 
 const EventManager: React.FC<{ initialKeyword: string }> = ({ initialKeyword }) => {
     const navigate = useNavigate();
@@ -115,7 +115,7 @@ const EventManager: React.FC<{ initialKeyword: string }> = ({ initialKeyword }) 
             title: '操作',
             key: 'action',
             fixed: 'right' as 'right',
-            width: 320,
+            width: 180,
             render: (_: any, record: any) => (
                 <Space>
                     <Tooltip title="基本信息编辑">
@@ -127,17 +127,6 @@ const EventManager: React.FC<{ initialKeyword: string }> = ({ initialKeyword }) 
                         />
                     </Tooltip>
                     
-                    <Tooltip title="管理本场比赛的多个外榜">
-                        <Button 
-                            size="small" 
-                            style={{ borderColor: '#fa8c16', color: '#fa8c16' }}
-                            icon={<SettingOutlined />}
-                            onClick={() => navigate(withContestKeyword(externalBoardsPath(record.eventId), keyword))}
-                        >
-                            外榜管理
-                        </Button>
-                    </Tooltip>
-
                     <Tooltip title="报名名单管理">
                         <Button 
                             size="small" 

@@ -7,6 +7,12 @@ import com.baomidou.mybatisplus.annotation.TableName;
 public class RatingComposition {
     @TableId
     private Long userId;
+    private Integer ratedCount;
+    private Integer maxRating;
+    public Integer getRatedCount() { return ratedCount; }
+    public void setRatedCount(Integer ratedCount) { this.ratedCount = ratedCount; }
+    public Integer getMaxRating() { return maxRating; }
+    public void setMaxRating(Integer maxRating) { this.maxRating = maxRating; }
     private Integer ratingContest;
     private Integer ratingCertificate;
     private Integer ratingPractice;

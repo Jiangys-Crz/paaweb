@@ -13,6 +13,8 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Map;
 
 @Service
@@ -49,16 +51,20 @@ public class EmailService {
         return config.isEnabled() && StringUtils.hasText(config.getFromName()) ? config.getFromName() : "PAAWeb";
     }
 
-    public void sendAccountBanEmail(String email, String name, java.time.LocalDateTime until, String reason) throws Exception {
-        MimeMessage message = activeMailSender().createMimeMessage();
+    public void sendAccountBanEmail(String email, String name, LocalDateTime until, String reason) throws Exception {
+        JavaMailSender sender = activeMailSender();
+        MimeMessage message = sender.createMimeMessage();
         MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
         helper.setFrom(activeFromEmail(), activeFromName());
         helper.setTo(email);
         helper.setSubject("【PAAWeb】账号封禁通知");
-        helper.setText((StringUtils.hasText(name) ? name : "用户") + "，您好：\n\n您的账号已被封禁。\n封禁原因：" + reason
-                + "\n解封时间（北京时间）：" + until.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
-                + "\n到期后系统将自动解除本次封禁。如有疑问，请联系管理员。", false);
-        activeMailSender().send(message);
+        String recipientName = StringUtils.hasText(name) ? name.trim() : "用户";
+        String releaseTime = until.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        String plainText = "你好，" + recipientName + "：\n\n您的账号已被封禁。\n封禁原因：" + reason
+                + "\n解封时间（北京时间）：" + releaseTime
+                + "\n到期后系统将自动解除本次封禁。如有疑问，请联系管理员。";
+        helper.setText(plainText, buildAccountBanHtmlEmail(recipientName, releaseTime, reason));
+        sender.send(message);
     }
 
     public void sendAccountSecurityChangedEmail(String email, java.util.Collection<String> fields) throws Exception {
@@ -341,6 +347,7 @@ public class EmailService {
         }
     }
 
+    @Async
     public void sendCertificateAuditResultEmail(String toEmail, String userName, String eventName, boolean isPassed, String reason) {
         try {
             MimeMessage message = activeMailSender().createMimeMessage();
@@ -550,6 +557,20 @@ public class EmailService {
                 "<div style='background-color: #fff1f0; border: 1px solid #ffa39e; border-radius: 6px; padding: 18px; margin: 24px 0; text-align: left;'>" +
                 "<p style='font-size: 14px; color: #555555; line-height: 1.8; margin: 0;'>为保护账号安全，本次验证码已自动失效。若非本人操作，说明您的账号可能存在被盗风险，请尽快修改密码，并检查邮箱、手机号等账号安全信息。</p>" +
                 "</div>" +
+                "<p style='font-size: 13px; color: #999999; margin-top: 40px; border-top: 1px solid #eeeeee; padding-top: 20px;'>此邮件由PAAWeb系统自动发送，请勿直接回复。</p>" +
+                "</div></div></body></html>";
+    }
+
+    private String buildAccountBanHtmlEmail(String recipientName, String releaseTime, String reason) {
+        String reasonHtml = escapeHtml(reason).replace("\r\n", "\n").replace('\r', '\n').replace("\n", "<br>");
+        return "<html><head></head><body style='background-color: #f0f2f5; margin: 0; padding: 20px; font-family: \"Helvetica Neue\", Helvetica, Arial, sans-serif;'>" +
+                "<div style='max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.05);'>" +
+                "<div style='padding: 40px 30px; text-align: center;'>" + buildLogoHeaderHtml() + formalGreeting(recipientName) +
+                formalParagraph("您的账号已被封禁，详情如下。") +
+                "<div style='background-color: #fff1f0; border: 1px solid #ffa39e; border-radius: 6px; padding: 18px; margin: 24px 0; text-align: left;'>" +
+                "<p style='font-size: 15px; color: #555555; line-height: 1.8; margin: 0 0 12px; overflow-wrap: break-word;'><strong>封禁原因：</strong>" + reasonHtml + "</p>" +
+                "<p style='font-size: 15px; color: #555555; line-height: 1.8; margin: 0;'><strong>解封时间（北京时间）：</strong>" + releaseTime + "</p>" +
+                "</div>" + formalParagraph("到期后系统将自动解除本次封禁。如有疑问，请联系管理员。") +
                 "<p style='font-size: 13px; color: #999999; margin-top: 40px; border-top: 1px solid #eeeeee; padding-top: 20px;'>此邮件由PAAWeb系统自动发送，请勿直接回复。</p>" +
                 "</div></div></body></html>";
     }

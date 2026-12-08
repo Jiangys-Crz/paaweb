@@ -6,6 +6,7 @@ import com.cwnupaa.backend.dto.SubmissionQueryDTO;
 import com.cwnupaa.backend.entity.OjPracticeRecord;
 import com.cwnupaa.backend.entity.OjRecentContest;
 import com.cwnupaa.backend.service.TrackerService;
+import com.cwnupaa.backend.service.OjRecentContestService;
 import com.cwnupaa.backend.vo.TrackerDashboardVO;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
@@ -18,8 +19,11 @@ public class TrackerController {
 
     private final TrackerService trackerService;
 
+    private final OjRecentContestService contests;
+
     @Autowired
-    public TrackerController(TrackerService trackerService) {
+    public TrackerController(TrackerService trackerService, OjRecentContestService contests) {
+        this.contests = contests;
         this.trackerService = trackerService;
     }
 
@@ -56,7 +60,7 @@ public class TrackerController {
 
     @GetMapping("/upcoming-contests")
     public Result<List<OjRecentContest>> getUpcomingContests() {
-        return Result.success(trackerService.getUpcomingContests());
+        return Result.success(contests.getUpcomingContests());
     }
 
     @PostMapping("/submissions")

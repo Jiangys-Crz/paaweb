@@ -63,14 +63,4 @@ public class CertificateGrantVO extends CertificateType {
     public void setTeamName(String teamName) { this.teamName = teamName; }
     public String getAccessToken() { return accessToken; }
     public void setAccessToken(String accessToken) { this.accessToken = accessToken; }
-
-    /**
-     * Rating participation is an administrative template setting and must not be
-     * exposed by certificate APIs used by recipients.
-     */
-    @Override
-    @JsonIgnore
-    public Boolean getRatingEnabled() {
-        return super.getRatingEnabled();
-    }
 }

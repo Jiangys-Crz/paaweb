@@ -24,6 +24,7 @@ import org.springframework.web.client.RestTemplate;
 
 import java.text.DecimalFormat;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -43,8 +44,6 @@ public class TrackerService {
     private final OjUserAccountMapper ojUserAccountMapper;
     private final OjPracticeRecordMapper practiceRecordMapper;
     private final OjPlatformMapper ojPlatformMapper;
-    private final RatingCompositionMapper ratingCompositionMapper;
-    private final RatingLogMapper ratingLogMapper;
     private final OjRecentContestMapper ojRecentContestMapper;
     private final RestTemplate restTemplate;
 
@@ -53,7 +52,7 @@ public class TrackerService {
     @Value("${crawler.service.url:http://localhost:8000}")
     private String crawlerServiceUrl;
 
-    private final Map<String, Long> platformIdMap = new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile Map<String, Long> platformIdMap = Map.of();
 
     @Autowired
     private TrackerSnapshotService trackerSnapshotService;
@@ -70,39 +69,70 @@ public class TrackerService {
     private CrawlerLocalRunner crawlerLocalRunner;
 
     @Autowired
-    public TrackerService(OjUserAccountMapper ojUserAccountMapper, OjPracticeRecordMapper practiceRecordMapper, OjPlatformMapper ojPlatformMapper, RatingCompositionMapper ratingCompositionMapper, RatingLogMapper ratingLogMapper, OjRecentContestMapper ojRecentContestMapper, RestTemplate restTemplate) {
+    public TrackerService(OjUserAccountMapper ojUserAccountMapper, OjPracticeRecordMapper practiceRecordMapper, OjPlatformMapper ojPlatformMapper, OjRecentContestMapper ojRecentContestMapper, RestTemplate restTemplate) {
         this.ojUserAccountMapper = ojUserAccountMapper;
         this.practiceRecordMapper = practiceRecordMapper;
         this.ojPlatformMapper = ojPlatformMapper;
-        this.ratingCompositionMapper = ratingCompositionMapper;
-        this.ratingLogMapper = ratingLogMapper;
         this.ojRecentContestMapper = ojRecentContestMapper;
         this.restTemplate = restTemplate;
     }
 
     public TrackerDashboardVO getDashboardStats(Long userId) {
         initPlatformMap();
-        List<OjPracticeRecord> allRecords = practiceRecordMapper.selectList(new QueryWrapper<OjPracticeRecord>().eq("user_id", userId));
+        List<OjPracticeRecord> records = practiceRecordMapper.selectList(new QueryWrapper<OjPracticeRecord>()
+                .select("source_id", "ac_time", "problem_difficulty").eq("user_id", userId));
+        return dashboard(records, LocalDateTime.now(TRACKER_ZONE));
+    }
+
+    private TrackerDashboardVO dashboard(List<OjPracticeRecord> records, LocalDateTime now) {
+        ChartWindow week = new ChartWindow(now, 7);
+        ChartWindow month = new ChartWindow(now, 30);
+        ChartWindow year = new ChartWindow(now, 365);
+        LocalDateTime lastYear = now.minusYears(1);
+        LocalDateTime yearStart = now.toLocalDate().withDayOfYear(1).atStartOfDay();
+        LocalDateTime heatmapStart = now.minusYears(5);
+        long lastYearSolved = 0;
+        long thisYearSolved = 0;
+        Map<Long, Integer> platforms = new HashMap<>();
+        Map<String, Integer> solvedByDate = new HashMap<>();
+        Map<String, Integer> maxDifficultyByDate = new HashMap<>();
+
+        Map<String, Integer> difficulties = new HashMap<>();
+        Map<LocalDate, String> dateLabels = new HashMap<>();
+        for (OjPracticeRecord record : records) {
+            LocalDateTime solved = record.getAcTime();
+            platforms.merge(record.getSourceId(), 1, Integer::sum);
+            if (solved.isAfter(lastYear)) lastYearSolved++;
+            if (!solved.isBefore(yearStart)) thisYearSolved++;
+            if (solved.isBefore(heatmapStart)) continue;
+
+            int difficulty = difficulties.computeIfAbsent(record.getProblemDifficulty(), TrackerService::parseDifficulty);
+            String date = dateLabels.computeIfAbsent(solved.toLocalDate(), HEATMAP_DATE::format);
+            solvedByDate.put(date, solvedByDate.getOrDefault(date, 0) + 1);
+            if (difficulty > maxDifficultyByDate.getOrDefault(date, 0)) maxDifficultyByDate.put(date, difficulty);
+            if (solved.isAfter(year.start)) {
+                int bucket = getDifficultyIndex(difficulty);
+                year.add(solved.format(CHART_MONTH), bucket);
+                if (solved.isAfter(month.start)) {
+                    String day = solved.format(CHART_DAY);
+                    month.add(day, bucket);
+                    if (solved.isAfter(week.start)) week.add(day, bucket);
+                }
+            }
+        }
 
         TrackerDashboardVO vo = new TrackerDashboardVO();
-        LocalDateTime now = LocalDateTime.now(TRACKER_ZONE);
-
-        vo.setTotalSolved((long) allRecords.size());
-        vo.setLast7DaysSolved(countAfter(allRecords, now.minusDays(7)));
-        vo.setLast30DaysSolved(countAfter(allRecords, now.minusDays(30)));
-        vo.setLastYearSolved(countAfter(allRecords, now.minusYears(1)));
-        LocalDateTime yearStart = now.toLocalDate().withDayOfYear(1).atStartOfDay();
-        vo.setThisYearSolved(allRecords.stream().filter(record -> !record.getAcTime().isBefore(yearStart)).count());
-
-        vo.setPlatformStats(calculatePlatformStats(allRecords));
-
-        vo.setScope7Days(calculateChartScope(allRecords, 7, now));
-        vo.setScope30Days(calculateChartScope(allRecords, 30, now));
-        vo.setScope1Year(calculateChartScope(allRecords, 365, now));
-
-        vo.setDailyHeatmap(calculateHeatmap(allRecords, now.minusYears(5), false));
-        vo.setMaxDifficultyHeatmap(calculateHeatmap(allRecords, now.minusYears(5), true));
-
+        vo.setTotalSolved((long) records.size());
+        vo.setLast7DaysSolved(week.total);
+        vo.setLast30DaysSolved(month.total);
+        vo.setLastYearSolved(lastYearSolved);
+        vo.setThisYearSolved(thisYearSolved);
+        vo.setPlatformStats(calculatePlatformStats(platforms));
+        vo.setScope7Days(week.result());
+        vo.setScope30Days(month.result());
+        vo.setScope1Year(year.result());
+        vo.setDailyHeatmap(heatmapRows(solvedByDate));
+        vo.setMaxDifficultyHeatmap(heatmapRows(maxDifficultyByDate));
         return vo;
     }
 
@@ -127,74 +157,58 @@ public class TrackerService {
         return practiceRecordMapper.selectPage(page, wrapper);
     }
 
-    private long countAfter(List<OjPracticeRecord> records, LocalDateTime time) {
-        return records.stream().filter(r -> r.getAcTime().isAfter(time)).count();
-    }
-
-    private List<PlatformStatVO> calculatePlatformStats(List<OjPracticeRecord> records) {
-        Map<Long, String> idToName = platformIdMap.entrySet().stream().collect(Collectors.toMap(Map.Entry::getValue, Map.Entry::getKey));
-        Map<Long, Long> counts = records.stream().collect(Collectors.groupingBy(OjPracticeRecord::getSourceId, Collectors.counting()));
+    private List<PlatformStatVO> calculatePlatformStats(Map<Long, Integer> counts) {
         List<PlatformStatVO> stats = new ArrayList<>();
         platformIdMap.forEach((name, id) -> {
             PlatformStatVO stat = new PlatformStatVO();
             stat.setName(name);
-            stat.setCount(counts.getOrDefault(id, 0L).intValue());
+            stat.setCount(counts.getOrDefault(id, 0));
             stat.setColor(getPlatformColor(name));
             stats.add(stat);
         });
         return stats;
     }
 
-    private ChartScopeVO calculateChartScope(List<OjPracticeRecord> allRecords, int days, LocalDateTime now) {
-        LocalDateTime start = now.minusDays(days);
-        ChartScopeVO vo = new ChartScopeVO();
-        Map<String, int[]> timeMap = new LinkedHashMap<>();
-        boolean byMonth = days > 31;
-        DateTimeFormatter fmt = DateTimeFormatter.ofPattern(byMonth ? "yyyy-MM" : "MM-dd");
-        if (byMonth) {
-            for (int i = 11; i >= 0; i--) timeMap.put(now.minusMonths(i).format(fmt), new int[10]);
-        } else {
-            for (int i = days - 1; i >= 0; i--) timeMap.put(now.minusDays(i).format(fmt), new int[10]);
-        }
-        int[] diffCounts = new int[10];
-        for (OjPracticeRecord record : allRecords) {
-            if (!record.getAcTime().isAfter(start)) continue;
-            int difficultyIndex = getDifficultyIndex(parseDifficulty(record.getProblemDifficulty()));
-            diffCounts[difficultyIndex]++;
-            int[] timeCounts = timeMap.get(record.getAcTime().format(fmt));
-            if (timeCounts != null) timeCounts[difficultyIndex]++;
-        }
-        vo.setDifficultyDistribution(Arrays.stream(diffCounts).boxed().toList());
-        vo.setTimeLabels(new ArrayList<>(timeMap.keySet()));
-        vo.setTimeValues(timeMap.values().stream().map(counts -> Arrays.stream(counts).sum()).toList());
-        vo.setTimeDifficultyValues(new ArrayList<>(timeMap.values()));
-        return vo;
-    }
+    private static final DateTimeFormatter CHART_DAY = DateTimeFormatter.ofPattern("MM-dd");
+    private static final DateTimeFormatter CHART_MONTH = DateTimeFormatter.ofPattern("yyyy-MM");
+    private static final DateTimeFormatter HEATMAP_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
-    private List<List<Object>> calculateHeatmap(List<OjPracticeRecord> records, LocalDateTime start, boolean isMaxDiff) {
-        Map<String, Integer> map = new HashMap<>();
-        DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-        for (OjPracticeRecord r : records) {
-            if (r.getAcTime().isBefore(start)) continue;
-            String date = r.getAcTime().format(fmt);
-            if (isMaxDiff) {
-                int diff = parseDifficulty(r.getProblemDifficulty());
-                if (diff > 0) {
-                    int currentMax = map.getOrDefault(date, 0);
-                    if (diff > currentMax) map.put(date, diff);
-                }
+    private static final class ChartWindow {
+        final LocalDateTime start;
+        private final int[] difficultyCounts = new int[10];
+        private final Map<String, int[]> buckets = new LinkedHashMap<>();
+        long total;
+
+        ChartWindow(LocalDateTime now, int days) {
+            start = now.minusDays(days);
+            if (days > 31) {
+                for (int i = 11; i >= 0; i--) buckets.put(now.minusMonths(i).format(CHART_MONTH), new int[10]);
             } else {
-                map.put(date, map.getOrDefault(date, 0) + 1);
+                for (int i = days - 1; i >= 0; i--) buckets.put(now.minusDays(i).format(CHART_DAY), new int[10]);
             }
         }
-        List<List<Object>> result = new ArrayList<>();
-        map.forEach((k, v) -> {
-            List<Object> item = new ArrayList<>();
-            item.add(k);
-            item.add(v);
-            result.add(item);
-        });
-        return result;
+
+        void add(String date, int difficulty) {
+            total++;
+            difficultyCounts[difficulty]++;
+            int[] bucket = buckets.get(date);
+            if (bucket != null) bucket[difficulty]++;
+        }
+
+        ChartScopeVO result() {
+            ChartScopeVO vo = new ChartScopeVO();
+            vo.setDifficultyDistribution(Arrays.stream(difficultyCounts).boxed().toList());
+            vo.setTimeLabels(new ArrayList<>(buckets.keySet()));
+            vo.setTimeValues(buckets.values().stream().map(counts -> Arrays.stream(counts).sum()).toList());
+            vo.setTimeDifficultyValues(new ArrayList<>(buckets.values()));
+            return vo;
+        }
+    }
+
+    private static List<List<Object>> heatmapRows(Map<String, Integer> values) {
+        List<List<Object>> rows = new ArrayList<>(values.size());
+        values.forEach((date, value) -> rows.add(List.of(date, value)));
+        return rows;
     }
 
     static int parseDifficulty(String diffStr) {
@@ -463,40 +477,14 @@ public class TrackerService {
     }
 
     private void initPlatformMap() {
-        if (platformIdMap.isEmpty()) {
-            List<OjPlatform> platforms = ojPlatformMapper.selectList(null);
-            if (platforms != null) {
-                for (OjPlatform p : platforms) {
-                    platformIdMap.put(p.getOjName(), p.getOjId());
-                }
+        if (!platformIdMap.isEmpty()) return;
+        synchronized (this) {
+            if (!platformIdMap.isEmpty()) return;
+            Map<String, Long> loaded = new java.util.concurrent.ConcurrentHashMap<>();
+            for (OjPlatform platform : ojPlatformMapper.selectList(null)) {
+                loaded.put(platform.getOjName(), platform.getOjId());
             }
-        }
-    }
-
-    private void updateUserPracticeRating(Long userId) {
-        Long totalCount = practiceRecordMapper.selectCount(new QueryWrapper<OjPracticeRecord>().eq("user_id", userId));
-        int newPracticeRating = totalCount.intValue() * 2;
-        RatingComposition composition = ratingCompositionMapper.selectById(userId);
-        if (composition == null) {
-            composition = new RatingComposition();
-            composition.setUserId(userId);
-            composition.setRatingPractice(newPracticeRating);
-            composition.setRatingAll(newPracticeRating);
-            ratingCompositionMapper.insert(composition);
-        } else {
-            int diff = newPracticeRating - composition.getRatingPractice();
-            if (diff != 0) {
-                composition.setRatingPractice(newPracticeRating);
-                composition.setRatingAll(composition.getRatingContest() + composition.getRatingCertificate() + newPracticeRating);
-                ratingCompositionMapper.updateById(composition);
-                RatingLog logEntry = new RatingLog();
-                logEntry.setUserId(userId);
-                logEntry.setChangeValue(diff);
-                logEntry.setSourceType(3);
-                logEntry.setDescription("刷题数量更新，当前总题数: " + totalCount);
-                logEntry.setCreateTime(LocalDateTime.now());
-                ratingLogMapper.insert(logEntry);
-            }
+            platformIdMap = Collections.unmodifiableMap(loaded);
         }
     }
 

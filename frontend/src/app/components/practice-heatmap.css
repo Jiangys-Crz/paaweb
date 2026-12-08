@@ -1,0 +1,145 @@
+.practice-heatmap-monthly {
+  width: min(100%, 400px);
+  margin-inline: auto;
+  color: var(--neu-ink, #292b3b);
+}
+
+.practice-heatmap-monthly button,
+.practice-heatmap-monthly select {
+  touch-action: manipulation;
+  font: inherit;
+  color: inherit;
+}
+
+.practice-heatmap-monthly :is(button, select):focus-visible {
+  outline: 2px solid var(--neu-accent, #5848b8);
+  outline-offset: 1px;
+}
+
+.practice-heatmap-metrics,
+.practice-heatmap-month-controls {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.practice-heatmap-metrics {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.practice-heatmap-month-controls {
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+}
+
+.practice-heatmap-metrics button,
+.practice-heatmap-month-controls :is(button, select) {
+  min-height: 44px;
+  padding: 4px;
+  border: 1px solid #d4d5de;
+  border-radius: 8px;
+  background: var(--neu-surface, #f0f0f3);
+  text-align: center;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.practice-heatmap-month-controls select {
+  padding-inline: 8px;
+  font-size: 16px;
+}
+
+.practice-heatmap-metrics button[aria-pressed='true'] {
+  border-color: var(--neu-accent, #5848b8);
+  color: var(--neu-accent, #5848b8);
+  box-shadow: var(--neu-inset, none);
+}
+
+.practice-heatmap-month-controls button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.practice-heatmap-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.practice-heatmap-weekday {
+  color: var(--neu-muted, #565b6d);
+  font-size: 12px;
+  line-height: 1.75;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.practice-heatmap-calendar button {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  border: 1px solid #9d9fac;
+  border-radius: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.practice-heatmap-calendar button[aria-pressed='true'] {
+  outline: 2px solid var(--neu-accent, #5848b8);
+  outline-offset: -1px;
+  font-weight: 750;
+}
+
+.practice-heatmap-calendar button:focus-visible {
+  outline-offset: 1px;
+}
+
+.practice-heatmap-day-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  margin: 10px 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #e5e5ed;
+  font-size: 12px;
+}
+
+.practice-heatmap-day-detail strong {
+  flex: 0 0 100%;
+}
+
+.practice-heatmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  color: var(--neu-muted, #565b6d);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.practice-heatmap-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.practice-heatmap-legend i {
+  width: 11px;
+  height: 11px;
+  border: 1px solid #9d9fac;
+  border-radius: 2px;
+}
+
+@media (max-width: 767px) {
+  .practice-heatmap-desktop { display: none; }
+  .practice-heatmap-card .panel-title-row { gap: 6px; }
+  .practice-heatmap-card .panel-title-row h4 { font-size: clamp(16px, 4.6vw, 20px); }
+}
